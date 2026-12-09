@@ -4,7 +4,7 @@
 
 **Blocked by:** None（can start immediately）
 
-**Status:** ready-for-agent
+**Status:** claimed (lead → implementer-01, 2026-12-09)
 
 - [ ] 用插件管理器从本地文件夹的绝对路径把 `dsh-opencode-slim` 装进当前 Desktop profile 成功；重启 DSH 后宿主半和界面半都加载成功，DSH 日志里没有来自本插件的错误。
 - [ ] 包清单符合 spec「A. 包形态」：`exports` 提供 `.` 和 `./client`；`dsh.client` 声明 `platform: 'web'` 及其依赖的宿主客户端包；带 bundle 声明和一条 Loader 行。宿主半是原生 ESM；界面半是免构建的普通脚本，按宿主模块加载器的约定注册，不用 `import` / `export` / JSX。
