@@ -1,0 +1,414 @@
+// Read-only child tool mask tests (ticket 08, layer A: fake-host objects).
+//
+// Covers the spec F allow-list computation (config.js: ALWAYS_QUERY_SERVICES /
+// isAlwaysQueryService / normalizeExternalTools; delegation.js:
+// READ_ONLY_TOOL_CANDIDATES / readonlyAllowList) and the wiring
+// (restrictReadOnlyChild + the agent/created listener branch that applies it
+// to plugin-spawned read-only specialists only).
+//
+// Same import discipline as delegation.test.js: the host-module hook MUST be
+// imported first, then every module with bare-specifier host dependencies
+// dynamically (delegation.js → @deepseek-ai/dsh-tools, config.js →
+// schemastery).
+
+import './helpers/host-module-hook.js';
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+const { AGENT_IDS, ALWAYS_QUERY_SERVICES, isAlwaysQueryService, isQueryToolName, normalizeExternalTools } =
+  await import('../config.js');
+const {
+  DELEGATE_TOOL_NAME,
+  READ_ONLY_TOOL_CANDIDATES,
+  readonlyAllowList,
+  restrictReadOnlyChild,
+  wireDelegation,
+} = await import('../delegation.js');
+const { SPECIALISTS } = await import('../specialists.js');
+
+// ---------------------------------------------------------------------------
+// Fake hosts
+
+/** Live-config stub with the same `.get()` accessors the volatile Config has. */
+function configStub() {
+  return {
+    enabled: { get: () => true },
+    activeScheme: { get: () => 'default' },
+    schemes: {
+      get: () => [
+        {
+          id: 'default',
+          name: '',
+          specialists: Object.fromEntries(
+            AGENT_IDS.map((id) => [
+              id,
+              { enabled: true, model: 'inherit', effort: 'default', externalTools: 'all' },
+            ]),
+          ),
+        },
+      ],
+    },
+  };
+}
+
+/**
+ * Plugin-context fake: records injects, keeps named event handlers, and
+ * provides a `subagents` inject child with the spawn provider present.
+ */
+function makePluginCtx() {
+  const state = { injects: [], handlers: new Map() };
+  const ctx = {
+    fiber: Symbol('fiber'),
+    on(name, handler) {
+      state.handlers.set(name, handler);
+      return () => state.handlers.delete(name);
+    },
+    effect(fn) {
+      return fn();
+    },
+    inject(names, callback) {
+      state.injects.push([...names]);
+      const child = {
+        subagents: { getProvider: (name) => (name === 'spawn' ? { name } : undefined) },
+        effect: (fn) => fn(),
+      };
+      return callback(child);
+    },
+    emit(name, payload) {
+      const handler = state.handlers.get(name);
+      assert.ok(handler, `no handler registered for ${name}`);
+      return handler(payload);
+    },
+  };
+  return { ctx, state };
+}
+
+/**
+ * Agent fake whose tools service is backed by a fixed global registry of
+ * tool names (definitions returns one `{ name }` per seeded name). Records
+ * every restrict call. `restrictImpl` overrides restrict for retry tests.
+ */
+function makeMaskedAgent({ id = 'slim-test', parentless = false, names = [], restrictImpl } = {}) {
+  const calls = { restrict: [], sections: 0, registered: [] };
+  const tools = {
+    register(tool) {
+      calls.registered.push(tool?.name);
+      return () => {};
+    },
+    definitions() {
+      return names.map((name) => ({ name, description: '', schema: {} }));
+    },
+    restrict(filter) {
+      if (restrictImpl !== undefined) return restrictImpl(filter, calls);
+      calls.restrict.push(filter);
+    },
+  };
+  const agent = {
+    id,
+    session: { header: parentless ? {} : { parentSession: 'parent-1', origin: 'subagent' } },
+    ctx: {
+      tools,
+      systemPrompt: {
+        getSectionOrder: (name) => ({ TOOL_SUBAGENT: 2800, DEPLOYMENT_PERSONA_PREFIX: 0 })[name],
+        section() {
+          calls.sections += 1;
+          return () => {};
+        },
+      },
+      effect(fn) {
+        return fn();
+      },
+    },
+  };
+  return { agent, calls };
+}
+
+/** Names covering every allow-list decision branch (see per-test comments). */
+const MIXED_REGISTRY = [
+  'read', // builtin candidate → kept
+  'write', // builtin write-class → dropped
+  'bash', // builtin write-class → dropped
+  DELEGATE_TOOL_NAME, // re-delegation → dropped
+  'list_mcp_resources', // MCP resource tool, but NOT mcp__-prefixed → dropped
+  'read_image', // builtin candidate → kept
+  'modlens_read_image', // plugin query tool candidate → kept
+  'mcp__github__get_file_contents', // MCP query tool, service allowed under 'all' → kept
+  'mcp__github__create_issue', // MCP write-class → dropped
+  'mcp__web-archive__search_pages', // MCP query tool → kept under 'all'
+  'mcp__web-archive__delete_page', // MCP write-class → dropped
+  'mcp__zotero__zotero_search_items', // allowed service, but the tool part ('zotero_search_items') carries NO query prefix → dropped
+  'mcp__context7__resolve-library-id', // no query prefix, but always-query service → kept
+];
+
+const sorted = (list) => [...list].sort();
+
+// ---------------------------------------------------------------------------
+// config.js: always-query services + the shared normalizer
+
+test('ALWAYS_QUERY_SERVICES covers Context7 and sequential-thinking, case-insensitively', () => {
+  assert.deepEqual(sorted(ALWAYS_QUERY_SERVICES), ['context7', 'sequential-thinking']);
+  assert.equal(isAlwaysQueryService('context7'), true);
+  assert.equal(isAlwaysQueryService('Context7'), true);
+  assert.equal(isAlwaysQueryService('sequential-thinking'), true);
+  assert.equal(isAlwaysQueryService('Sequential-Thinking'), true);
+  assert.equal(isAlwaysQueryService('github'), false);
+  assert.equal(isAlwaysQueryService('zotero'), false);
+  assert.equal(isAlwaysQueryService(''), false);
+  assert.equal(isAlwaysQueryService(undefined), false);
+  assert.equal(isAlwaysQueryService(42), false);
+});
+
+test('normalizeExternalTools: only "all" or all-string arrays survive; the rest → "all"', () => {
+  assert.equal(normalizeExternalTools('all'), 'all');
+  assert.deepEqual(normalizeExternalTools(['github', 'zotero']), ['github', 'zotero']);
+  assert.deepEqual(normalizeExternalTools([]), []);
+  // Malformed shapes degrade to 'all' — the permissive default.
+  assert.equal(normalizeExternalTools(undefined), 'all');
+  assert.equal(normalizeExternalTools('github'), 'all');
+  assert.equal(normalizeExternalTools(['github', 42]), 'all');
+  assert.equal(normalizeExternalTools(42), 'all');
+  // The returned array is a copy: mutating it cannot corrupt the stored value.
+  const stored = ['github'];
+  const copy = normalizeExternalTools(stored);
+  copy.push('zotero');
+  assert.deepEqual(stored, ['github']);
+});
+
+// ---------------------------------------------------------------------------
+// delegation.js: candidate list + pure allow-list computation
+
+test('READ_ONLY_TOOL_CANDIDATES: read-only builtins only — no write/exec/re-delegate/MCP-resource tools', () => {
+  for (const forbidden of ['write', 'edit', 'bash', 'powershell', DELEGATE_TOOL_NAME, 'subagent', 'schedule_create', 'create_goal', 'config_backup', 'dsh_browser_open', 'list_mcp_resources', 'read_mcp_resource']) {
+    assert.equal(READ_ONLY_TOOL_CANDIDATES.includes(forbidden), false, `must not contain ${forbidden}`);
+  }
+  for (const required of ['read', 'read_image', 'glob', 'grep', 'web_fetch', 'web_search', 'skill', 'working_directory']) {
+    assert.equal(READ_ONLY_TOOL_CANDIDATES.includes(required), true, `must contain ${required}`);
+  }
+});
+
+test('readonlyAllowList: builtin candidates ∩ registry, plus query-class tools of allowed MCP services', () => {
+  const allow = readonlyAllowList(MIXED_REGISTRY, 'all');
+  assert.deepEqual(sorted(allow), sorted([
+    'read',
+    'read_image',
+    'modlens_read_image',
+    'mcp__github__get_file_contents',
+    'mcp__web-archive__search_pages',
+    'mcp__context7__resolve-library-id', // always-query service bypasses the prefix rule
+  ]));
+  // zotero is a perfectly ordinary allowed service, but none of its tool
+  // names carries a query prefix ('zotero_search_items' starts with the
+  // tool's own domain word) — nothing leaks in without an explicit prefix or
+  // an ALWAYS_QUERY_SERVICES entry.
+  assert.equal(allow.includes('mcp__zotero__zotero_search_items'), false);
+});
+
+test('readonlyAllowList: externalTools list keeps only the listed services; [] keeps none', () => {
+  const githubOnly = readonlyAllowList(MIXED_REGISTRY, ['github']);
+  assert.deepEqual(sorted(githubOnly), sorted([
+    'read',
+    'read_image',
+    'modlens_read_image',
+    'mcp__github__get_file_contents',
+  ]));
+
+  const archiveOnly = readonlyAllowList(MIXED_REGISTRY, ['web-archive']);
+  assert.deepEqual(sorted(archiveOnly), sorted([
+    'read',
+    'read_image',
+    'modlens_read_image',
+    'mcp__web-archive__search_pages',
+  ]));
+
+  const none = readonlyAllowList(MIXED_REGISTRY, []);
+  assert.deepEqual(sorted(none), sorted(['read', 'read_image', 'modlens_read_image']));
+});
+
+test('readonlyAllowList: malformed externalTools degrades to "all"; service ids match case-sensitively', () => {
+  for (const malformed of [undefined, 'github', 42, ['github', null]]) {
+    const allow = readonlyAllowList(['read', 'mcp__web-archive__search_pages'], malformed);
+    assert.deepEqual(sorted(allow), sorted(['read', 'mcp__web-archive__search_pages']));
+  }
+  // The stored list ['Web-Archive'] does not match service id 'web-archive' —
+  // ids flow verbatim from the same service snapshot on both sides, so exact match.
+  const caseMismatch = readonlyAllowList(['read', 'mcp__web-archive__search_pages'], ['Web-Archive']);
+  assert.deepEqual(caseMismatch, ['read']);
+});
+
+test('readonlyAllowList: tolerates garbage name inputs', () => {
+  assert.deepEqual(readonlyAllowList(undefined, 'all'), []);
+  assert.deepEqual(readonlyAllowList('read', 'all'), []);
+  assert.deepEqual(readonlyAllowList([42, null, '', 'read'], 'all'), ['read']);
+});
+
+test('readonlyAllowList: the MCP query predicate is config.isQueryToolName, not a reimplementation', () => {
+  // Cross-check the predicate the allow list relies on (spec F: one shared notion).
+  assert.equal(isQueryToolName('mcp__web-archive__search_pages'), true);
+  assert.equal(isQueryToolName('mcp__web-archive__delete_page'), false);
+  assert.equal(isQueryToolName('mcp__zotero__zotero_search_items'), false); // tool part starts with 'zotero'
+  assert.equal(isQueryToolName('mcp__context7__resolve-library-id'), false); // always-query list covers it instead
+});
+
+// ---------------------------------------------------------------------------
+// restrictReadOnlyChild: the mask application seam
+
+test('restrictReadOnlyChild: restricts the child scope with the computed allow list', () => {
+  const { agent, calls } = makeMaskedAgent({ names: MIXED_REGISTRY });
+  restrictReadOnlyChild(agent, ['github']);
+  assert.equal(calls.restrict.length, 1);
+  const filter = calls.restrict[0];
+  assert.deepEqual(Object.keys(filter), ['allow']);
+  assert.deepEqual(sorted(filter.allow), sorted([
+    'read',
+    'read_image',
+    'modlens_read_image',
+    'mcp__github__get_file_contents',
+  ]));
+});
+
+test('restrictReadOnlyChild: undefined externalTools (older callers) degrades to "all"', () => {
+  const { agent, calls } = makeMaskedAgent({ names: ['read', 'mcp__web-archive__search_pages'] });
+  restrictReadOnlyChild(agent, undefined);
+  assert.deepEqual(sorted(calls.restrict[0].allow), sorted(['read', 'mcp__web-archive__search_pages']));
+});
+
+test('restrictReadOnlyChild: silent no-op without a tools service (minimal fake hosts keep working)', () => {
+  assert.doesNotThrow(() => restrictReadOnlyChild({ id: 'a', ctx: {} }, 'all'));
+  assert.doesNotThrow(() => restrictReadOnlyChild({ id: 'a', ctx: { tools: {} } }, 'all'));
+  assert.doesNotThrow(() =>
+    restrictReadOnlyChild({ id: 'a', ctx: { tools: { definitions: () => [] } } }, 'all'),
+  );
+  assert.doesNotThrow(() => restrictReadOnlyChild(undefined, 'all'));
+});
+
+test('restrictReadOnlyChild: one retry against a fresh registry when restrict rejects unknown names', () => {
+  let restrictCalls = 0;
+  const { agent, calls } = makeMaskedAgent({
+    names: ['read', 'ghost-tool'], // 'ghost-tool' vanishes between reads
+    restrictImpl(filter, rec) {
+      restrictCalls += 1;
+      if (restrictCalls === 1) throw new Error('tools.restrict() names unknown global tool(s) "ghost-tool"');
+      rec.restrict.push(filter);
+    },
+  });
+  // Definitions drop the ghost after the first read, mirroring the race.
+  const tools = agent.ctx.tools;
+  const realDefinitions = tools.definitions.bind(tools);
+  let reads = 0;
+  tools.definitions = () => {
+    reads += 1;
+    return reads === 1 ? realDefinitions() : realDefinitions().filter((t) => t.name !== 'ghost-tool');
+  };
+  restrictReadOnlyChild(agent, 'all');
+  assert.equal(restrictCalls, 2, 'first call rejected, retry succeeded');
+  assert.deepEqual(calls.restrict[0].allow, ['read'], 'the retry recomputed against the fresh registry');
+});
+
+test('restrictReadOnlyChild: a second failure is swallowed, not thrown into agent creation', () => {
+  const { agent, calls } = makeMaskedAgent({
+    names: ['read'],
+    restrictImpl() {
+      throw new Error('tools.restrict() names unknown global tool(s) "read"');
+    },
+  });
+  assert.doesNotThrow(() => restrictReadOnlyChild(agent, 'all'));
+  assert.equal(calls.restrict.length, 0);
+});
+
+// ---------------------------------------------------------------------------
+// agent/created wiring: masks reach plugin-spawned read-only children only
+
+test('agent/created: an explorer child gets the role section AND the allow mask', () => {
+  assert.equal(SPECIALISTS.explorer.readOnly, true, 'explorer is a read-only specialist');
+  const { ctx } = makePluginCtx();
+  const delegation = wireDelegation(ctx, configStub());
+  delegation.reserveChild('slim-abc', 'explorer', ['github']);
+  const { agent, calls } = makeMaskedAgent({
+    id: 'slim-abc',
+    names: ['read', 'write', 'mcp__github__get_file_contents', 'mcp__github__create_issue'],
+  });
+  ctx.emit('agent/created', { agent });
+  assert.equal(calls.sections, 1, 'role section attached');
+  assert.equal(calls.restrict.length, 1, 'allow mask applied');
+  assert.deepEqual(sorted(calls.restrict[0].allow), sorted(['read', 'mcp__github__get_file_contents']));
+});
+
+test('agent/created: designer/fixer children get the section but NO restriction', () => {
+  for (const code of ['designer', 'fixer']) {
+    assert.notEqual(SPECIALISTS[code]?.readOnly, true, `${code} is not read-only`);
+    const { ctx } = makePluginCtx();
+    const delegation = wireDelegation(ctx, configStub());
+    delegation.reserveChild('slim-abc', code, 'all');
+    const { agent, calls } = makeMaskedAgent({ id: 'slim-abc', names: MIXED_REGISTRY });
+    ctx.emit('agent/created', { agent });
+    assert.equal(calls.sections, 1, `${code}: role section attached`);
+    assert.equal(calls.restrict.length, 0, `${code}: no restriction`);
+  }
+});
+
+test('agent/created: an oracle child with "all" keeps query-class tools of every connected service', () => {
+  assert.equal(SPECIALISTS.oracle.readOnly, true);
+  const { ctx } = makePluginCtx();
+  const delegation = wireDelegation(ctx, configStub());
+  delegation.reserveChild('slim-abc', 'oracle', 'all');
+  const { agent, calls } = makeMaskedAgent({ id: 'slim-abc', names: MIXED_REGISTRY });
+  ctx.emit('agent/created', { agent });
+  assert.equal(calls.restrict.length, 1);
+  assert.deepEqual(sorted(calls.restrict[0].allow), sorted([
+    'read',
+    'read_image',
+    'modlens_read_image',
+    'mcp__github__get_file_contents',
+    'mcp__web-archive__search_pages',
+    'mcp__context7__resolve-library-id',
+  ]));
+});
+
+test('agent/created: children with only the legacy register-only tools fake stay untouched', () => {
+  const { ctx } = makePluginCtx();
+  const delegation = wireDelegation(ctx, configStub());
+  delegation.reserveChild('slim-abc', 'observer', 'all');
+  const attached = { tools: [], sections: [] };
+  const agent = {
+    id: 'slim-abc',
+    session: { header: { parentSession: 'parent-1', origin: 'subagent' } },
+    ctx: {
+      tools: { register: (tool) => (attached.tools.push(tool), () => {}) },
+      systemPrompt: {
+        getSectionOrder: (name) => ({ TOOL_SUBAGENT: 2800, DEPLOYMENT_PERSONA_PREFIX: 0 })[name],
+        section: (section) => (attached.sections.push(section), () => {}),
+      },
+      effect(fn) {
+        return fn();
+      },
+    },
+  };
+  ctx.emit('agent/created', { agent });
+  assert.equal(attached.sections.length, 1, 'role section still attached');
+  assert.equal(attached.tools.length, 0, 'no tool registration');
+});
+
+test('agent/created: non-plugin children are never restricted', () => {
+  // A delegated child with a parent header we did not spawn: gets nothing.
+  {
+    const { ctx } = makePluginCtx();
+    wireDelegation(ctx, configStub());
+    const { agent, calls } = makeMaskedAgent({ id: 'agent-child', parentless: false, names: MIXED_REGISTRY });
+    ctx.emit('agent/created', { agent });
+    assert.equal(calls.sections, 0);
+    assert.equal(calls.restrict.length, 0);
+    assert.equal(calls.registered.length, 0);
+  }
+  // A main session (parent-less, not ours): gets the parent surface but still
+  // no restriction — masks are for plugin-spawned read-only children only.
+  {
+    const { ctx } = makePluginCtx();
+    wireDelegation(ctx, configStub());
+    const { agent, calls } = makeMaskedAgent({ id: 'agent-main', parentless: true, names: MIXED_REGISTRY });
+    ctx.emit('agent/created', { agent });
+    assert.equal(calls.sections > 0, true, 'parent surface sections attached');
+    assert.equal(calls.restrict.length, 0, 'no mask on the main session');
+    assert.equal(calls.registered.includes(DELEGATE_TOOL_NAME), true, 'slim_delegate registered');
+  }
+});

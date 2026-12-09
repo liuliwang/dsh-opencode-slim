@@ -11,9 +11,11 @@
 //      disabled specialists; the section contributes nothing).
 //
 //   2. Children the plugin itself spawned (matched by pre-reserved child ids)
-//      get exactly one thing: a specialist role prompt section, attached at
-//      agent creation and before their first request. Children with a parent
-//      that we did not spawn get neither the tool nor a section.
+//      get exactly one thing plus, for the read-only specialists (侦察/顾问/
+//      观察), a tool allow mask on the child's own scope: every global tool
+//      outside the allow list becomes invisible to the child, including tools
+//      registered later. Non-plugin children keep neither the tool, the
+//      section, nor any restriction.
 //
 // Design notes (decided in the ticket):
 //
@@ -54,7 +56,16 @@
 
 import { randomUUID } from 'node:crypto';
 import { defineTool } from '@deepseek-ai/dsh-tools';
-import { AGENT_IDS, activeSchemeOf, normalizeAssignment, normalizeConfig } from './config.js';
+import {
+  AGENT_IDS,
+  MCP_TOOL_PREFIX,
+  activeSchemeOf,
+  isAlwaysQueryService,
+  isQueryToolName,
+  normalizeAssignment,
+  normalizeConfig,
+  normalizeExternalTools,
+} from './config.js';
 import { SPECIALISTS, buildSpecialistPrompt, buildRoutingText } from './specialists.js';
 
 /** The host spawn backend this plugin delegates through (ships with DSH). */
@@ -411,7 +422,7 @@ export function createDelegateTool({ config, delegation, liveNow, getLlm }) {
       }
 
       const childId = `slim-${randomUUID()}`;
-      delegation.reserveChild(childId, specialist.code);
+      delegation.reserveChild(childId, specialist.code, assignment?.externalTools);
       try {
         const started = await spawnSpecialist({
           delegation,
@@ -491,6 +502,112 @@ function attachSpecialistSection(agent, code) {
   });
 }
 
+// ── read-only child tool mask (ticket 08) ────────────────────────────────────
+
+/**
+ * Builtin host tools the read-only specialists may keep (spec F). The final
+ * allow list intersects this with the names actually registered at child
+ * creation — the host rejects a restriction naming an unregistered tool —
+ * and appends the query-class tools of the services the assignment allows.
+ * Deliberately absent: write/exec, scheduling/goal, config/sync, browser,
+ * IM messaging, the re-delegation surface, and the MCP resource tools.
+ */
+export const READ_ONLY_TOOL_CANDIDATES = [
+  'read',
+  'read_image',
+  'glob',
+  'grep',
+  'web_fetch',
+  'web_search',
+  'skill',
+  'working_directory',
+  'load_workspace_dependencies',
+  'list_subagent_models',
+  // Plugin query tools (web/research/weather/vision).
+  'advanced_search',
+  'multi_search',
+  'research',
+  'domain_search',
+  'cache_search',
+  'video_search',
+  'platform_search',
+  'free_search_test',
+  'weather',
+  'modlens_read_image',
+];
+
+/** `mcp__<service>__<tool>` → `<service>`; anything else → the whole rest. */
+function mcpServiceOf(name) {
+  const bare = name.slice(MCP_TOOL_PREFIX.length);
+  const sep = bare.indexOf('__');
+  return sep === -1 ? bare : bare.slice(0, sep);
+}
+
+/**
+ * The read-only allow list for one specialist child (spec F): builtin
+ * read-only candidates that exist in the registry right now, plus the
+ * query-class tools (the `list`/`get`/`search`/… prefixes of
+ * config.QUERY_TOOL_PREFIXES)
+ * of the services the assignment allows, plus every tool of an
+ * always-query-class service (config.ALWAYS_QUERY_SERVICES). `externalTools`
+ * is the assignment's stored value; anything malformed degrades to 'all'
+ * through the config layer's normalizer. Pure; testable without a host.
+ */
+export function readonlyAllowList(registeredNames, externalTools) {
+  const names = Array.isArray(registeredNames)
+    ? registeredNames.filter((name) => typeof name === 'string' && name !== '')
+    : [];
+  const allowed = normalizeExternalTools(externalTools);
+  const out = [];
+  for (const name of names) {
+    if (READ_ONLY_TOOL_CANDIDATES.includes(name)) {
+      out.push(name);
+      continue;
+    }
+    if (!name.toLowerCase().startsWith(MCP_TOOL_PREFIX)) continue;
+    const service = mcpServiceOf(name);
+    const serviceAllowed =
+      allowed === 'all' || (Array.isArray(allowed) && allowed.includes(service));
+    if (serviceAllowed && (isQueryToolName(name) || isAlwaysQueryService(service))) {
+      out.push(name);
+    }
+  }
+  return out;
+}
+
+/**
+ * Apply the read-only allow mask to one plugin-spawned child's own scope
+ * (spec F): every global tool outside the allow list becomes invisible to
+ * the child — including tools registered later, because this is an allow
+ * mask, not a deny list. The tools service registers the restriction as a
+ * layer of the child scope, so it disappears when the child does. Silent
+ * no-op on surfaces without the tools service (keeps the minimal fake hosts
+ * of the tests working). The assignment's stored value flows in unchanged;
+ * `undefined` (older callers) degrades to 'all'.
+ */
+export function restrictReadOnlyChild(agent, externalTools) {
+  const tools = agent?.ctx?.tools;
+  if (typeof tools?.definitions !== 'function' || typeof tools?.restrict !== 'function') return;
+  const allow = () =>
+    readonlyAllowList(
+      tools.definitions(agent.ctx).map((tool) => tool?.name),
+      externalTools,
+    );
+  try {
+    tools.restrict({ allow: allow() });
+  } catch {
+    // The only realistic failure is an unregister racing the name read
+    // (restrict rejects names no longer registered). Recompute against the
+    // fresh registry once; a second failure leaves the child on its default
+    // surface rather than throwing into the host's creation path.
+    try {
+      tools.restrict({ allow: allow() });
+    } catch {
+      /* degrade: unrestricted child, logged nowhere by design */
+    }
+  }
+}
+
 /**
  * Wire delegation onto a plugin context. Returns the delegation bookkeeping
  * object (also useful for tests), or null when the context cannot support
@@ -509,11 +626,11 @@ export function wireDelegation(ctx, config) {
   // Listening needs the event API; the inject branch only needs inject.
   const canListen = typeof ctx?.on === 'function' && typeof ctx?.effect === 'function';
 
-  const pendingChildren = new Map(); // childId -> specialist code
+  const pendingChildren = new Map(); // childId -> { code, externalTools }
   const namesByParent = new Map(); // parent agent id -> Set<child name>
   const delegation = {
-    reserveChild(childId, code) {
-      pendingChildren.set(childId, code);
+    reserveChild(childId, code, externalTools) {
+      pendingChildren.set(childId, { code, externalTools });
     },
     releaseChild(childId) {
       pendingChildren.delete(childId);
@@ -554,11 +671,15 @@ export function wireDelegation(ctx, config) {
     listening = true;
     ctx.effect(() => {
       const off = ctx.on('agent/created', ({ agent }) => {
-        // Plugin-spawned child: attach exactly the specialist role prompt.
-        const code = pendingChildren.get(agent.id);
-        if (code !== undefined) {
+        // Plugin-spawned child: the specialist role prompt, and for read-only
+        // specialists an allow mask over the child's own tool scope.
+        const reserved = pendingChildren.get(agent.id);
+        if (reserved !== undefined) {
           pendingChildren.delete(agent.id);
-          attachSpecialistSection(agent, code);
+          attachSpecialistSection(agent, reserved.code);
+          if (SPECIALISTS[reserved.code]?.readOnly === true) {
+            restrictReadOnlyChild(agent, reserved.externalTools);
+          }
           return;
         }
         // Delegated child spawned by someone else: leave it untouched.
