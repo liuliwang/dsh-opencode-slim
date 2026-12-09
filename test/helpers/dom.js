@@ -115,3 +115,35 @@ export async function click(element) {
     element.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true, composed: true }));
   });
 }
+
+/** Dispatch a bubbling mousedown (the plugin's outside-close signal). */
+export async function mouseDown(element) {
+  await act(async () => {
+    element.dispatchEvent(new win.MouseEvent('mousedown', { bubbles: true, cancelable: true, composed: true }));
+  });
+}
+
+/** Dispatch a bubbling, cancelable keydown (Esc, Enter, arrows, …). */
+export async function press(element, key, { code } = {}) {
+  await act(async () => {
+    element.dispatchEvent(new win.KeyboardEvent('keydown', {
+      key,
+      code: code ?? key,
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+    }));
+  });
+}
+
+// React's value tracking dedupes plain `.value = x` writes on controlled and
+// newly mounted inputs; going through the native prototype setter plus a
+// bubbling `input` event matches what a real keystroke produces.
+const nativeInputValueSetter = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, 'value').set;
+
+export async function type(element, text) {
+  await act(async () => {
+    nativeInputValueSetter.call(element, text);
+    element.dispatchEvent(new win.Event('input', { bubbles: true }));
+  });
+}

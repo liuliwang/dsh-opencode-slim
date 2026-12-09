@@ -66,6 +66,28 @@
       '.' + CSS_PREFIX + '-btn{height:28px;border:none;border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary);padding:0 10px;font-size:12px;line-height:18px;cursor:pointer}',
       '.' + CSS_PREFIX + '-btn:disabled{opacity:.4;cursor:default}',
       '.' + CSS_PREFIX + '-btn:focus-visible,' + CSS_PREFIX + '-select:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}',
+      // ticket 03: scheme dropdown + popovers (plugin-written per spec H).
+      '.' + CSS_PREFIX + '-card{position:relative}',
+      '.' + CSS_PREFIX + '-menu{position:relative}',
+      '.' + CSS_PREFIX + '-trigger{display:inline-flex;align-items:center;gap:6px;max-width:220px;height:28px;border-radius:8px;border:1px solid var(--dsw-alias-border-l3);background:transparent;color:inherit;padding:0 10px;font-size:12px;line-height:18px;cursor:pointer}',
+      '.' + CSS_PREFIX + '-triggervalue{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}',
+      '.' + CSS_PREFIX + '-triggerarrow{flex:none;font-size:10px;color:var(--dsw-alias-label-caption)}',
+      '.' + CSS_PREFIX + '-trigger:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}',
+      '.' + CSS_PREFIX + '-menupop{position:absolute;top:calc(100% + 4px);left:0;min-width:200px;max-height:240px;overflow-y:auto;border:1px solid var(--dsw-alias-border-l3);border-radius:12px;background:var(--dsw-alias-bg-module-platform);box-shadow:var(--dsw-alias-shadow-overlay,0 8px 24px rgba(0,0,0,.16));padding:4px;z-index:30}',
+      '.' + CSS_PREFIX + '-option{display:flex;align-items:center;gap:6px;width:100%;border:none;border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary);padding:6px 10px;font-size:12px;line-height:18px;text-align:left;cursor:pointer;white-space:nowrap}',
+      '.' + CSS_PREFIX + '-option.is-current{color:var(--dsw-alias-brand-primary);font-weight:600}',
+      '.' + CSS_PREFIX + '-option.is-highlight{background:var(--dsw-alias-bg-module-hover,transparent)}',
+      '.' + CSS_PREFIX + '-option:focus{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}',
+      '.' + CSS_PREFIX + '-optionmark{flex:none;width:14px}',
+      '.' + CSS_PREFIX + '-dialog{position:absolute;top:calc(100% + 4px);right:16px;left:auto;min-width:240px;max-width:320px;border:1px solid var(--dsw-alias-border-l3);border-radius:12px;background:var(--dsw-alias-bg-module-platform);box-shadow:var(--dsw-alias-shadow-overlay,0 8px 24px rgba(0,0,0,.16));padding:14px;z-index:30}',
+      '.' + CSS_PREFIX + '-dialogtitle{margin:0 0 8px;font-size:13px;line-height:20px;font-weight:600}',
+      '.' + CSS_PREFIX + '-dialogmessage{margin:0 0 10px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}',
+      '.' + CSS_PREFIX + '-field{width:100%;height:28px;border-radius:8px;border:1px solid var(--dsw-alias-border-l3);background:transparent;color:inherit;padding:0 8px;font-size:12px;line-height:18px;margin-bottom:8px}',
+      '.' + CSS_PREFIX + '-field:focus{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:0}',
+      '.' + CSS_PREFIX + '-hint{margin:0 0 8px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-danger,var(--dsw-alias-state-danger,#e5484d))}',
+      '.' + CSS_PREFIX + '-dialogactions{display:flex;justify-content:flex-end;gap:8px}',
+      '.' + CSS_PREFIX + '-btnprimary{background:var(--dsw-alias-brand-primary);color:var(--dsw-alias-label-primary-foreground,#fff)}',
+      '.' + CSS_PREFIX + '-btndanger{color:var(--dsw-alias-label-danger,var(--dsw-alias-state-danger,#e5484d))}',
     ].join('\n');
   }
 
@@ -93,6 +115,9 @@
   var AGENT_IDS = ['explorer', 'oracle', 'designer', 'fixer', 'observer'];
 
   var FACTORY_SCHEME_ID = 'default';
+
+  /** Max scheme-name length after trimming (spec B: 1–40 characters). */
+  var SCHEME_NAME_MAX = 40;
 
   function isPlainObject(value) {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -199,6 +224,66 @@
     return null;
   }
 
+  // ── scheme CRUD (ticket 03) ──────────────────────────────────────────────
+  // Validation and the create / rename / delete / select rules of spec B as
+  // pure functions. Reason codes are locale-neutral ('empty' | 'long' |
+  // 'duplicate'); the client maps them to zh/en hint copy. Mirrors config.js
+  // verbatim (parity-tested).
+
+  /**
+   * Validate a user-entered scheme name against the stored schemes.
+   * Trimmed length must be 1–SCHEME_NAME_MAX; unique case-insensitively against
+   * every other scheme's stored (trimmed) name. `excludeId` leaves one scheme
+   * out of the duplicate check so a scheme may keep its own name on rename.
+   * Returns { ok: true, name } with the trimmed name, or
+   * { ok: false, reason: 'empty' | 'long' | 'duplicate' }.
+   */
+  function validateSchemeName(name, schemes, excludeId) {
+    if (typeof name !== 'string') return { ok: false, reason: 'empty' };
+    var trimmed = name.trim();
+    if (trimmed.length === 0) return { ok: false, reason: 'empty' };
+    if (trimmed.length > SCHEME_NAME_MAX) return { ok: false, reason: 'long' };
+    var lower = trimmed.toLowerCase();
+    var list = Array.isArray(schemes) ? schemes : [];
+    for (var i = 0; i < list.length; i++) {
+      var scheme = list[i];
+      if (!isPlainObject(scheme)) continue;
+      if (typeof scheme.id === 'string' && scheme.id === excludeId) continue;
+      if (typeof scheme.name === 'string' && scheme.name.trim().toLowerCase() === lower) {
+        return { ok: false, reason: 'duplicate' };
+      }
+    }
+    return { ok: true, name: trimmed };
+  }
+
+  /**
+   * The smallest unused 'scheme-N' id (N ≥ 1). Deliberately deterministic (no
+   * Math.random / Date.now) so the pure layer stays JSON-in / JSON-out and the
+   * parity test can compare both copies exactly.
+   */
+  function nextSchemeId(schemes) {
+    var taken = {};
+    var list = Array.isArray(schemes) ? schemes : [];
+    for (var i = 0; i < list.length; i++) {
+      var scheme = list[i];
+      if (isPlainObject(scheme) && typeof scheme.id === 'string' && scheme.id !== '') {
+        taken[scheme.id] = true;
+      }
+    }
+    for (var n = 1; ; n++) {
+      var id = 'scheme-' + n;
+      if (!taken[id]) return id;
+    }
+  }
+
+  /** A brand-new scheme object: full deep copy of the source, new id and name. */
+  function createSchemeFrom(source, id, name) {
+    var scheme = cloneJson(isPlainObject(source) ? source : {});
+    scheme.id = id;
+    scheme.name = name;
+    return scheme;
+  }
+
   /**
    * Apply one user action to a (possibly unnormalized) config.
    * Returns the full next config, or null when the action is invalid.
@@ -228,6 +313,58 @@
       next.schemes[schemeIndex] = nextScheme;
       return next;
     }
+    if (action.type === 'selectScheme') {
+      if (typeof action.id !== 'string') return null;
+      var known = false;
+      for (var k = 0; k < next.schemes.length; k++) {
+        if (next.schemes[k].id === action.id) known = true;
+      }
+      if (!known) return null;
+      next.activeScheme = action.id;
+      return next;
+    }
+    if (action.type === 'createScheme') {
+      var verdict = validateSchemeName(action.name, next.schemes);
+      if (!verdict.ok) return null;
+      var source = activeSchemeOf(next);
+      if (source === null) return null;
+      // Full independent copy of the current scheme, appended in creation
+      // order, and the new scheme becomes active (spec B: 新建方案).
+      next.schemes.push(createSchemeFrom(source, nextSchemeId(next.schemes), verdict.name));
+      next.activeScheme = next.schemes[next.schemes.length - 1].id;
+      return next;
+    }
+    if (action.type === 'renameScheme') {
+      if (typeof action.id !== 'string') return null;
+      var target = null;
+      for (var r = 0; r < next.schemes.length; r++) {
+        if (next.schemes[r].id === action.id) target = next.schemes[r];
+      }
+      if (target === null || target.id === FACTORY_SCHEME_ID) return null; // factory: no rename
+      var renameVerdict = validateSchemeName(action.name, next.schemes, target.id);
+      if (!renameVerdict.ok) return null;
+      var targetIndex = -1;
+      for (var t2 = 0; t2 < next.schemes.length; t2++) {
+        if (next.schemes[t2] === target) targetIndex = t2;
+      }
+      var renamedScheme = cloneJson(target);
+      renamedScheme.name = renameVerdict.name;
+      next.schemes[targetIndex] = renamedScheme;
+      return next;
+    }
+    if (action.type === 'deleteScheme') {
+      if (typeof action.id !== 'string' || action.id === FACTORY_SCHEME_ID) return null; // factory: no delete
+      var deleteIndex = -1;
+      for (var d = 0; d < next.schemes.length; d++) {
+        if (next.schemes[d].id === action.id) deleteIndex = d;
+      }
+      if (deleteIndex === -1) return null;
+      next.schemes.splice(deleteIndex, 1);
+      // Deleting the current scheme falls back to 默认; deleting any other
+      // scheme leaves the selection untouched (spec B).
+      if (next.activeScheme === action.id) next.activeScheme = FACTORY_SCHEME_ID;
+      return next;
+    }
     return null;
   }
 
@@ -243,6 +380,19 @@
     if (action.type === 'toggleMaster') {
       return [{ op: 'set', path: ['enabled'], value: next.enabled }];
     }
+    if (action.type === 'selectScheme') {
+      return [{ op: 'set', path: ['activeScheme'], value: next.activeScheme }];
+    }
+    if (action.type === 'createScheme' || action.type === 'deleteScheme') {
+      // One versioned write (one revision) covering both changed fields: the
+      // schemes list plus the selection (create always switches; delete falls
+      // back to 默认 only when the current scheme was removed).
+      return [
+        { op: 'set', path: ['schemes'], value: next.schemes },
+        { op: 'set', path: ['activeScheme'], value: next.activeScheme },
+      ];
+    }
+    // toggleSpecialist and renameScheme only touch the schemes subtree.
     return [{ op: 'set', path: ['schemes'], value: next.schemes }];
   }
 
@@ -258,6 +408,17 @@
     schemeNew: '新建',
     schemeRename: '重命名',
     schemeDelete: '删除',
+    schemeCreateTitle: '新建方案',
+    schemeRenameTitle: '重命名方案',
+    schemeDeleteTitle: '删除方案',
+    schemeDeleteMessage: '确定删除「{name}」吗？删除后无法恢复。',
+    schemeNamePlaceholder: '输入方案名称',
+    schemeConfirm: '确定',
+    schemeCancel: '取消',
+    schemeNameHintEmpty: '名称不能为空',
+    schemeNameHintLong: '名称不能超过 40 个字符',
+    schemeNameHintDuplicate: '已存在同名方案',
+    schemeMenuTrigger: '选择方案',
     masterLabel: '启用智能体委派',
     masterDescription: '打开后，主会话可以把任务派给这些智能体。关掉后全部停用，设置会保留。',
     modelColumn: '模型',
@@ -295,6 +456,17 @@
     schemeNew: 'New',
     schemeRename: 'Rename',
     schemeDelete: 'Delete',
+    schemeCreateTitle: 'New scheme',
+    schemeRenameTitle: 'Rename scheme',
+    schemeDeleteTitle: 'Delete scheme',
+    schemeDeleteMessage: 'Delete "{name}"? This cannot be undone.',
+    schemeNamePlaceholder: 'Enter a scheme name',
+    schemeConfirm: 'Confirm',
+    schemeCancel: 'Cancel',
+    schemeNameHintEmpty: 'Name cannot be empty',
+    schemeNameHintLong: 'Name cannot exceed 40 characters',
+    schemeNameHintDuplicate: 'A scheme with this name already exists',
+    schemeMenuTrigger: 'Choose a scheme',
     masterLabel: 'Enable agent delegation',
     masterDescription: 'When on, the main session can hand tasks to these specialists. Turning it off disables all of them; settings are kept.',
     modelColumn: 'Model',
@@ -359,11 +531,31 @@
         externalLabel: toolsLabel,
       });
     }
+    // Scheme list for the dropdown: factory scheme first (even if the stored
+    // order was scrambled), then user schemes in creation order. `name` keeps
+    // the raw stored name (rename prefill); `label` is the display string
+    // (the factory scheme renders as the localized 默认).
+    var schemes = [];
+    var factory = null;
+    for (var s = 0; s < normalized.schemes.length; s++) {
+      var entry = normalized.schemes[s];
+      var item = {
+        id: entry.id,
+        name: entry.name,
+        label: entry.id === FACTORY_SCHEME_ID ? copy.schemeDefault : entry.name,
+      };
+      if (entry.id === FACTORY_SCHEME_ID) factory = item;
+      else schemes.push(item);
+    }
+    if (factory !== null) schemes.unshift(factory);
     return {
       status: 'ready',
       masterEnabled: normalized.enabled === true,
+      schemeId: scheme.id,
       schemeName: scheme.id === FACTORY_SCHEME_ID ? copy.schemeDefault : scheme.name,
+      schemeRawName: scheme.name,
       schemeIsFactory: scheme.id === FACTORY_SCHEME_ID,
+      schemes: schemes,
       agents: agents,
     };
   }
@@ -466,14 +658,296 @@
         ] }, agent.agent);
       }
 
+      // ── scheme controls (ticket 03) ────────────────────────────────────────
+      // All popovers are plugin-written (spec H): theme variables only, prefixed
+      // classes, focus management, Esc + outside-mousedown close. The dropdown
+      // is a plain listbox today; ticket 04 turns it into a grouped menu, so
+      // options render through one path keyed by item id (groups slot in
+      // without a redesign).
+
+      /** The scheme dropdown: trigger button + listbox popup. */
+      function SchemeDropdown(props) {
+        var openState = react.useState(false);
+        var open = openState[0];
+        var setOpen = openState[1];
+        var highlightState = react.useState(0);
+        var highlight = highlightState[0];
+        var setHighlight = highlightState[1];
+        var triggerRef = react.useRef(null);
+        var listRef = react.useRef(null);
+
+        // While open: focus the listbox, start on the current scheme, and wire
+        // Esc + outside-mousedown (capture) so clicks anywhere else dismiss it.
+        react.useEffect(function () {
+          if (!open) return undefined;
+          var current = 0;
+          for (var i = 0; i < props.schemes.length; i++) {
+            if (props.schemes[i].id === props.currentId) current = i;
+          }
+          setHighlight(current);
+          if (listRef.current !== null) listRef.current.focus();
+          var onKey = function (event) {
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              setOpen(false);
+              if (triggerRef.current !== null) triggerRef.current.focus();
+            }
+          };
+          var onOutside = function (event) {
+            if (listRef.current !== null && listRef.current.contains(event.target)) return;
+            if (triggerRef.current !== null && triggerRef.current.contains(event.target)) return;
+            setOpen(false);
+          };
+          document.addEventListener('keydown', onKey, true);
+          document.addEventListener('mousedown', onOutside, true);
+          return function () {
+            document.removeEventListener('keydown', onKey, true);
+            document.removeEventListener('mousedown', onOutside, true);
+          };
+        }, [open]);
+
+        function choose(scheme) {
+          setOpen(false);
+          if (triggerRef.current !== null) triggerRef.current.focus();
+          if (scheme.id !== props.currentId) props.onSelect(scheme.id);
+        }
+
+        var options = [];
+        for (var i = 0; i < props.schemes.length; i++) {
+          (function (scheme, index) {
+            options.push(jsx.jsx('button', {
+              type: 'button',
+              role: 'option',
+              id: NS + '-scheme-option-' + scheme.id,
+              'aria-selected': scheme.id === props.currentId ? 'true' : 'false',
+              className: CSS_PREFIX + '-option'
+                + (scheme.id === props.currentId ? ' is-current' : '')
+                + (index === highlight ? ' is-highlight' : ''),
+              onMouseEnter: function () { setHighlight(index); },
+              onClick: function () { choose(scheme); },
+              children: [
+                jsx.jsx('span', {
+                  className: CSS_PREFIX + '-optionmark',
+                  'aria-hidden': 'true',
+                  children: scheme.id === props.currentId ? '✓' : '',
+                }, 'mark'),
+                jsx.jsx('span', { children: scheme.label }, 'label'),
+              ],
+            }, 'option-' + scheme.id));
+          })(props.schemes[i], i);
+        }
+
+        var activeId = props.schemes[highlight] ? NS + '-scheme-option-' + props.schemes[highlight].id : undefined;
+
+        return jsx.jsxs('div', { className: CSS_PREFIX + '-menu', children: [
+          jsx.jsxs('button', {
+            ref: triggerRef,
+            type: 'button',
+            className: CSS_PREFIX + '-trigger',
+            'aria-label': props.label,
+            'aria-haspopup': 'listbox',
+            'aria-expanded': open ? 'true' : 'false',
+            onClick: function () { setOpen(!open); },
+            children: [
+              jsx.jsx('span', { className: CSS_PREFIX + '-triggervalue', children: props.currentLabel }, 'value'),
+              jsx.jsx('span', {
+                className: CSS_PREFIX + '-triggerarrow',
+                'aria-hidden': 'true',
+                children: open ? '▲' : '▼',
+              }, 'arrow'),
+            ],
+          }, 'trigger'),
+          open
+            ? jsx.jsxs('div', {
+                ref: listRef,
+                role: 'listbox',
+                className: CSS_PREFIX + '-menupop',
+                tabIndex: -1,
+                'aria-label': props.menuLabel,
+                'aria-activedescendant': activeId,
+                onKeyDown: function (event) {
+                  var count = props.schemes.length;
+                  var next = highlight;
+                  if (event.key === 'ArrowDown') next = Math.min(highlight + 1, count - 1);
+                  else if (event.key === 'ArrowUp') next = Math.max(highlight - 1, 0);
+                  else if (event.key === 'Home') next = 0;
+                  else if (event.key === 'End') next = count - 1;
+                  else if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    if (props.schemes[highlight]) choose(props.schemes[highlight]);
+                    return;
+                  } else {
+                    return;
+                  }
+                  event.preventDefault();
+                  setHighlight(next);
+                },
+                children: options,
+              }, 'popup')
+            : null,
+        ] }, 'dropdown');
+      }
+
+      /**
+       * Name input popover (新建 / 重命名 share it). `evaluate(name)` returns
+       * { ok: true, name } or { ok: false, hint }; the caller owns validation
+       * and hint copy so this component never touches the dictionaries.
+       * Invalid input shows the hint inline and performs no write.
+       */
+      function NamePopover(props) {
+        var inputRef = react.useRef(null);
+        var panelRef = react.useRef(null);
+        var errorState = react.useState('');
+        var error = errorState[0];
+        var setError = errorState[1];
+
+        react.useEffect(function () {
+          if (inputRef.current !== null) inputRef.current.focus();
+          var onOutside = function (event) {
+            if (panelRef.current !== null && panelRef.current.contains(event.target)) return;
+            props.onCancel();
+          };
+          document.addEventListener('mousedown', onOutside, true);
+          return function () { document.removeEventListener('mousedown', onOutside, true); };
+        }, []);
+
+        function confirm() {
+          var value = inputRef.current === null ? '' : inputRef.current.value;
+          var verdict = props.evaluate(value);
+          if (verdict.ok) {
+            props.onConfirm(verdict.name);
+          } else {
+            setError(verdict.hint);
+            if (inputRef.current !== null) inputRef.current.focus();
+          }
+        }
+
+        var nodes = [
+          jsx.jsx('p', { className: CSS_PREFIX + '-dialogtitle', children: props.title }, 'title'),
+          jsx.jsx('input', {
+            ref: inputRef,
+            type: 'text',
+            className: CSS_PREFIX + '-field',
+            placeholder: props.placeholder,
+            defaultValue: props.initialName || '',
+            // onInput (not onChange): for text fields they are equivalent —
+            // and the DOM `input` event fires immediately on keystrokes in
+            // every environment, including the simulated-DOM test realm.
+            onInput: function () { if (error !== '') setError(''); },
+            onKeyDown: function (event) {
+              // Enter confirms (symmetric with the dropdown's Enter select).
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                confirm();
+              }
+            },
+          }, 'input'),
+        ];
+        if (error !== '') {
+          nodes.push(jsx.jsx('p', { className: CSS_PREFIX + '-hint', role: 'alert', children: error }, 'hint'));
+        }
+        nodes.push(jsx.jsxs('div', { className: CSS_PREFIX + '-dialogactions', children: [
+          jsx.jsx('button', {
+            type: 'button',
+            className: CSS_PREFIX + '-btn',
+            onClick: props.onCancel,
+            children: props.cancelLabel,
+          }, 'cancel'),
+          jsx.jsx('button', {
+            type: 'button',
+            className: CSS_PREFIX + '-btn ' + CSS_PREFIX + '-btnprimary',
+            onClick: confirm,
+            children: props.confirmLabel,
+          }, 'confirm'),
+        ] }, 'actions'));
+
+        return jsx.jsx('div', {
+          ref: panelRef,
+          role: 'dialog',
+          'aria-modal': 'true',
+          className: CSS_PREFIX + '-dialog',
+          onKeyDown: function (event) {
+            if (event.key === 'Escape') props.onCancel();
+          },
+          children: nodes,
+        }, 'dialog');
+      }
+
+      /** Delete confirmation popover (spec B: 删除需要先确认). */
+      function ConfirmPopover(props) {
+        var panelRef = react.useRef(null);
+        var confirmRef = react.useRef(null);
+
+        react.useEffect(function () {
+          if (confirmRef.current !== null) confirmRef.current.focus();
+          var onOutside = function (event) {
+            if (panelRef.current !== null && panelRef.current.contains(event.target)) return;
+            props.onCancel();
+          };
+          document.addEventListener('mousedown', onOutside, true);
+          return function () { document.removeEventListener('mousedown', onOutside, true); };
+        }, []);
+
+        return jsx.jsxs('div', {
+          ref: panelRef,
+          role: 'dialog',
+          'aria-modal': 'true',
+          className: CSS_PREFIX + '-dialog',
+          onKeyDown: function (event) {
+            if (event.key === 'Escape') props.onCancel();
+          },
+          children: [
+            jsx.jsx('p', { className: CSS_PREFIX + '-dialogtitle', children: props.title }, 'title'),
+            jsx.jsx('p', { className: CSS_PREFIX + '-dialogmessage', children: props.message }, 'message'),
+            jsx.jsxs('div', { className: CSS_PREFIX + '-dialogactions', children: [
+              jsx.jsx('button', {
+                type: 'button',
+                className: CSS_PREFIX + '-btn',
+                onClick: props.onCancel,
+                children: props.cancelLabel,
+              }, 'cancel'),
+              jsx.jsx('button', {
+                ref: confirmRef,
+                type: 'button',
+                className: CSS_PREFIX + '-btn ' + CSS_PREFIX + '-btndanger',
+                onClick: props.onConfirm,
+                children: props.confirmLabel,
+              }, 'confirm'),
+            ] }, 'actions'),
+          ],
+        }, 'dialog');
+      }
+
       /**
        * The settings section component. Owner props: { close } (unused in ticket
-       * 02); face props: { t, usePage, actions: { toggleMaster, toggleSpecialist } }.
+       * 02); face props: { t, usePage, actions: { toggleMaster, toggleSpecialist,
+       * selectScheme, createScheme, renameScheme, deleteScheme } }.
        */
       function DelegationSection(props) {
         var t = props.t;
         var page = props.usePage();
+        // Open scheme popover, if any: { kind: null | 'create' | 'rename' |
+        // 'delete', nonce, schemeId?, initialName? }. The nonce keys the popover
+        // component so every open remounts it fresh (focus reset included).
+        var popoverState = react.useState({ kind: null, nonce: 0 });
+        var popover = popoverState[0];
+        var setPopover = popoverState[1];
+        var popoverNonce = react.useRef(0);
         var children = [];
+
+        function openSchemePopover(kind, extra) {
+          popoverNonce.current += 1;
+          var next = { kind: kind, nonce: popoverNonce.current };
+          if (extra) {
+            if (extra.schemeId !== undefined) next.schemeId = extra.schemeId;
+            if (extra.initialName !== undefined) next.initialName = extra.initialName;
+          }
+          setPopover(next);
+        }
+
+        function closeSchemePopover() {
+          setPopover({ kind: null, nonce: 0 });
+        }
 
         if (page.status !== 'ready') {
           children.push(jsx.jsx('h3', { className: CSS_PREFIX + '-title', children: t('title') }, 'title'));
@@ -496,22 +970,95 @@
         children.push(jsx.jsx('h3', { className: CSS_PREFIX + '-title', children: t('title') }, 'title'));
         children.push(jsx.jsx('p', { className: CSS_PREFIX + '-intro', children: t('intro') }, 'intro'));
 
-        // Scheme row: display-only in ticket 02; only the factory scheme exists,
-        // so 新建/重命名/删除 stay disabled (ticket 03 makes them work).
+        // Scheme row (ticket 03): dropdown on the left, 新建/重命名/删除 on the
+        // right. 重命名/删除 are disabled on the protected factory scheme
+        // (spec B); 新建 stays enabled.
+        function evaluateSchemeName(value) {
+          var verdict = validateSchemeName(value, page.schemes, popover.kind === 'rename' ? popover.schemeId : undefined);
+          if (verdict.ok) return verdict;
+          if (verdict.reason === 'long') return { ok: false, hint: t('schemeNameHintLong') };
+          if (verdict.reason === 'duplicate') return { ok: false, hint: t('schemeNameHintDuplicate') };
+          return { ok: false, hint: t('schemeNameHintEmpty') };
+        }
+
+        var popoverNode = null;
+        if (popover.kind === 'create') {
+          popoverNode = jsx.jsx(NamePopover, {
+            title: t('schemeCreateTitle'),
+            placeholder: t('schemeNamePlaceholder'),
+            confirmLabel: t('schemeConfirm'),
+            cancelLabel: t('schemeCancel'),
+            evaluate: evaluateSchemeName,
+            onConfirm: function (name) {
+              closeSchemePopover();
+              props.actions.createScheme(name);
+            },
+            onCancel: closeSchemePopover,
+          }, 'popover-create-' + popover.nonce);
+        } else if (popover.kind === 'rename') {
+          popoverNode = jsx.jsx(NamePopover, {
+            initialName: popover.initialName,
+            title: t('schemeRenameTitle'),
+            placeholder: t('schemeNamePlaceholder'),
+            confirmLabel: t('schemeConfirm'),
+            cancelLabel: t('schemeCancel'),
+            evaluate: evaluateSchemeName,
+            onConfirm: function (name) {
+              var schemeId = popover.schemeId;
+              closeSchemePopover();
+              props.actions.renameScheme(schemeId, name);
+            },
+            onCancel: closeSchemePopover,
+          }, 'popover-rename-' + popover.nonce);
+        } else if (popover.kind === 'delete') {
+          popoverNode = jsx.jsx(ConfirmPopover, {
+            title: t('schemeDeleteTitle'),
+            message: t('schemeDeleteMessage', { name: page.schemeName }),
+            confirmLabel: t('schemeConfirm'),
+            cancelLabel: t('schemeCancel'),
+            onConfirm: function () {
+              var schemeId = popover.schemeId;
+              closeSchemePopover();
+              props.actions.deleteScheme(schemeId);
+            },
+            onCancel: closeSchemePopover,
+          }, 'popover-delete-' + popover.nonce);
+        }
+
         children.push(jsx.jsxs('div', { className: CSS_PREFIX + '-card', children: [
           jsx.jsxs('div', { className: CSS_PREFIX + '-rowmain', children: [
             jsx.jsx('p', { className: CSS_PREFIX + '-rowtitle', children: t('schemeLabel') }, 'label'),
             jsx.jsx('p', { className: CSS_PREFIX + '-rowdesc', children: t('schemeDescription') }, 'desc'),
           ] }, 'main'),
-          jsx.jsxs('select', {
-            className: CSS_PREFIX + '-select',
-            'aria-label': t('schemeLabel'),
-            disabled: true,
-            children: [jsx.jsx('option', { children: page.schemeName }, 'option')],
-          }, 'select'),
-          jsx.jsx('button', { type: 'button', className: CSS_PREFIX + '-btn', disabled: true, children: t('schemeNew') }, 'new'),
-          jsx.jsx('button', { type: 'button', className: CSS_PREFIX + '-btn', disabled: true, children: t('schemeRename') }, 'rename'),
-          jsx.jsx('button', { type: 'button', className: CSS_PREFIX + '-btn', disabled: true, children: t('schemeDelete') }, 'delete'),
+          jsx.jsx(SchemeDropdown, {
+            schemes: page.schemes,
+            currentId: page.schemeId,
+            currentLabel: page.schemeName,
+            label: t('schemeLabel'),
+            menuLabel: t('schemeMenuTrigger'),
+            onSelect: function (id) { props.actions.selectScheme(id); },
+          }, 'dropdown'),
+          jsx.jsx('button', {
+            type: 'button',
+            className: CSS_PREFIX + '-btn',
+            onClick: function () { openSchemePopover('create'); },
+            children: t('schemeNew'),
+          }, 'new'),
+          jsx.jsx('button', {
+            type: 'button',
+            className: CSS_PREFIX + '-btn',
+            disabled: page.schemeIsFactory,
+            onClick: function () { openSchemePopover('rename', { schemeId: page.schemeId, initialName: page.schemeRawName }); },
+            children: t('schemeRename'),
+          }, 'rename'),
+          jsx.jsx('button', {
+            type: 'button',
+            className: CSS_PREFIX + '-btn',
+            disabled: page.schemeIsFactory,
+            onClick: function () { openSchemePopover('delete', { schemeId: page.schemeId }); },
+            children: t('schemeDelete'),
+          }, 'delete'),
+          popoverNode,
         ] }, 'scheme'));
 
         children.push(jsx.jsxs('div', { className: CSS_PREFIX + '-card', children: [
@@ -602,7 +1149,11 @@
           function recompute() {
             var snap = form.getSnapshot();
             if (snap.status === 'ready') {
-              pageStore.update(derivePageState(snap.value, makeCopy()));
+              // The notice is UI state layered on the derived page; a plain
+              // re-derive (form folded back, locale switch) must not wipe it.
+              pageStore.update(Object.assign({}, derivePageState(snap.value, makeCopy()), {
+                reloadNotice: pageStore.getSnapshot().reloadNotice === true,
+              }));
             } else {
               pageStore.update({ status: snap.status });
             }
@@ -632,6 +1183,18 @@
             },
             toggleSpecialist: function (agent, next) {
               perform({ type: 'toggleSpecialist', agent: agent, value: !!next });
+            },
+            selectScheme: function (id) {
+              perform({ type: 'selectScheme', id: id });
+            },
+            createScheme: function (name) {
+              perform({ type: 'createScheme', name: name });
+            },
+            renameScheme: function (id, name) {
+              perform({ type: 'renameScheme', id: id, name: name });
+            },
+            deleteScheme: function (id) {
+              perform({ type: 'deleteScheme', id: id });
             },
           };
 
@@ -704,11 +1267,15 @@
           DelegationSection: DelegationSection,
           Switch: Switch,
           AgentRow: AgentRow,
+          SchemeDropdown: SchemeDropdown,
+          NamePopover: NamePopover,
+          ConfirmPopover: ConfirmPopover,
           createSnapshotStore: createSnapshotStore,
           dictionaries: { zh: zh, en: en },
           // Pure layer mirror (parity-tested against config.js):
           AGENT_IDS: AGENT_IDS,
           FACTORY_SCHEME_ID: FACTORY_SCHEME_ID,
+          SCHEME_NAME_MAX: SCHEME_NAME_MAX,
           isPlainObject: isPlainObject,
           cloneJson: cloneJson,
           defaultAssignment: defaultAssignment,
@@ -718,6 +1285,9 @@
           defaultConfig: defaultConfig,
           normalizeConfig: normalizeConfig,
           activeSchemeOf: activeSchemeOf,
+          validateSchemeName: validateSchemeName,
+          nextSchemeId: nextSchemeId,
+          createSchemeFrom: createSchemeFrom,
           applyAction: applyAction,
           planWrite: planWrite,
           derivePageState: derivePageState,

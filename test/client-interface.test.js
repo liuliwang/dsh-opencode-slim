@@ -239,6 +239,9 @@ test('dictionaries carry every rendered key, non-empty, in zh and en', () => {
   const keys = [
     'nav', 'title', 'intro',
     'schemeLabel', 'schemeDescription', 'schemeNameDefault', 'schemeNew', 'schemeRename', 'schemeDelete',
+    'schemeCreateTitle', 'schemeRenameTitle', 'schemeDeleteTitle', 'schemeDeleteMessage',
+    'schemeNamePlaceholder', 'schemeConfirm', 'schemeCancel',
+    'schemeNameHintEmpty', 'schemeNameHintLong', 'schemeNameHintDuplicate', 'schemeMenuTrigger',
     'masterLabel', 'masterDescription',
     'modelColumn', 'effortColumn', 'toolsColumn',
     'followMain', 'follow', 'defaultEffort', 'allTools', 'noneTools', 'selectedCount',
@@ -364,14 +367,17 @@ test('zh page renders every row of ticket 02 in order with live switches', async
   assert.ok(text.includes(zhDict.masterDescription), 'master row carries its description');
   assert.ok(text.includes(zhDict.footnote));
 
-  // Scheme row: display-only — one disabled select showing 默认, three disabled buttons.
-  const select = getByRole(view.container, 'combobox');
-  assert.equal(select.disabled, true, 'scheme switching arrives with ticket 03');
-  assert.equal(select.getAttribute('aria-label'), zhDict.schemeLabel);
-  assert.equal(select.textContent, '默认');
+  // Scheme row (ticket 03): dropdown trigger showing 默认 plus 新建/重命名/删除.
+  // On the protected factory scheme the latter two are disabled (spec B).
+  const trigger = getByRole(view.container, 'button', { name: zhDict.schemeLabel });
+  assert.equal(trigger.getAttribute('aria-haspopup'), 'listbox', 'the dropdown announces its listbox popup');
+  assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+  assert.ok(trigger.textContent.includes('默认'));
+  assert.equal(getByRole(view.container, 'button', { name: '新建' }).disabled, false, '新建 stays enabled');
+  assert.equal(getByRole(view.container, 'button', { name: '重命名' }).disabled, true, 'the factory scheme cannot be renamed');
+  assert.equal(getByRole(view.container, 'button', { name: '删除' }).disabled, true, 'the factory scheme cannot be deleted');
   const schemeButtons = getAllByRole(view.container, 'button').filter((el) => el.getAttribute('role') !== 'switch');
-  assert.deepEqual(schemeButtons.map((el) => el.textContent), ['新建', '重命名', '删除']);
-  for (const button of schemeButtons) assert.equal(button.disabled, true, 'scheme buttons are greyed in ticket 02');
+  assert.deepEqual(schemeButtons.map((el) => el.getAttribute('aria-label') ?? el.textContent).map((s) => s.slice(0, 4)), ['多智能体', '新建', '重命名', '删除']);
 
   // Switches: master first, then the five specialists in the fixed directory order.
   const switches = getAllByRole(view.container, 'switch');
@@ -419,7 +425,9 @@ test('en page renders the same structure with English copy', async () => {
   assert.equal(getByRole(view.container, 'heading', { name: 'Agent delegation' }).textContent, 'Agent delegation');
   assert.ok(text.includes('Explorer explorer'), 'row title shows name plus code');
   assert.ok(text.includes('Follow main session'));
-  assert.equal(getByRole(view.container, 'combobox').textContent, 'Default');
+  assert.equal(getByRole(view.container, 'button', { name: enDict.schemeLabel }).textContent.includes('Default'), true);
+  assert.equal(getByRole(view.container, 'button', { name: 'Rename' }).disabled, true, 'rename is disabled on Default');
+  assert.equal(getByRole(view.container, 'button', { name: 'Delete' }).disabled, true, 'delete is disabled on Default');
   assert.deepEqual(
     getAllByRole(view.container, 'switch').map((el) => el.getAttribute('aria-label')),
     [enDict.masterLabel, 'Explorer', 'Oracle', 'Designer', 'Fixer', 'Observer'],
@@ -532,7 +540,7 @@ test('apply derives the page from the form and fences writes with the revision',
   const ready = store.getSnapshot();
   assert.equal(ready.status, 'ready');
   assert.equal(ready.masterEnabled, true);
-  assert.equal(ready.reloadNotice, undefined);
+  assert.equal(ready.reloadNotice, false);
 
   // An external change bumps the revision → the page reloads and says so.
   form.setReady(T.applyAction(T.defaultConfig(), { type: 'toggleMaster', value: false }));
