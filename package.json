@@ -16,6 +16,8 @@
     "index.js",
     "client.js",
     "config.js",
+    "specialists.js",
+    "delegation.js",
     "cordis.patch.yml",
     "locale",
     "README.md",

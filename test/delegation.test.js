@@ -1,0 +1,578 @@
+// Delegation trunk tests (ticket 06, layer A: fake-host objects).
+//
+// Covers the full delegation seam with plain-object hosts: the specialist
+// catalog and prompts (specialists.js), the pure selectors over the live
+// config (enabledSpecialists / delegationLive / isParentless), the wiring
+// (wireDelegation: inject + agent/created branches), and the `slim_delegate`
+// tool (schema shape, spawn spec, name-collision retry, graceful degradation).
+//
+// NOTE: the host-module hook MUST be imported first, and every module with
+// bare-specifier host dependencies (index.js → @deepseek-ai/schemastery,
+// delegation.js → @deepseek-ai/dsh-tools, config.js → schemastery) must be
+// imported DYNAMICALLY afterwards (same pattern as host-half.test.js):
+// static-import resolution of the whole graph happens at link time, before
+// the hook module is evaluated, so a static import would bypass the hooks.
+
+import './helpers/host-module-hook.js';
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+const { Config } = await import('../index.js');
+const { AGENT_IDS } = await import('../config.js');
+const { SPECIALISTS, buildRoutingText, buildSpecialistPrompt } = await import('../specialists.js');
+const {
+  DELEGATE_TOOL_NAME,
+  createDelegateTool,
+  delegationLive,
+  enabledSpecialists,
+  isParentless,
+  wireDelegation,
+} = await import('../delegation.js');
+
+// ---------------------------------------------------------------------------
+// Fake hosts
+
+/** Live-config stub with the same `.get()` accessors the volatile Config has. */
+function configStub({ master = true, enabledIds = [...AGENT_IDS], schemeExists = true } = {}) {
+  return {
+    enabled: { get: () => master },
+    activeScheme: { get: () => (schemeExists ? 'default' : 'missing-scheme') },
+    schemes: {
+      get: () => [
+        {
+          id: 'default',
+          name: '',
+          specialists: Object.fromEntries(
+            AGENT_IDS.map((id) => [
+              id,
+              { enabled: enabledIds.includes(id), model: 'inherit', effort: 'default', externalTools: 'all' },
+            ]),
+          ),
+        },
+      ],
+    },
+  };
+}
+
+/**
+ * Plugin-context fake: records injects, keeps named event handlers, and
+ * provides a `subagents` inject child whose provider set is configurable.
+ */
+function makePluginCtx({ providers = new Set(['spawn']) } = {}) {
+  const state = { injects: [], handlers: new Map() };
+  const ctx = {
+    fiber: Symbol('fiber'),
+    on(name, handler) {
+      state.handlers.set(name, handler);
+      return () => state.handlers.delete(name);
+    },
+    effect(fn) {
+      return fn();
+    },
+    inject(names, callback) {
+      state.injects.push([...names]);
+      const child = {
+        subagents: { getProvider: (name) => (providers.has(name) ? { name } : undefined) },
+        effect: (fn) => fn(),
+      };
+      return callback(child);
+    },
+    emit(name, payload) {
+      const handler = state.handlers.get(name);
+      assert.ok(handler, `no handler registered for ${name}`);
+      return handler(payload);
+    },
+  };
+  return { ctx, state };
+}
+
+/** Agent fake: records tool + section registrations on its own scope. */
+function makeAgent({ id = 'agent-main', parentless = true } = {}) {
+  const attached = { tools: [], sections: [] };
+  const agent = {
+    id,
+    session: { header: parentless ? {} : { parentSession: 'parent-1', origin: 'subagent' } },
+    ctx: {
+      tools: { register: (tool) => (attached.tools.push(tool), () => {}) },
+      systemPrompt: {
+        getSectionOrder: (name) => ({ TOOL_SUBAGENT: 2800, DEPLOYMENT_PERSONA_PREFIX: 0 })[name],
+        section: (section) => (attached.sections.push(section), () => {}),
+      },
+      effect: (fn) => fn(),
+    },
+    attached,
+  };
+  return agent;
+}
+
+/**
+ * Parent-agent fake whose `startActivation` emulates the host's sibling-name
+ * reservation: a name already used by this parent rejects with the host's
+ * DUPLICATE_AGENT_NAME error code before anything is reserved.
+ */
+function makeParent() {
+  const used = new Set();
+  const specs = [];
+  const agent = {
+    id: 'main-1',
+    session: { header: {} },
+    ctx: {
+      subagents: {
+        async startActivation(spec) {
+          specs.push(spec);
+          if (used.has(spec.name)) {
+            throw Object.assign(new Error(`agent name "${spec.name}" is already used`), {
+              code: 'DUPLICATE_AGENT_NAME',
+            });
+          }
+          used.add(spec.name);
+          return { childId: spec.childId, name: spec.name };
+        },
+      },
+    },
+  };
+  return { agent, specs };
+}
+
+/** Standalone delegation bookkeeping for tool-level tests. */
+function stubDelegation() {
+  const pending = new Map();
+  const names = new Map();
+  return {
+    pending,
+    reserveChild: (id, code) => pending.set(id, code),
+    releaseChild: (id) => pending.delete(id),
+    takenNames: (parentId) => names.get(parentId),
+    rememberName: (parentId, name) => {
+      let set = names.get(parentId);
+      if (set === undefined) names.set(parentId, (set = new Set()));
+      set.add(name);
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Catalog and prompts (specialists.js)
+
+test('catalog: the five specialists with codes, zh names and read-only flags', () => {
+  assert.deepEqual(Object.keys(SPECIALISTS), AGENT_IDS);
+  assert.deepEqual(
+    AGENT_IDS.map((id) => SPECIALISTS[id].name),
+    ['侦察员', '顾问', '设计师', '修复师', '观察员'],
+  );
+  assert.deepEqual(
+    AGENT_IDS.filter((id) => SPECIALISTS[id].readOnly),
+    ['explorer', 'oracle', 'observer'],
+    'explorer/oracle/observer are read-only; designer/fixer may change files',
+  );
+  for (const specialist of Object.values(SPECIALISTS)) {
+    assert.match(specialist.duty, /\.$/, 'each duty sentence is self-contained English');
+  }
+});
+
+test('prompts: role text, file rules by read-only flag, return convention, no leftover placeholders', () => {
+  for (const code of AGENT_IDS) {
+    const prompt = buildSpecialistPrompt(code);
+    assert.ok(prompt.startsWith(`You are ${SPECIALISTS[code].name === '设计师' ? 'a Designer' : code.charAt(0).toUpperCase() + code.slice(1)}`), `${code} prompt opens with its role`);
+    if (SPECIALISTS[code].readOnly) {
+      assert.ok(prompt.includes('READ-ONLY: inspect and report; do not modify files.'));
+      assert.ok(!prompt.includes('dry-run first'), `${code} must not carry the writable rule`);
+    } else {
+      assert.ok(prompt.includes('verify the target set and quote paths; dry-run first when practical.'));
+    }
+    assert.ok(prompt.includes('## Returning Results'));
+    assert.ok(prompt.includes('主智能体'));
+    assert.ok(!prompt.includes('${'), `${code} prompt must have every placeholder substituted`);
+  }
+});
+
+test('fixer prompt: @designer handoff replaced by a caller-decides note', () => {
+  const prompt = buildSpecialistPrompt('fixer');
+  assert.ok(!prompt.includes('@designer'), 'DSH subagents cannot address each other');
+  assert.ok(prompt.includes('should go to design (designer)'));
+  assert.ok(prompt.includes('decides any follow-up'));
+});
+
+test('buildSpecialistPrompt throws on an unknown specialist code', () => {
+  assert.throws(() => buildSpecialistPrompt('nosuch'), /unknown specialist/);
+});
+
+test('routing text: lists enabled specialists with duties and read-only markers; stays compact', () => {
+  assert.equal(buildRoutingText([]), '');
+  const enabled = enabledSpecialists(configStub({ enabledIds: ['explorer', 'designer', 'observer'] }));
+  const text = buildRoutingText(enabled);
+  assert.ok(text.includes('`explorer` (read-only)'));
+  assert.ok(text.includes('`designer` (may change files)'));
+  assert.ok(text.includes('`observer` (read-only)'));
+  assert.ok(!text.includes('`oracle`'), 'disabled specialists stay out of the routing section');
+  assert.ok(text.includes('self-contained'));
+  assert.ok(text.includes('full file path'));
+  assert.ok(text.includes('completion notice'));
+  assert.ok(text.length < 1400, `routing section must stay well under ~300 tokens (got ${text.length} chars)`);
+});
+
+// ---------------------------------------------------------------------------
+// Pure selectors over the live config
+
+test('enabledSpecialists: defaults enable all five, in AGENT_IDS order', () => {
+  const resolved = Config(undefined);
+  assert.deepEqual(
+    enabledSpecialists(resolved).map((s) => s.code),
+    AGENT_IDS,
+  );
+});
+
+test('enabledSpecialists: honors per-specialist enabled flags and ignores unknown ids', () => {
+  const resolved = Config({
+    schemes: [
+      {
+        id: 'default',
+        specialists: { explorer: { enabled: false }, bogus: { enabled: true } },
+      },
+    ],
+  });
+  assert.deepEqual(
+    enabledSpecialists(resolved).map((s) => s.code),
+    ['oracle', 'designer', 'fixer', 'observer'],
+  );
+});
+
+test('enabledSpecialists: a dangling active scheme falls back to the factory defaults', () => {
+  // normalizeConfig repairs an unknown activeScheme to the factory scheme, so
+  // a dangling id means "factory defaults apply", not "nothing is delegated".
+  assert.deepEqual(
+    enabledSpecialists(configStub({ schemeExists: false })).map((s) => s.code),
+    AGENT_IDS,
+  );
+  assert.deepEqual(enabledSpecialists(undefined), []);
+});
+
+test('delegationLive: master, at least one specialist, and the spawn provider are all required', () => {
+  const subagents = { getProvider: (name) => (name === 'spawn' ? { name } : undefined) };
+  assert.equal(delegationLive(configStub(), subagents), true);
+  assert.equal(delegationLive(configStub({ master: false }), subagents), false);
+  assert.equal(delegationLive(configStub({ enabledIds: [] }), subagents), false);
+  assert.equal(delegationLive(configStub(), undefined), false);
+  assert.equal(delegationLive(configStub(), { getProvider: () => undefined }), false);
+  assert.equal(delegationLive(configStub(), {}), false);
+});
+
+test('isParentless: the session header decides', () => {
+  assert.equal(isParentless(makeAgent({ parentless: true })), true);
+  assert.equal(isParentless(makeAgent({ parentless: false })), false);
+  assert.equal(isParentless(undefined), true);
+});
+
+// ---------------------------------------------------------------------------
+// Wiring (wireDelegation)
+
+test('wireDelegation: returns null when the context cannot support wiring', () => {
+  assert.equal(wireDelegation({}, configStub()), null, 'no inject');
+  assert.equal(wireDelegation(undefined, configStub()), null);
+  const { ctx } = makePluginCtx();
+  assert.equal(wireDelegation(ctx, undefined), null, 'no config');
+});
+
+test('wireDelegation: without on/effect the inject still happens, listening does not', () => {
+  const injects = [];
+  const ctx = {
+    inject(names, callback) {
+      injects.push([...names]);
+      return callback({ effect: (fn) => fn(), subagents: undefined });
+    },
+  };
+  const delegation = wireDelegation(ctx, configStub());
+  assert.notEqual(delegation, null, 'inject-only contexts still wire the inject branch');
+  assert.deepEqual(injects, [['subagents']]);
+  // The delegation bookkeeping stays usable for spawn (names/release), but no
+  // agent/created surface can ever register — there is no event API to use.
+});
+
+test('wireDelegation: injects subagents and listens to agent/created when spawn is present', () => {
+  const { ctx, state } = makePluginCtx();
+  wireDelegation(ctx, configStub());
+  assert.deepEqual(state.injects, [['subagents']]);
+  assert.equal(state.handlers.has('agent/created'), true);
+});
+
+test('wireDelegation: without the spawn provider it waits for provider-added', () => {
+  const { ctx, state } = makePluginCtx({ providers: new Set() });
+  wireDelegation(ctx, configStub());
+  assert.equal(state.handlers.has('agent/created'), false, 'no listener before the backend appears');
+  assert.equal(state.handlers.has('subagent/provider-added'), true);
+  state.handlers.get('subagent/provider-added')({ name: 'spawn' });
+  assert.equal(state.handlers.has('agent/created'), true, 'listener starts once spawn registers');
+});
+
+test('agent/created: a parent-less session gets slim_delegate plus the routing section', () => {
+  const { ctx } = makePluginCtx();
+  const config = configStub({ enabledIds: ['explorer', 'fixer'] });
+  wireDelegation(ctx, config);
+  const agent = makeAgent();
+  ctx.emit('agent/created', { agent });
+
+  assert.equal(agent.attached.tools.length, 1);
+  assert.equal(agent.attached.tools[0].name, DELEGATE_TOOL_NAME);
+
+  assert.equal(agent.attached.sections.length, 1);
+  const section = agent.attached.sections[0];
+  assert.equal(section.name, 'slim:delegation');
+  assert.equal(section.order, 2801, 'immediately after the built-in subagent tool section');
+  assert.equal(section.interpolate, false);
+  assert.equal(typeof section.text, 'function', 'routing text re-reads the live config');
+  const text = section.text();
+  assert.ok(text.includes('`explorer`'));
+  assert.ok(text.includes('`fixer`'));
+  assert.ok(!text.includes('`oracle`'));
+});
+
+test('agent/created: master off or no specialists enabled attaches nothing', () => {
+  for (const config of [configStub({ master: false }), configStub({ enabledIds: [] })]) {
+    const { ctx } = makePluginCtx();
+    wireDelegation(ctx, config);
+    const agent = makeAgent();
+    ctx.emit('agent/created', { agent });
+    assert.equal(agent.attached.tools.length, 0, 'no tool while delegation is off');
+    assert.equal(agent.attached.sections.length, 0, 'no routing section while delegation is off');
+  }
+});
+
+test('agent/created: a delegated child spawned by someone else gets nothing', () => {
+  const { ctx } = makePluginCtx();
+  wireDelegation(ctx, configStub());
+  const agent = makeAgent({ parentless: false });
+  ctx.emit('agent/created', { agent });
+  assert.equal(agent.attached.tools.length, 0);
+  assert.equal(agent.attached.sections.length, 0);
+});
+
+test('agent/created: a plugin-spawned child gets exactly the specialist role section', () => {
+  const { ctx } = makePluginCtx();
+  const delegation = wireDelegation(ctx, configStub());
+  delegation.reserveChild('slim-abc', 'oracle');
+  const agent = makeAgent({ id: 'slim-abc', parentless: false });
+  ctx.emit('agent/created', { agent });
+
+  assert.equal(agent.attached.tools.length, 0, 'children get no delegation tool');
+  assert.equal(agent.attached.sections.length, 1);
+  const section = agent.attached.sections[0];
+  assert.equal(section.name, 'slim:specialist');
+  assert.equal(section.order, 1, 'right after the deployment persona prefix');
+  assert.equal(section.interpolate, false);
+  assert.equal(typeof section.text, 'string');
+  assert.ok(section.text.includes('You are Oracle'));
+  assert.ok(section.text.includes('READ-ONLY: inspect and report; do not modify files.'));
+  assert.ok(!section.text.includes('${'));
+});
+
+test('agent/created: the pending child id is consumed after matching', () => {
+  const { ctx } = makePluginCtx();
+  const delegation = wireDelegation(ctx, configStub());
+  delegation.reserveChild('slim-abc', 'oracle');
+  ctx.emit('agent/created', { agent: makeAgent({ id: 'slim-abc', parentless: false }) });
+  // A second creation reusing the id is treated as an unrelated agent: with a
+  // parent it would get nothing — here it is parent-less, so it gets the main
+  // surface, proving the pending entry no longer matches it.
+  const second = makeAgent({ id: 'slim-abc', parentless: true });
+  ctx.emit('agent/created', { agent: second });
+  assert.equal(second.attached.tools.length, 1);
+  assert.equal(second.attached.sections[0].name, 'slim:delegation');
+});
+
+// ---------------------------------------------------------------------------
+// The slim_delegate tool
+
+test('tool schema: agent+task are required, per-value duty descriptions survive compilation', () => {
+  const tool = createDelegateTool({
+    config: configStub(),
+    delegation: stubDelegation(),
+    liveNow: () => true,
+  });
+  assert.equal(tool.name, DELEGATE_TOOL_NAME);
+  assert.match(tool.description, /specialist/);
+
+  const parameters = tool.parameters;
+  assert.equal(parameters.type, 'object', 'defineTool compiles the implicit parameter map to an object schema');
+  assert.deepEqual(parameters.required, ['agent', 'task']);
+  const { agent, task, cwd } = parameters.properties;
+  assert.ok(Array.isArray(agent.oneOf));
+  assert.deepEqual(
+    agent.oneOf.map((branch) => branch.const),
+    AGENT_IDS,
+  );
+  for (const branch of agent.oneOf) {
+    assert.equal(branch.type, 'string');
+    assert.equal(branch.description, SPECIALISTS[branch.const].duty, 'each enum value carries its duty sentence');
+  }
+  assert.match(task.description, /self-contained/i);
+  assert.ok(!parameters.required.includes('cwd'), 'cwd is optional');
+  assert.equal(cwd.required, undefined);
+
+  assert.ok(tool.output?.schema, 'the tool definition carries an output schema');
+  const out = tool.output.schema;
+  assert.equal(out.type, 'object');
+  assert.equal(out.additionalProperties, false);
+  // Compilation lifts per-property required flags onto the object's required
+  // array (scalars keep only type + annotations).
+  assert.deepEqual(out.required, ['agent', 'subagent', 'model', 'note']);
+  for (const key of ['agent', 'subagent', 'model', 'note']) {
+    assert.equal(out.properties[key].type, 'string', `output.${key} is a string`);
+    assert.ok(out.properties[key].description, `output.${key} carries a description`);
+  }
+  assert.equal(typeof tool.output.render, 'function');
+  // The compiled wrapper validates args before delegating to the predicate.
+  assert.equal(tool.isConcurrencySafe({ agent: 'explorer', task: 't' }), true);
+  assert.equal(tool.isConcurrencySafe({}), false, 'invalid args are never concurrency-safe');
+});
+
+test('tool schema: the agent enum reflects the enabled set at attach time', () => {
+  const tool = createDelegateTool({
+    config: configStub({ enabledIds: ['explorer', 'observer'] }),
+    delegation: stubDelegation(),
+    liveNow: () => true,
+  });
+  assert.deepEqual(
+    tool.parameters.properties.agent.oneOf.map((branch) => branch.const),
+    ['explorer', 'observer'],
+  );
+});
+
+test('tool schema: a single enabled specialist compiles to a flat one-entry enum', () => {
+  const tool = createDelegateTool({
+    config: configStub({ enabledIds: ['observer'] }),
+    delegation: stubDelegation(),
+    liveNow: () => true,
+  });
+  const agent = tool.parameters.properties.agent;
+  assert.equal(agent.oneOf, undefined, 'oneOf needs at least two branches');
+  assert.deepEqual(agent.enum, ['observer']);
+  assert.equal(agent.description, SPECIALISTS.observer.duty);
+});
+
+test('execute: spawns a fresh-context child and returns the delegation receipt', async () => {
+  const { agent, specs } = makeParent();
+  const delegation = stubDelegation();
+  const tool = createDelegateTool({ config: configStub(), delegation, liveNow: () => true });
+  const signal = Symbol('signal');
+
+  const result = await tool.execute(
+    { agent: 'explorer', task: 'Find the auth flow\nsecond line', cwd: 'C:\\tmp' },
+    { agent, signal },
+  );
+
+  assert.deepEqual(result, {
+    agent: 'explorer',
+    subagent: 'explorer',
+    model: '跟随主会话',
+    note: 'Results arrive later as a completion notice from the child.',
+  });
+  assert.equal(specs.length, 1);
+  const spec = specs[0];
+  assert.equal(spec.provider, 'spawn');
+  assert.equal(spec.name, 'explorer');
+  assert.match(spec.childId, /^slim-/);
+  assert.equal(spec.label, '侦察员 · Find the auth flow');
+  assert.deepEqual(spec.prompt, [{ type: 'text', text: 'Find the auth flow\nsecond line' }]);
+  assert.equal(spec.cwd, 'C:\\tmp');
+  assert.equal(spec.parent, agent);
+  assert.equal(spec.signal, signal);
+  assert.equal(spec.delivery, 'parent', 'the result reports back to this session');
+  assert.equal('agentOptions' in spec, false, 'ticket 06: model always inherits the parent route');
+  assert.equal(delegation.pending.size, 0, 'the pending child id is released');
+  assert.equal(delegation.takenNames(agent.id)?.has('explorer'), true, 'spawned names are remembered');
+});
+
+test('execute: an empty cwd stays undefined', async () => {
+  const { agent, specs } = makeParent();
+  const tool = createDelegateTool({ config: configStub(), delegation: stubDelegation(), liveNow: () => true });
+  await tool.execute({ agent: 'oracle', task: 't' }, { agent });
+  assert.equal(specs[0].cwd, undefined);
+});
+
+test('execute: retries with -2 on the host duplicate-name error and on ledger hits', async () => {
+  const { agent, specs } = makeParent();
+  const delegation = stubDelegation();
+  delegation.rememberName(agent.id, 'explorer'); // ledger says the base name is taken
+  const tool = createDelegateTool({ config: configStub(), delegation, liveNow: () => true });
+
+  const result = await tool.execute({ agent: 'explorer', task: 't' }, { agent });
+  assert.equal(result.subagent, 'explorer-2');
+  assert.equal(specs[0].name, 'explorer-2');
+
+  // And the live host path: a fresh ledger, the fake parent rejects the first
+  // name with DUPLICATE_AGENT_NAME.
+  const fresh = makeParent();
+  const freshTool = createDelegateTool({ config: configStub(), delegation: stubDelegation(), liveNow: () => true });
+  const retry = await freshTool.execute({ agent: 'fixer', task: 't' }, { agent: fresh.agent });
+  assert.equal(retry.subagent, 'fixer');
+  const taken = fresh.agent.ctx.subagents;
+  await taken.startActivation({ name: 'fixer' }).catch(() => {}); // pre-occupy 'fixer' at the host
+  const second = await freshTool.execute({ agent: 'fixer', task: 't' }, { agent: fresh.agent });
+  assert.equal(second.subagent, 'fixer-2');
+});
+
+test('execute: parallel delegations do not block each other and never share a name', async () => {
+  const { agent } = makeParent();
+  const tool = createDelegateTool({ config: configStub(), delegation: stubDelegation(), liveNow: () => true });
+  const [first, second] = await Promise.all([
+    tool.execute({ agent: 'explorer', task: 'a' }, { agent }),
+    tool.execute({ agent: 'explorer', task: 'b' }, { agent }),
+  ]);
+  assert.notEqual(first.subagent, second.subagent);
+  assert.deepEqual([first.subagent, second.subagent].sort(), ['explorer', 'explorer-2']);
+});
+
+test('execute: degrades gracefully when delegation is disabled or the specialist is not enabled', async () => {
+  const { agent } = makeParent();
+  const disabled = createDelegateTool({ config: configStub({ master: false }), delegation: stubDelegation(), liveNow: () => false });
+  await assert.rejects(disabled.execute({ agent: 'explorer', task: 't' }, { agent }), /unavailable/);
+
+  // An agent outside the attach-time enum never reaches execute: the compiled
+  // schema (dsh-tools argument validation) rejects it first.
+  const narrowed = createDelegateTool({
+    config: configStub({ enabledIds: ['observer'] }),
+    delegation: stubDelegation(),
+    liveNow: () => true,
+  });
+  await assert.rejects(
+    narrowed.execute({ agent: 'explorer', task: 't' }, { agent }),
+    /must be one of \["observer"\]/,
+    'the compiled enum rejects agents outside the attach-time set',
+  );
+
+  // A specialist enabled at attach time but disabled mid-session passes the
+  // schema and gets the actionable runtime error instead.
+  const explorer = { enabled: true, model: 'inherit', effort: 'default', externalTools: 'all' };
+  const live = {
+    enabled: { get: () => true },
+    activeScheme: { get: () => 'default' },
+    schemes: {
+      get: () => [
+        {
+          id: 'default',
+          name: '',
+          specialists: { observer: { enabled: false, model: 'inherit', effort: 'default', externalTools: 'all' }, explorer },
+        },
+      ],
+    },
+  };
+  const liveTool = createDelegateTool({ config: live, delegation: stubDelegation(), liveNow: () => true });
+  // normalizeConfig fills omitted specialists with enabled defaults, so the
+  // attach-time enum is explorer + the factory defaults; the point is that
+  // explorer IS in it (so the runtime check below is the one that fires).
+  assert.ok(
+    liveTool.parameters.properties.agent.oneOf.some((branch) => branch.const === 'explorer'),
+    'explorer is in the attach-time enum',
+  );
+  explorer.enabled = false;
+  await assert.rejects(liveTool.execute({ agent: 'explorer', task: 't' }, { agent }), /not enabled/);
+});
+
+test('output render: one text block describing the delegation', () => {
+  const tool = createDelegateTool({ config: configStub(), delegation: stubDelegation(), liveNow: () => true });
+  const blocks = tool.output.render({}, { agent: 'explorer', subagent: 'explorer-2', model: '跟随主会话', note: 'n' });
+  assert.equal(blocks.length, 1);
+  assert.equal(blocks[0].type, 'text');
+  assert.ok(blocks[0].text.includes('explorer-2'));
+});

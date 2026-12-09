@@ -15,13 +15,18 @@
 //   * `apply(ctx, config)` — the module body. It registers a settings
 //                presentation with `auto: false`: no auto-generated form page
 //                appears in 设置 — the client half (client.js) owns the real
-//                section UI and writes back through the same namespace.
+//                section UI and writes back through the same namespace. It
+//                also wires the delegation trunk (delegation.js): the
+//                `slim_delegate` tool + routing section on main sessions and
+//                the specialist prompt on plugin-spawned children, all driven
+//                by the live volatile config.
 //
 // Pure normalization / write-planning helpers live in config.js, duplicated
 // verbatim inside client.js (a parity test keeps them in lockstep).
 
 import z from '@deepseek-ai/schemastery';
 import { FACTORY_SCHEME_ID, factoryScheme } from './config.js';
+import { wireDelegation } from './delegation.js';
 
 const AssignmentSchema = z.object({
   enabled: z.boolean().default(true),
@@ -51,7 +56,7 @@ export const name = 'opencode-slim';
 
 export const inject = [];
 
-export function apply(ctx) {
+export function apply(ctx, config) {
   // Declare the settings presentation lazily, once the settings service is
   // actually present. `auto: false` suppresses the auto-generated form page;
   // the owner fiber ties the document to this plugin's Loader row (ns).
@@ -60,4 +65,11 @@ export function apply(ctx) {
   ctx.inject(['settings'], (child) => {
     child.effect(() => child.settings.configure({ auto: false }, ctx.fiber));
   });
+
+  // Delegation trunk (ticket 06): soft dependency on the subagents service —
+  // the tool, the routing section and the specialist prompt assembly all wire
+  // from the live volatile `config`, so setting changes apply without a
+  // restart. wireDelegation returns null (and wires nothing) when the
+  // context or config cannot support it.
+  wireDelegation(ctx, config);
 }

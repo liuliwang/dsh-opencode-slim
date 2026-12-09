@@ -4,7 +4,7 @@
 // Node side and reads four named exports: `name` (must equal the Loader row
 // id in cordis.patch.yml — the same id is the settings namespace), `inject`
 // (host services the module wants), `Config` (the volatile settings schema),
-// and `apply(ctx)` (declares the settings presentation with auto: false).
+// and `apply(ctx, config)` (declares the settings presentation with auto: false).
 //
 // NOTE: the host-module hook MUST be imported first — ESM evaluates imports
 // in order, so the bare-specifier hooks for @deepseek-ai/schemastery (and its
@@ -97,8 +97,14 @@ test('apply declares the settings presentation once the settings service exists'
     },
   };
 
-  const returned = plugin.apply(ctx);
-  assert.deepEqual(calls.inject, [['settings']], 'settings is injected as a per-child soft dependency');
+  // Cordis calls `apply(ctx, config)` with the fiber's validated config
+  // (cordis Fiber.start: `runtime.callback(this.ctx, config)`).
+  const returned = plugin.apply(ctx, plugin.Config(undefined));
+  assert.deepEqual(
+    calls.inject,
+    [['settings'], ['subagents']],
+    'settings is injected as a per-child soft dependency, then the subagents service for delegation',
+  );
   assert.deepEqual(
     calls.configure,
     [{ presentation: { auto: false }, fiber: FIBER }],
@@ -112,16 +118,20 @@ test('apply declares the settings presentation once the settings service exists'
 test('apply stays silent when the settings service is absent (soft dependency)', () => {
   // No `settings` service in this runtime: inject must never be called with
   // it at module top level, and apply must not blow up on a context without it.
-  const calls = { inject: 0 };
-  plugin.apply({
-    fiber: null,
-    inject(names, callback) {
-      calls.inject += 1;
-      assert.deepEqual(names, ['settings']);
-      // Simulate the service being absent: nothing to activate.
+  const calls = { inject: 0, names: [] };
+  plugin.apply(
+    {
+      fiber: null,
+      inject(names, callback) {
+        calls.inject += 1;
+        calls.names.push([...names]);
+        // Simulate the services being absent: nothing to activate.
+      },
     },
-  });
-  assert.equal(calls.inject, 1);
+    plugin.Config(undefined),
+  );
+  assert.equal(calls.inject, 2);
+  assert.deepEqual(calls.names, [['settings'], ['subagents']]);
 });
 
 test('client and host halves agree on the settings namespace (row id)', () => {
