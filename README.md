@@ -6,12 +6,19 @@ Canonical terminology lives in [GLOSSARY.md](./GLOSSARY.md). Upstream lineage an
 
 ## Status
 
-**Ticket 01 — package skeleton (done).** The package installs as a DSH bundle and loads nothing yet:
+**Ticket 02 — settings section (implemented on this branch).** The plugin now has its full configuration layer and the 「智能体委派」 settings section:
+
+- Config schema (`enabled`, `activeScheme`, `schemes` — all volatile, top-level only) with a pure normalization / write-planning layer (`config.js`), duplicated verbatim into the client half and kept in lockstep by a parity test.
+- Client half: the section registers into `settings.section` with `order: 12` (between 模型 and 内置插件), bilingual copy from the plugin locale table, master + per-agent switches as native `role="switch"` buttons, and revision-fenced writes (`expectedRevision`) that surface 「设置已更新，已为你重新载入」 on external changes.
+- Host half: declares the volatile `Config` and registers the settings presentation with `auto: false` — no auto-generated form page.
+- 63 tests green via `npm test` (8 manifest + 7 host-half + 19 config + 5 parity + 24 interface).
+
+Not yet on this machine's Desktop profile: the profile still links the ticket-01 worktree; switching the link to this worktree + a DSH restart is recorded in the ticket-02 issue comments.
+
+**Ticket 01 — package skeleton (done).** The package installs as a DSH bundle:
 
 - Manifest, Loader row, bilingual plugins-page meta, license docs — all contract-tested.
-- Host half (`index.js`): named exports `name`/`inject`/`apply`; `apply` is a deliberate no-op. No Config schema yet (ticket 02 adds the volatile master switch).
-- Client half (`client.js`): classic script registering one factory via `window.__ModuleLoader__.load`; the factory injects the claimed plugin stylesheet and returns `{ apply, inject }`. No UI yet.
-- 17 tests green via `npm test`.
+- Local install is **a link, not a copy** (NTFS junction from the profile's `node_modules` to the worktree), so code updates are ordinary edits + a DSH restart.
 
 ## Install on this machine
 
