@@ -265,6 +265,18 @@ export function applyAction(config, action) {
     if (normalizeAssignment(scheme.specialists[action.agent]).model === 'inherit') return null;
     return withSpecialistField(next, action.agent, 'effort', action.effort);
   }
+  if (action.type === 'selectExternalTools') {
+    // Only the read-only agents (侦察/顾问/观察) may narrow their tool set;
+    // designer/fixer keep the fixed 全部 policy and are not writable.
+    if (!READ_ONLY_AGENT_IDS.includes(action.agent)) return null;
+    const value = action.value;
+    const valid = value === 'all' || (Array.isArray(value) && value.every((item) => typeof item === 'string'));
+    if (!valid) return null;
+    // Shape-only validation on purpose: the service list gates which rows the
+    // UI shows, but stored settings stay snapshot-independent so explicit
+    // lists survive services coming and going (spec B: plain stored values).
+    return withSpecialistField(next, action.agent, 'externalTools', value === 'all' ? 'all' : value.slice());
+  }
   return null;
 }
 
@@ -306,8 +318,8 @@ export function planWrite(config, action) {
       { op: 'set', path: ['activeScheme'], value: next.activeScheme },
     ];
   }
-  // toggleSpecialist, renameScheme, selectModel and selectEffort only touch
-  // the schemes subtree.
+  // toggleSpecialist, renameScheme, selectModel, selectEffort and
+  // selectExternalTools only touch the schemes subtree.
   return [{ op: 'set', path: ['schemes'], value: next.schemes }];
 }
 
@@ -414,4 +426,155 @@ export function effortTiers(view, ref) {
     tiers: (Array.isArray(model.efforts) ? model.efforts : []).map((tier) => ({ id: tier.id, name: tier.name })),
     defaultEffort: typeof model.defaultEffort === 'string' ? model.defaultEffort : null,
   };
+}
+
+// ── external tools (ticket 05) ───────────────────────────────────────────────
+// Per-agent external-tools policy plus a hardened view of the connected MCP
+// services. The live service snapshot comes from the host half's remote face
+// ({ connected: [{ id, tools }], failures: [{ id, message }] }); everything
+// below re-derives from that snapshot on every call, so connection changes
+// show up without any cached state.
+//
+// 「查询类工具」 (query-class tools) is THE shared notion of spec F's read-only
+// whitelist: a tool whose name (after the `mcp__<service>__` prefix) starts
+// with one of QUERY_TOOL_PREFIXES. Ticket 08 reuses isQueryToolName +
+// QUERY_TOOL_PREFIXES from this module — do not duplicate the predicate.
+
+export const MCP_TOOL_PREFIX = 'mcp__';
+
+export const QUERY_TOOL_PREFIXES = ['list', 'get', 'search', 'query', 'read', 'fetch', 'describe'];
+
+/** The agents whose external tools may be narrowed (侦察/顾问/观察). */
+export const READ_ONLY_AGENT_IDS = ['explorer', 'oracle', 'observer'];
+
+/**
+ * Is this tool name a query-class tool? MCP tools arrive as
+ * `mcp__<service>__<tool>`; the predicate isolates the tool part (everything
+ * after the first `__` inside the `mcp__` namespace) and matches it
+ * case-insensitively against QUERY_TOOL_PREFIXES. A bare tool name without
+ * the prefix (as some hosts register non-MCP tools) is treated as the tool
+ * part itself. Accepts anything; non-strings are never query tools.
+ */
+export function isQueryToolName(name) {
+  if (typeof name !== 'string' || name === '') return false;
+  let bare = name;
+  if (bare.toLowerCase().startsWith(MCP_TOOL_PREFIX)) bare = bare.slice(MCP_TOOL_PREFIX.length);
+  const segments = bare.split('__');
+  const tool = segments.length >= 2 ? segments.slice(1).join('__') : segments[0];
+  const lower = tool.toLowerCase();
+  return QUERY_TOOL_PREFIXES.some((prefix) => lower.startsWith(prefix));
+}
+
+/** Does this service's tool list contain at least one query-class tool? */
+export function hasQueryTools(tools) {
+  return Array.isArray(tools) && tools.some((tool) => isQueryToolName(tool));
+}
+
+/**
+ * Harden the raw host snapshot into the canonical view. Drops malformed
+ * entries, keeps snapshot order, keeps only non-empty string tool names.
+ * Accepts anything; never throws.
+ */
+export function normalizeServiceSnapshot(raw) {
+  const out = { connected: [], failures: [] };
+  if (!isPlainObject(raw)) return out;
+  if (Array.isArray(raw.connected)) {
+    for (const entry of raw.connected) {
+      if (!isPlainObject(entry) || typeof entry.id !== 'string' || entry.id === '') continue;
+      const tools = [];
+      if (Array.isArray(entry.tools)) {
+        for (const tool of entry.tools) {
+          if (typeof tool === 'string' && tool !== '') tools.push(tool);
+        }
+      }
+      out.connected.push({ id: entry.id, tools });
+    }
+  }
+  if (Array.isArray(raw.failures)) {
+    for (const failure of raw.failures) {
+      if (!isPlainObject(failure) || typeof failure.id !== 'string' || failure.id === '') continue;
+      out.failures.push({ id: failure.id, message: typeof failure.message === 'string' ? failure.message : '' });
+    }
+  }
+  return out;
+}
+
+/** Service ids that currently have at least one query-class tool (snapshot order). */
+export function usableServiceNames(snapshot) {
+  return normalizeServiceSnapshot(snapshot).connected
+    .filter((entry) => hasQueryTools(entry.tools))
+    .map((entry) => entry.id);
+}
+
+/** Repair a stored externalTools value: 'all' or a string[] copy, else 'all'. */
+function normalizeExternalTools(value) {
+  if (value === 'all') return 'all';
+  if (Array.isArray(value) && value.every((item) => typeof item === 'string')) return value.slice();
+  return 'all';
+}
+
+/**
+ * The button state for one agent's stored externalTools against the live
+ * snapshot. mode is the locale-neutral label derivation the client maps to
+ * copy: 'not-connected' (button disabled) | 'all' | 'none' | 'partial'
+ * (「已选 N 个」 with selected.length). Stale explicit names that no longer
+ * belong to a usable service stay stored (catalog independence, spec B) but
+ * do not count towards the label. Never throws.
+ */
+export function externalToolsState(externalTools, snapshot) {
+  const usable = usableServiceNames(snapshot);
+  if (usable.length === 0) return { mode: 'not-connected', usable, selected: [] };
+  const value = normalizeExternalTools(externalTools);
+  if (value === 'all') return { mode: 'all', usable, selected: [] };
+  const chosen = value;
+  const selected = usable.filter((id) => chosen.includes(id));
+  if (selected.length === 0) return { mode: 'none', usable, selected };
+  return { mode: 'partial', usable, selected };
+}
+
+/**
+ * Checkbox rows for the popover: every connected service in snapshot order,
+ * usable when it has query tools; checked only for usable services present in
+ * the stored explicit list (in 'all' mode the client renders all usable rows
+ * checked — stored value stays 'all').
+ */
+export function serviceRows(snapshot, externalTools) {
+  const view = normalizeServiceSnapshot(snapshot);
+  const chosen = normalizeExternalTools(externalTools);
+  const rows = [];
+  for (const entry of view.connected) {
+    const usable = hasQueryTools(entry.tools);
+    rows.push({
+      id: entry.id,
+      usable,
+      checked: usable && chosen !== 'all' && chosen.includes(entry.id),
+    });
+  }
+  return rows;
+}
+
+/**
+ * Toggle one service in an agent's externalTools list. `usable` is the live
+ * usable-service list (usableServiceNames output). Checking starts or grows
+ * the explicit list; unchecking shrinks it, and unchecking inside 'all' mode
+ * starts the explicit list as every usable service except that one (an empty
+ * result means 「无」 — stored as [], never conflated with 'all'). Returns the
+ * next value ('all' | string[]) or null for no-ops / invalid input.
+ */
+export function toggleExternalService(externalTools, serviceId, checked, usable) {
+  if (typeof serviceId !== 'string' || serviceId === '' || typeof checked !== 'boolean') return null;
+  const ids = Array.isArray(usable) ? usable.filter((item) => typeof item === 'string') : [];
+  const current = normalizeExternalTools(externalTools);
+  if (checked) {
+    if (current !== 'all' && current.includes(serviceId)) return null; // already chosen
+    const list = current === 'all' ? [] : current.slice();
+    if (!list.includes(serviceId)) list.push(serviceId);
+    return list;
+  }
+  if (current === 'all') {
+    // 'all' minus one service: the full usable list without it.
+    return ids.filter((id) => id !== serviceId);
+  }
+  if (!current.includes(serviceId)) return null; // not chosen — no-op
+  return current.filter((id) => id !== serviceId);
 }

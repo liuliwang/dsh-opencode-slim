@@ -25,6 +25,7 @@
 // verbatim inside client.js (a parity test keeps them in lockstep).
 
 import z from '@deepseek-ai/schemastery';
+import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
 import { FACTORY_SCHEME_ID, factoryScheme } from './config.js';
 import { wireDelegation } from './delegation.js';
 
@@ -56,6 +57,143 @@ export const name = 'opencode-slim';
 
 export const inject = [];
 
+// ── external-tools face (ticket 05) ──────────────────────────────────────────
+// The 未决项 verdict (verified against the DSH source, see the ticket's
+// Comments): the shipped mcpManager remote face exposes statuses with only a
+// toolCount — never tool NAMES — and probe() is a heavyweight fresh connect
+// per call, so the client half cannot build the picker from it. The plugin
+// therefore exposes its own tiny remote face: two zero-argument endpoints the
+// gateway resolves through SRC discovery (live implementation introspection,
+// no manifest needed).
+//
+//   * `opencodeSlim/snapshot` — one hardened { connected, failures } view,
+//     recomputed per read from `mcpManager.list()` plus the global tool
+//     registry (MCP tools are the only ones named `mcp__<server>__<tool>`,
+//     and they register only after connect / unregister on disconnect, so the
+//     registry IS the ground truth for "currently connected").
+//   * `opencodeSlim/watch` — a stream of the same view: the current snapshot
+//     on subscription, then a fresh one after every MCP status change or
+//     tool-registry mutation. The client half keeps its button and popover
+//     current from this stream without reopening settings.
+
+const REMOTE_METHOD_DESCRIPTOR = '@deepseek-ai/dsh-typert-protocol/remote-methods';
+
+/**
+ * Build-free replacement for the `@Remote` decorator: write the same frozen
+ * prototype marker the decorator's initializer produces, so SRC discovery
+ * finds the methods without a compiled artifact.
+ */
+function markRemoteMethods(serviceClass, methods) {
+  serviceClass.prototype[REMOTE_METHOD_DESCRIPTOR] = Object.freeze({
+    version: 1,
+    methods: Object.freeze(
+      methods.map((method) =>
+        Object.freeze({
+          ...method,
+          invocation: Object.freeze({ kind: 'direct' }),
+        }),
+      ),
+    ),
+  });
+}
+
+/** Live `mcp__<server>__*` tool names of one server, from the global registry. */
+function serverToolNames(tools, serverName) {
+  const prefix = `mcp__${serverName}__`;
+  const names = [];
+  for (const definition of tools.definitions()) {
+    if (typeof definition?.name === 'string' && definition.name.startsWith(prefix)) {
+      names.push(definition.name);
+    }
+  }
+  return names;
+}
+
+/**
+ * One hardened view of the connected MCP services. `connected` lists servers
+ * with registered tools (any tools — the client grays out servers whose tools
+ * are all write-class); `failures` lists the manager's terminal / blocked
+ * statuses for diagnostics. Both recomputed per call, never cached.
+ */
+function buildServiceSnapshot(mcpManager, tools) {
+  const connected = [];
+  const failures = [];
+  if (mcpManager !== null && typeof mcpManager.list === 'function') {
+    for (const view of mcpManager.list()) {
+      const names = tools !== null ? serverToolNames(tools, view.name) : [];
+      if (names.length > 0) {
+        connected.push({ id: view.name, tools: names });
+        continue;
+      }
+      const status = view.status;
+      if (status !== null && typeof status === 'object' && (status.state === 'failed' || status.state === 'waiting-credentials')) {
+        failures.push({
+          id: view.name,
+          message:
+            typeof status.lastError === 'string' && status.lastError !== ''
+              ? status.lastError
+              : typeof status.reason === 'string'
+                ? status.reason
+                : status.state,
+        });
+      }
+    }
+  }
+  return { connected, failures };
+}
+
+class OpencodeSlimToolsService extends TypertRemoteService {
+  constructor(ctx, serviceKey, mcpManager, tools) {
+    super(ctx, serviceKey);
+    this.mcpManager = mcpManager ?? null;
+    this.tools = tools ?? null;
+    /** Aborted when the plugin unloads, ending every open watch stream. */
+    this.lifetime = new AbortController();
+  }
+
+  /** End every watch stream (plugin unload). */
+  stop() {
+    this.lifetime.abort();
+  }
+
+  snapshot() {
+    return buildServiceSnapshot(this.mcpManager, this.tools);
+  }
+
+  async *watch(signal) {
+    const ended = AbortSignal.any([signal ?? this.lifetime.signal, this.lifetime.signal]);
+    let wake = Promise.withResolvers();
+    let dirty = true;
+    const notify = () => {
+      dirty = true;
+      wake.resolve();
+    };
+    // Status changes surface on the manager's own context events, tool
+    // registrations on the registry's — both bubble to the root, where
+    // listeners survive regardless of which fiber did the emitting.
+    const root = this.ctx.root ?? this.ctx;
+    const disposers = [];
+    for (const event of ['mcp-manager/status', 'tools/change', 'loader/volatile-update']) {
+      if (typeof root.on === 'function') disposers.push(root.on(event, notify));
+    }
+    ended.addEventListener('abort', notify, { once: true });
+    try {
+      while (!ended.aborted) {
+        if (!dirty) await wake.promise;
+        if (ended.aborted) break;
+        dirty = false;
+        wake = Promise.withResolvers();
+        yield this.snapshot();
+      }
+    } finally {
+      ended.removeEventListener('abort', notify);
+      for (const dispose of disposers) dispose();
+    }
+  }
+}
+
+markRemoteMethods(OpencodeSlimToolsService, [{ method: 'snapshot' }, { method: 'watch', mode: 'stream' }]);
+
 export function apply(ctx, config) {
   // Declare the settings presentation lazily, once the settings service is
   // actually present. `auto: false` suppresses the auto-generated form page;
@@ -72,4 +210,16 @@ export function apply(ctx, config) {
   // restart. wireDelegation returns null (and wires nothing) when the
   // context or config cannot support it.
   wireDelegation(ctx, config);
+
+  // External-tools face (ticket 05): soft dependency on the MCP manager and
+  // the tool registry — without either the face stays absent and the client
+  // half simply shows the 未连接 button. The service provides itself on the
+  // inject child's fiber; the gateway resolves it through the app-wide
+  // service store, and its SRC claims refresh when the fiber mounts.
+  ctx.inject(['mcpManager', 'tools'], (child) => {
+    child.effect(() => {
+      const service = new OpencodeSlimToolsService(child, 'opencodeSlim', child.mcpManager, child.tools);
+      return () => service.stop();
+    }, 'opencode-slim external-tools face');
+  });
 }

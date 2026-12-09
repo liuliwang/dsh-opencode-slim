@@ -88,6 +88,13 @@ test('apply declares the settings presentation once the settings service exists'
         return () => calls.configure.push({ disposed: true });
       },
     },
+    // Ticket 05: the external-tools face needs both live services. The face
+    // service extends cordis Service, whose constructor calls
+    // `ctx.reflect.provide(name, …)` — the stub carries a no-op reflect so the
+    // construction inside the inject callback succeeds without a real fiber.
+    mcpManager: { status: () => ({ servers: [] }) },
+    tools: { definitions: () => [] },
+    reflect: { provide() {} },
   };
   const ctx = {
     fiber: FIBER,
@@ -102,8 +109,8 @@ test('apply declares the settings presentation once the settings service exists'
   const returned = plugin.apply(ctx, plugin.Config(undefined));
   assert.deepEqual(
     calls.inject,
-    [['settings'], ['subagents']],
-    'settings is injected as a per-child soft dependency, then the subagents service for delegation',
+    [['settings'], ['subagents'], ['mcpManager', 'tools']],
+    'settings is injected as a per-child soft dependency, then the subagents service for delegation, then the external-tools face services (ticket 05)',
   );
   assert.deepEqual(
     calls.configure,
@@ -130,8 +137,8 @@ test('apply stays silent when the settings service is absent (soft dependency)',
     },
     plugin.Config(undefined),
   );
-  assert.equal(calls.inject, 2);
-  assert.deepEqual(calls.names, [['settings'], ['subagents']]);
+  assert.equal(calls.inject, 3);
+  assert.deepEqual(calls.names, [['settings'], ['subagents'], ['mcpManager', 'tools']]);
 });
 
 test('client and host halves agree on the settings namespace (row id)', () => {
