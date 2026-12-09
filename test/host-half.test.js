@@ -1,11 +1,16 @@
-// Host-half contract tests (ticket 01, layer A: fake-host objects).
+// Host-half contract tests (ticket 02, layer A: fake-host objects).
 //
 // The Cordis module system loads index.js as a plain native ESM module on the
-// Node side and reads three named exports: `name` (must equal the Loader row
-// id in cordis.patch.yml — the same id becomes the settings namespace in
-// ticket 02), `inject` (host services the module wants), and `apply(ctx)`.
-// No Config export exists yet: adding one is ticket 02's job, and its
-// absence here is itself part of the ticket 01 contract.
+// Node side and reads four named exports: `name` (must equal the Loader row
+// id in cordis.patch.yml — the same id is the settings namespace), `inject`
+// (host services the module wants), `Config` (the volatile settings schema),
+// and `apply(ctx)` (declares the settings presentation with auto: false).
+//
+// NOTE: the host-module hook MUST be imported first — ESM evaluates imports
+// in order, so the bare-specifier hooks for @deepseek-ai/schemastery (and its
+// transitive deps) are active before index.js is resolved.
+
+import './helpers/host-module-hook.js';
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,41 +20,116 @@ import { fileURLToPath } from 'node:url';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const plugin = await import('../index.js');
+const { factoryScheme, FACTORY_SCHEME_ID } = await import('../config.js');
 
 test('exports the loader contract: name matches the Loader row id, inject is an array', () => {
   assert.equal(plugin.name, 'opencode-slim');
   const yaml = readFileSync(path.join(packageRoot, 'cordis.patch.yml'), 'utf8');
   assert.match(yaml, /^\s*- id:\s*opencode-slim\s*$/m, 'name must equal the row id (settings namespace)');
   assert.ok(Array.isArray(plugin.inject));
-  assert.equal(plugin.inject.length, 0, 'ticket 01 injects no host service');
+  assert.equal(plugin.inject.length, 0, 'the settings service is soft: injected per-child inside apply()');
 });
 
-test('apply is a synchronous no-op that never touches the context', () => {
+test('Config exists and declares exactly the three volatile top-level fields', () => {
+  const Config = plugin.Config;
+  assert.equal(typeof Config, 'function', 'Config is a schemastery schema (callable validator)');
+  assert.equal(Config.type, 'object');
+  const fields = Config.dict ?? {};
+  assert.deepEqual(Object.keys(fields), ['enabled', 'activeScheme', 'schemes']);
+  assert.equal(fields.enabled?.type, 'boolean');
+  assert.equal(fields.activeScheme?.type, 'string');
+  assert.equal(fields.schemes?.type, 'array');
+  // Every top-level field is volatile (hot-reloadable); nothing else exists.
+  for (const field of Object.values(fields)) {
+    assert.equal(typeof field.volatile, 'function', `${field.type} field must carry the volatile marker`);
+  }
+});
+
+test('Config validation fills spec defaults through volatile accessors', () => {
+  const resolved = plugin.Config(undefined);
+  assert.equal(resolved.enabled.get(), true);
+  assert.equal(resolved.activeScheme.get(), FACTORY_SCHEME_ID);
+  const schemes = resolved.schemes.get();
+  assert.deepEqual(schemes, [factoryScheme()]);
+});
+
+test('Config validation preserves provided values and rejects invalid assignments', () => {
+  const custom = plugin.Config({
+    enabled: false,
+    schemes: [{ id: 'cheap', name: 'Cheap', specialists: { explorer: { enabled: false, model: { provider: 'openai', model: 'gpt-5' } } } }],
+  });
+  assert.equal(custom.enabled.get(), false);
+  const schemes = custom.schemes.get();
+  assert.equal(schemes[0].id, 'cheap');
+  assert.deepEqual(schemes[0].specialists.explorer.model, { provider: 'openai', model: 'gpt-5' });
+
+  // A malformed model ref is a hard schema error at the exact path — this is
+  // why the pure layer normalizes before writing: written values must always
+  // be schema-valid or the volatile commit silently refuses them.
+  assert.throws(
+    () => plugin.Config({ schemes: [{ id: 'x', specialists: { explorer: { model: { provider: 'p' } } } }] }),
+    (error) => error.name === 'ValidationError' || /expected/.test(String(error)),
+  );
+});
+
+test('apply declares the settings presentation once the settings service exists', () => {
   assert.equal(typeof plugin.apply, 'function');
-  const hostile = new Proxy(
-    {},
-    {
-      get(_target, key) {
-        throw new Error(`apply must not read ctx.${String(key)} in ticket 01`);
-      },
-      set(_target, key) {
-        throw new Error(`apply must not write ctx.${String(key)} in ticket 01`);
+  const calls = { inject: [], configure: [] };
+  const FIBER = Symbol('owner fiber');
+
+  const child = {
+    effect(fn) {
+      calls.effectArity = fn.length;
+      return fn();
+    },
+    settings: {
+      configure(presentation, fiber) {
+        calls.configure.push({ presentation, fiber });
+        return () => calls.configure.push({ disposed: true });
       },
     },
+  };
+  const ctx = {
+    fiber: FIBER,
+    inject(names, callback) {
+      calls.inject.push([...names]);
+      return callback(child);
+    },
+  };
+
+  const returned = plugin.apply(ctx);
+  assert.deepEqual(calls.inject, [['settings']], 'settings is injected as a per-child soft dependency');
+  assert.deepEqual(
+    calls.configure,
+    [{ presentation: { auto: false }, fiber: FIBER }],
+    'auto: false suppresses the auto-generated form page; the owner fiber ties the document to this Loader row',
   );
-  const result = plugin.apply(hostile);
-  assert.equal(result, undefined, 'apply returns nothing in ticket 01');
+  // Shipped precedent (dsh-client-ui-settings-general and friends): apply()
+  // returns nothing — the module system disposes inject effects on unload.
+  assert.equal(returned, undefined, 'apply follows the shipped convention and returns nothing');
 });
 
-test('no Config export exists yet (ticket 02 adds the schema)', () => {
-  assert.equal(plugin.Config, undefined, 'ticket 01 must not declare a Config schema');
+test('apply stays silent when the settings service is absent (soft dependency)', () => {
+  // No `settings` service in this runtime: inject must never be called with
+  // it at module top level, and apply must not blow up on a context without it.
+  const calls = { inject: 0 };
+  plugin.apply({
+    fiber: null,
+    inject(names, callback) {
+      calls.inject += 1;
+      assert.deepEqual(names, ['settings']);
+      // Simulate the service being absent: nothing to activate.
+    },
+  });
+  assert.equal(calls.inject, 1);
 });
 
 test('client and host halves agree on the settings namespace (row id)', () => {
-  // Ticket 02 will read ctx.settings under this namespace from both halves;
-  // pinning the id here keeps host and client from drifting apart.
+  // Both halves read ctx.settings under this namespace; pinning the id keeps
+  // host and client from drifting apart.
   const clientSource = readFileSync(path.join(packageRoot, 'client.js'), 'utf8');
   assert.match(clientSource, /PLUGIN_ID\s*=\s*['"]dsh-opencode-slim['"]/, 'client registers under the package id');
+  assert.match(clientSource, /NS\s*=\s*['"]opencode-slim['"]/, 'client uses the row id as the settings namespace');
   const yaml = readFileSync(path.join(packageRoot, 'cordis.patch.yml'), 'utf8');
   assert.match(yaml, /- id:\s*opencode-slim/, 'row id stays opencode-slim');
 });
