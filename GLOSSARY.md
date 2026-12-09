@@ -1,0 +1,22 @@
+# GLOSSARY
+
+以下词汇在 spec、tickets 和代码里统一使用，不换同义词。本表逐字收录 spec「术语」表；改动术语必须先改 spec，再同步这里。
+
+| 术语 | 英文 / 标识 | 含义 |
+|---|---|---|
+| 主会话 | main session | 没有父会话的会话，也就是用户直接对话的那个会话 |
+| 主智能体 | lead | 主会话的智能体。保持 DSH 原样 |
+| 智能体 | specialist | 五个固定角色之一：侦察、顾问、设计、修复、观察 |
+| 侦察 / 顾问 / 设计 / 修复 / 观察 | `explorer` / `oracle` / `designer` / `fixer` / `observer` | 智能体的代号，沿用参考项目 |
+| 只读智能体 | read-only specialist | 侦察、顾问、观察。不能改文件 |
+| 读写智能体 | read-write specialist | 设计、修复。工具与主智能体相同 |
+| 智能体委派 | delegation | 主智能体通过 `slim_delegate` 工具把一个任务交给某个智能体 |
+| 委派说明 | routing section | 主会话系统提示词里的一段短文字，告诉主智能体什么时候委派给谁 |
+| 指派 | assignment | 某一个智能体的设置：是否启用、模型、推理强度、外部工具 |
+| 多智能体方案（简称「方案」） | scheme | 一套起过名字、保存下来的「每个智能体用什么」的搭配 |
+| 跟随主会话 | inherit | 模型选项：主会话用哪个模型，这个智能体就用哪个 |
+| 推理强度 | reasoning effort | 模型的档位，如 low / medium / high；「默认」= 供应商默认 |
+| 外部工具 | external tools | 在 DSH 里连接的 MCP 服务提供的工具 |
+| 查询类工具 | query-only tool | 只读取、不改动任何数据的工具（按工具名判定，见「只读白名单」） |
+| 不可用 | unavailable | 用户选的模型现在用不了（供应商不可路由、目录里有失败记录、或模型已不在目录中） |
+| 总开关 | master switch | 设置页上的「启用智能体委派」 |

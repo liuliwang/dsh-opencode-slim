@@ -1,0 +1,8 @@
+# The dsh-opencode-slim bundle patch: one Loader row so the plugin owns the
+# entry id `opencode-slim`. That id becomes the plugin's settings namespace
+# once ticket 02 declares volatile Config fields. No `config` key yet — the
+# host half declares no Config in ticket 01, and a patch replaces the whole
+# `config` of the targeted row, so ticket 02 restates keys when it adds them.
+- insert:
+    - id: opencode-slim
+      name: 'dsh-opencode-slim'
