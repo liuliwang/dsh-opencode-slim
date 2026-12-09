@@ -4,7 +4,7 @@
 
 **Blocked by:** 05（外部工具勾选列表）、06（委派：slim_delegate、委派说明与智能体提示词）
 
-**Status:** claimed (lead → implementer-08, 2026-12-09；承接 07 的 spawn 组装点 @b2f8242)
+**Status:** done (implemented by implementer-08, merged to integration/slim @c1dbe58, lead 2026-12-09；251 tests green (全仓)；子代理 scope 根级结论与 zotero 前缀细节记于实现注记；三种外部工具设置实测延至 ticket 09)
 
 - [ ] 侦察、顾问、观察的子代理只看得到允许列表里的工具（spec「F. 只读白名单」）：没有写文件、改文件、执行命令、定时、建目标、改配置、操控浏览器、发消息、再委派这类工具；名单外的工具对模型来说不存在。
 - [ ] 允许列表 = （内置只读工具候选 ∩ 此刻注册表里实际存在的名字）∪ 允许的 MCP 服务里的查询类工具；用「允许」掩码实现，之后才注册进来的工具也被挡住；不产生「未知工具名」的报错。

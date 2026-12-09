@@ -4,7 +4,7 @@
 
 **Blocked by:** 其余全部 ticket（02–08）
 
-**Status:** ready-for-agent
+**Status:** claimed (lead → lead, 2026-12-09；等 code-review 完成后执行：安装 + 重启清单)
 
 - [ ] spec「User Stories」的 12 条在 Desktop 里逐条走通，每条写明操作步骤和结果，记录附在本 ticket 的评论里。
 - [ ] 中文和英文界面各完整看一遍设置页：文案齐全、没有漏翻、与宿主页面风格协调。
