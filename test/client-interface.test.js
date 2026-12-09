@@ -1,11 +1,11 @@
-// Interface harness tests (ticket 01, B layer): exercise client.js exactly the
+// Interface harness tests (ticket 02, B layer): exercise client.js exactly the
 // way the DSH module system does — classic-script evaluation capturing the
 // factory, then factory invocation with the seed-module require.
 //
-// The `__test` convention: the factory return may expose `__test` carrying
-// pure, host-independent helpers (a probe component, exported constants) for
-// the harness self-check. The loader ignores unknown keys, so shipping it is
-// harmless; the convention is documented in client.js and the README.
+// Coverage per ticket 02: 中英文标题与各行文案、总开关、单个启用开关、停用行
+// 置灰且设置保留、带版本号写回。The `__test` convention (documented in
+// client.js) exposes the pure layer, dictionaries and components; the loader
+// ignores unknown keys.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,38 +13,189 @@ import { jsx } from 'react/jsx-runtime';
 
 import { loadClientHalf, materialize } from './helpers/client-module.js';
 import { fakeRequire } from './helpers/fake-require.js';
-import { dom, mount, getByRole, click } from './helpers/dom.js';
+import { dom, mount, getByRole, getAllByRole, click } from './helpers/dom.js';
 
 const PLUGIN_ID = 'dsh-opencode-slim';
 
 // Materialization IS production: the factory runs with the page realm active
-// (it injects the claimed stylesheet there), so every test that materializes
-// exposes the simulated realm first. Loading without exposing stays possible
-// and is what proves the script itself touches `window` only.
-function preparedClient() {
-  const client = loadClientHalf();
-  client.exposePageGlobals({ window: dom.window, document: dom.document });
-  return client;
+// (it injects the claimed stylesheet there), so the realm is exposed first.
+const clientHalf = loadClientHalf();
+clientHalf.exposePageGlobals({ window: dom.window, document: dom.document });
+const mod = materialize(clientHalf.registrations[0], fakeRequire);
+const T = mod.__test;
+
+const zhDict = T.dictionaries.zh;
+const enDict = T.dictionaries.en;
+
+// The client half evaluates in its own realm (vm classic script), so its
+// arrays/objects carry a different Object.prototype than this module's
+// literals and deepStrictEqual would reject them on structure alone. The
+// contract is about the rendered/serialized values, so compare canonical
+// JSON (configs carry no undefined values, so the round-trip is total).
+const same = (a, b, message) => assert.deepEqual(JSON.parse(JSON.stringify(a)), JSON.parse(JSON.stringify(b)), message);
+
+// ── test-side mirrors of the apply() wiring ─────────────────────────────────
+
+/** Localized t() with {param} replacement, built from one dictionary. */
+function makeT(dict) {
+  return (key, params) => {
+    let text = dict[key];
+    if (typeof text !== 'string') throw new Error(`missing dictionary key: ${key}`);
+    if (params !== undefined) {
+      for (const [name, value] of Object.entries(params)) {
+        text = text.split(`{${name}}`).join(String(value));
+      }
+    }
+    return text;
+  };
 }
 
+/** The display-copy bundle derivePageState expects (same shape apply() builds). */
+function makeCopy(dict) {
+  return {
+    followMain: dict.followMain,
+    follow: dict.follow,
+    defaultEffort: dict.defaultEffort,
+    allTools: dict.allTools,
+    noneTools: dict.noneTools,
+    schemeDefault: dict.schemeNameDefault,
+    selectedCount: (n) => dict.selectedCount.split('{n}').join(String(n)),
+    agentName: (agent) => dict[`agent.${agent}.name`],
+    agentDuty: (agent) => dict[`agent.${agent}.duty`],
+  };
+}
+
+/** (config, dictionary) → page state, via the shipped pure function. */
+function pageOf(config, dict) {
+  return T.derivePageState(config, makeCopy(dict));
+}
+
+/** Mount DelegationSection with a plain snapshot provider and recording actions. */
+async function mountSection(page, dict, actions) {
+  const calls = [];
+  const recording = actions ?? {
+    toggleMaster: (value) => calls.push(['toggleMaster', value]),
+    toggleSpecialist: (agent, value) => calls.push(['toggleSpecialist', agent, value]),
+  };
+  const view = await mount(
+    jsx(T.DelegationSection, { t: makeT(dict), usePage: () => page, actions: recording }),
+  );
+  return { view, calls };
+}
+
+// ── fakes for the apply()-level integration tests ───────────────────────────
+
+/** Stand-in for the client ConfigFormController surface the module uses. */
+function makeFakeForm(initialState) {
+  let state = initialState;
+  let revision = 0;
+  const listeners = new Set();
+  const calls = { mutate: [] };
+  let forcedFailure = false;
+  const notify = () => {
+    for (const listener of [...listeners]) listener();
+  };
+  return {
+    calls,
+    getSnapshot: () => state,
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    setReady(value) {
+      state = { status: 'ready', value, revision: (revision += 1) };
+      notify();
+    },
+    setUnavailable() {
+      state = { status: 'unavailable' };
+      notify();
+    },
+    async mutate(ops, rev) {
+      calls.mutate.push({ ops, rev });
+      if (forcedFailure) {
+        forcedFailure = false;
+        throw new Error('simulated write failure');
+      }
+      if (state.status !== 'ready') throw new Error('form not ready');
+      if (rev !== state.revision) {
+        throw new Error(`version fence: expected revision ${state.revision}, got ${rev}`);
+      }
+      const value = structuredClone(state.value);
+      for (const operation of ops) {
+        assert.equal(operation.op, 'set');
+        let target = value;
+        for (const key of operation.path.slice(0, -1)) target = target[key];
+        target[operation.path[operation.path.length - 1]] = structuredClone(operation.value);
+      }
+      state = { status: 'ready', value, revision: (revision += 1) };
+      notify();
+      return value;
+    },
+    failNextMutate() {
+      forcedFailure = true;
+    },
+  };
+}
+
+/** Fake client context: locale + configForms + slots, recording everything. */
+function makeFakeCtx(form, t) {
+  const calls = { localeRegister: [], slotInject: [], slotRegister: [], events: {}, effects: [] };
+  const ctx = {
+    effect(fn, name) {
+      calls.effects.push(name ?? null);
+      return fn();
+    },
+    on(event, fn) {
+      (calls.events[event] ??= []).push(fn);
+      return () => {
+        const arr = calls.events[event];
+        const index = arr.indexOf(fn);
+        if (index !== -1) arr.splice(index, 1);
+      };
+    },
+    locale: {
+      register(ns, dicts) {
+        calls.localeRegister.push([ns, dicts]);
+        return () => {};
+      },
+      bind() {
+        return t;
+      },
+    },
+    configForms: {
+      get: () => form,
+    },
+    slots: {
+      inject(slot, register) {
+        calls.slotInject.push(slot);
+        return register();
+      },
+      register(options, component) {
+        calls.slotRegister.push({ options, component });
+        return () => calls.slotRegister.pop();
+      },
+    },
+  };
+  const face = () => calls.slotRegister[0].options.inject();
+  return { ctx, calls, face };
+}
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+// ── loader contract ─────────────────────────────────────────────────────────
+
 test('client.js evaluates as a classic script registering exactly one factory under the package id', () => {
-  const client = preparedClient();
-  assert.equal(client.registrations.length, 1, 'exactly one __ModuleLoader__.load call');
-  assert.equal(client.registrations[0].id, PLUGIN_ID);
-  assert.equal(typeof client.registrations[0].factory, 'function');
+  assert.equal(clientHalf.registrations.length, 1, 'exactly one __ModuleLoader__.load call');
+  assert.equal(clientHalf.registrations[0].id, PLUGIN_ID);
+  assert.equal(typeof clientHalf.registrations[0].factory, 'function');
 });
 
-test('materializing the factory yields the loader contract (named apply + inject) and no forbidden requires', () => {
-  const client = preparedClient();
-  const mod = materialize(client.registrations[0], fakeRequire);
+test('materializing the factory yields the loader contract with its client services', () => {
   assert.equal(typeof mod.apply, 'function');
-  assert.ok(Array.isArray(mod.inject));
-  assert.equal(mod.inject.length, 0, 'ticket 01 uses no client service');
+  same(mod.inject, ['slots', 'locale', 'configForms']);
 });
 
 test('materialization injects the claimed plugin stylesheet exactly once', () => {
-  const client = preparedClient();
-  materialize(client.registrations[0], fakeRequire);
   const selector = `style[data-plugin="${PLUGIN_ID}"]`;
   const tags = dom.document.querySelectorAll(selector);
   assert.equal(tags.length, 1, 'exactly one style tag claimed by the module system');
@@ -54,32 +205,397 @@ test('materialization injects the claimed plugin stylesheet exactly once', () =>
     'stylesheet text is carried inside the tag so eviction drops the styles too',
   );
   // Remount path (eviction + HMR): the guard must not duplicate the tag.
-  materialize(client.registrations[0], fakeRequire);
+  materialize(clientHalf.registrations[0], fakeRequire);
   assert.equal(dom.document.querySelectorAll(selector).length, 1);
 });
 
-test('apply() stays a no-op: it must not touch any client service in ticket 01', () => {
-  const client = preparedClient();
-  const mod = materialize(client.registrations[0], fakeRequire);
-  const hostile = new Proxy(
-    {},
-    {
-      get(_target, key) {
-        throw new Error(`apply must not use the "${String(key)}" service in ticket 01`);
-      },
-    },
-  );
-  assert.doesNotThrow(() => mod.apply(hostile));
+test('stylesheet uses only theme variables and prefixed classes', () => {
+  const css = T.clientCss;
+  for (const line of css.split('\n')) {
+    // Colors may only appear as var(--dsw-...) (possibly with a plain fallback).
+    if (/[#][0-9a-fA-F]{3,8}\b/.test(line)) {
+      assert.ok(line.includes('var(--dsw-'), `hex color outside a theme variable: ${line}`);
+    }
+    assert.ok(line.startsWith('.dsh-opencode-slim-'), `selector must carry the plugin prefix: ${line}`);
+  }
+  // Keyboard operability: visible focus ring for the switch and the buttons.
+  assert.ok(css.includes('-switch:focus-visible'), 'switch needs a :focus-visible ring');
+  assert.ok(css.includes('-btn:focus-visible'), 'buttons need a :focus-visible ring');
 });
 
 test('harness self-check: mount the probe, find it by role and name, click, assert visible text', async () => {
-  const client = preparedClient();
-  const mod = materialize(client.registrations[0], fakeRequire);
-  const Probe = mod.__test?.Probe;
+  const Probe = T.Probe;
   assert.equal(typeof Probe, 'function', 'the factory must expose __test.Probe for the harness self-check');
   const view = await mount(jsx(Probe, {}));
   const button = getByRole(view.container, 'button', { name: 'probe:idle' });
   await click(button);
   assert.equal(view.container.textContent, 'probe:clicked');
   await view.unmount();
+});
+
+// ── dictionaries ────────────────────────────────────────────────────────────
+
+test('dictionaries carry every rendered key, non-empty, in zh and en', () => {
+  const keys = [
+    'nav', 'title', 'intro',
+    'schemeLabel', 'schemeDescription', 'schemeNameDefault', 'schemeNew', 'schemeRename', 'schemeDelete',
+    'masterLabel', 'masterDescription',
+    'modelColumn', 'effortColumn', 'toolsColumn',
+    'followMain', 'follow', 'defaultEffort', 'allTools', 'noneTools', 'selectedCount',
+    'footnote', 'reloaded', 'loading', 'unavailable',
+    ...T.AGENT_IDS.flatMap((agent) => [`agent.${agent}.name`, `agent.${agent}.duty`]),
+  ];
+  for (const dict of [zhDict, enDict]) {
+    for (const key of keys) {
+      assert.equal(typeof dict[key], 'string', `${key} must be a string`);
+      assert.ok(dict[key].length > 0, `${key} must be non-empty`);
+    }
+  }
+});
+
+test('zh copy matches the ticket wording and the spec duty sentences', () => {
+  assert.equal(zhDict.title, '智能体委派');
+  assert.equal(zhDict.nav, '智能体委派');
+  assert.equal(zhDict.intro, '给每个智能体指定用什么模型。改完自动保存，马上生效。');
+  assert.equal(zhDict.masterLabel, '启用智能体委派');
+  assert.equal(zhDict.reloaded, '设置已更新，已为你重新载入');
+  assert.equal(zhDict.schemeNameDefault, '默认');
+  assert.equal(zhDict.followMain, '跟随主会话');
+  assert.equal(zhDict.follow, '跟随');
+  assert.equal(zhDict.allTools, '全部');
+  same(
+    T.AGENT_IDS.map((agent) => [agent, zhDict[`agent.${agent}.name`], zhDict[`agent.${agent}.duty`]]),
+    [
+      ['explorer', '侦察', '读代码、读文档、查资料，把问题找出来。不改文件。'],
+      ['oracle', '顾问', '拿主意：方案取舍、风险评审、疑难问题分析。不改文件。'],
+      ['designer', '设计', '写界面和交互。可以改文件。'],
+      ['fixer', '修复', '修问题、改代码。可以改文件。'],
+      ['observer', '观察', '看图：截图、PDF、图表。不改文件。'],
+    ],
+    'names and duties must follow the spec C directory verbatim',
+  );
+});
+
+test('en copy: section title, specialist names, and key phrases', () => {
+  assert.equal(enDict.title, 'Agent delegation');
+  assert.equal(enDict.schemeNameDefault, 'Default');
+  assert.equal(enDict.followMain, 'Follow main session');
+  same(
+    T.AGENT_IDS.map((agent) => enDict[`agent.${agent}.name`]),
+    ['Explorer', 'Oracle', 'Designer', 'Fixer', 'Observer'],
+  );
+});
+
+// ── pure page derivation ────────────────────────────────────────────────────
+
+test('derivePageState: defaults read as 跟随主会话 / 跟随 / 全部 with factory scheme 默认', () => {
+  const page = pageOf(T.defaultConfig(), zhDict);
+  assert.equal(page.status, 'ready');
+  assert.equal(page.masterEnabled, true);
+  assert.equal(page.schemeName, '默认');
+  assert.equal(page.schemeIsFactory, true);
+  assert.deepEqual(page.agents.map((agent) => agent.agent), T.AGENT_IDS);
+  for (const agent of page.agents) {
+    assert.equal(agent.enabled, true);
+    assert.equal(agent.modelLabel, '跟随主会话');
+    assert.equal(agent.effortLabel, '跟随');
+    assert.equal(agent.externalLabel, '全部');
+  }
+});
+
+test('derivePageState: custom scheme shows its own name', () => {
+  const config = T.normalizeConfig({ schemes: [{ id: 'cheap', name: '省钱' }], activeScheme: 'cheap' });
+  const page = pageOf(config, zhDict);
+  assert.equal(page.schemeName, '省钱');
+  assert.equal(page.schemeIsFactory, false);
+});
+
+test('derivePageState: model refs render provider · model and the raw effort', () => {
+  const config = T.normalizeConfig({
+    schemes: [{ id: 'default', specialists: { oracle: { model: { provider: 'openai', model: 'gpt-6' }, effort: 'high' } } }],
+  });
+  const oracle = pageOf(config, zhDict).agents.find((agent) => agent.agent === 'oracle');
+  assert.equal(oracle.modelLabel, 'openai · gpt-6');
+  assert.equal(oracle.effortLabel, 'high');
+});
+
+test('derivePageState: external tool labels honor the read-only allow list only', () => {
+  const config = T.normalizeConfig({
+    schemes: [{
+      id: 'default',
+      specialists: {
+        explorer: { externalTools: ['github'] },
+        oracle: { externalTools: ['github', 'fetch'] },
+        observer: { externalTools: [] },
+        designer: { externalTools: ['github'] },
+        fixer: { externalTools: [] },
+      },
+    }],
+  });
+  const labels = Object.fromEntries(pageOf(config, zhDict).agents.map((agent) => [agent.agent, agent.externalLabel]));
+  // Read-only agents honor their list; empty means 无; read-write agents always show 全部.
+  assert.equal(labels.explorer, '已选 1 个');
+  assert.equal(labels.oracle, '已选 2 个');
+  assert.equal(labels.observer, '无');
+  assert.equal(labels.designer, '全部', 'designer is read-write and ignores externalTools');
+  assert.equal(labels.fixer, '全部', 'fixer is read-write and ignores externalTools');
+});
+
+test('derivePageState: disabled states and the {n} placeholder localize', () => {
+  const disabled = T.applyAction(T.defaultConfig(), { type: 'toggleMaster', value: false });
+  assert.equal(pageOf(disabled, zhDict).masterEnabled, false);
+  const page = pageOf(T.defaultConfig(), enDict);
+  assert.equal(page.agents[0].modelLabel, 'Follow main session');
+  const config = T.normalizeConfig({
+    schemes: [{ id: 'default', specialists: { observer: { externalTools: ['a', 'b', 'c'] } } }],
+  });
+  assert.equal(pageOf(config, enDict).agents.at(-1).externalLabel, '3 selected');
+});
+
+// ── component rendering (zh) ────────────────────────────────────────────────
+
+test('zh page renders every row of ticket 02 in order with live switches', async () => {
+  const { view } = await mountSection(pageOf(T.defaultConfig(), zhDict), zhDict);
+  const text = view.container.textContent;
+
+  assert.equal(getByRole(view.container, 'heading', { name: '智能体委派' }).textContent, '智能体委派');
+  assert.ok(text.includes('给每个智能体指定用什么模型。改完自动保存，马上生效。'));
+  assert.ok(text.includes(zhDict.schemeDescription));
+  assert.ok(text.includes(zhDict.masterDescription), 'master row carries its description');
+  assert.ok(text.includes(zhDict.footnote));
+
+  // Scheme row: display-only — one disabled select showing 默认, three disabled buttons.
+  const select = getByRole(view.container, 'combobox');
+  assert.equal(select.disabled, true, 'scheme switching arrives with ticket 03');
+  assert.equal(select.getAttribute('aria-label'), zhDict.schemeLabel);
+  assert.equal(select.textContent, '默认');
+  const schemeButtons = getAllByRole(view.container, 'button').filter((el) => el.getAttribute('role') !== 'switch');
+  assert.deepEqual(schemeButtons.map((el) => el.textContent), ['新建', '重命名', '删除']);
+  for (const button of schemeButtons) assert.equal(button.disabled, true, 'scheme buttons are greyed in ticket 02');
+
+  // Switches: master first, then the five specialists in the fixed directory order.
+  const switches = getAllByRole(view.container, 'switch');
+  assert.deepEqual(
+    switches.map((el) => el.getAttribute('aria-label')),
+    [zhDict.masterLabel, '侦察', '顾问', '设计', '修复', '观察'],
+  );
+  for (const el of switches) {
+    assert.equal(el.tagName, 'BUTTON', 'switches are native buttons so the keyboard operates them');
+    assert.equal(el.getAttribute('aria-checked'), 'true');
+    assert.equal(el.disabled, false);
+  }
+
+  // Row order in the text flow: 中文名 代号 then the duty sentence.
+  let cursor = -1;
+  for (const [name, duty] of [
+    ['侦察 explorer', '读代码、读文档、查资料'],
+    ['顾问 oracle', '拿主意：方案取舍'],
+    ['设计 designer', '写界面和交互'],
+    ['修复 fixer', '修问题、改代码'],
+    ['观察 observer', '看图：截图、PDF、图表'],
+  ]) {
+    const at = text.indexOf(name);
+    assert.ok(at > cursor, `${name} must follow the directory order`);
+    cursor = at;
+    assert.ok(text.indexOf(duty, at) !== -1, `${name} carries its duty sentence`);
+  }
+
+  // The three display-only cells keep their captions and current values.
+  assert.ok(text.includes('模型'), 'model column caption');
+  assert.ok(text.includes('推理强度'), 'effort column caption');
+  assert.ok(text.includes('外部工具'), 'tools column caption');
+  // 5 agent cells + 1 footnote mention (「跟随主会话」：主会话用哪个模型…).
+  assert.ok((text.match(/跟随主会话/g) ?? []).length === 6, 'every agent shows the inherited model');
+  // 5 agent cells + 1 master-description mention (关掉后全部停用…).
+  assert.ok((text.match(/全部/g) ?? []).length === 6, 'every agent shows the all-tools default');
+
+  assert.equal(view.container.querySelectorAll('[role="status"]').length, 0, 'no reload notice on a fresh page');
+  await view.unmount();
+});
+
+test('en page renders the same structure with English copy', async () => {
+  const { view } = await mountSection(pageOf(T.defaultConfig(), enDict), enDict);
+  const text = view.container.textContent;
+  assert.equal(getByRole(view.container, 'heading', { name: 'Agent delegation' }).textContent, 'Agent delegation');
+  assert.ok(text.includes('Explorer explorer'), 'row title shows name plus code');
+  assert.ok(text.includes('Follow main session'));
+  assert.equal(getByRole(view.container, 'combobox').textContent, 'Default');
+  assert.deepEqual(
+    getAllByRole(view.container, 'switch').map((el) => el.getAttribute('aria-label')),
+    [enDict.masterLabel, 'Explorer', 'Oracle', 'Designer', 'Fixer', 'Observer'],
+  );
+  await view.unmount();
+});
+
+test('master off: every other control greys out but every setting stays visible', async () => {
+  const config = T.applyAction(T.defaultConfig(), { type: 'toggleMaster', value: false });
+  const { view } = await mountSection(pageOf(config, zhDict), zhDict);
+  const master = getByRole(view.container, 'switch', { name: zhDict.masterLabel });
+  assert.equal(master.getAttribute('aria-checked'), 'false');
+
+  const switches = getAllByRole(view.container, 'switch');
+  assert.equal(switches.length, 6);
+  for (const el of switches.slice(1)) {
+    assert.equal(el.disabled, true, 'specialist switches are disabled while the master is off');
+    assert.equal(el.getAttribute('aria-checked'), 'true', 'each switch still reports its stored value');
+  }
+  // Greyed rows keep their content (设置保留): cells still show their values.
+  const text = view.container.textContent;
+  // 6 = 5 cells + the footnote mention; 6 = 5 cells + master description.
+  assert.ok((text.match(/跟随主会话/g) ?? []).length === 6);
+  assert.ok((text.match(/全部/g) ?? []).length === 6);
+  for (const el of switches.slice(1)) {
+    assert.ok(el.parentElement.className.includes('-muted'), 'the row is visually muted');
+  }
+  await view.unmount();
+});
+
+test('single agent off: only that row mutes, its settings stay, others stay live', async () => {
+  const config = T.applyAction(T.defaultConfig(), { type: 'toggleSpecialist', agent: 'explorer', value: false });
+  const { view } = await mountSection(pageOf(config, zhDict), zhDict);
+  const explorer = getByRole(view.container, 'switch', { name: '侦察' });
+  const oracle = getByRole(view.container, 'switch', { name: '顾问' });
+  assert.equal(explorer.getAttribute('aria-checked'), 'false');
+  assert.equal(explorer.disabled, false, 'the specialist switch stays operable when just that agent is off');
+  assert.ok(explorer.parentElement.className.includes('-muted'));
+  assert.equal(oracle.getAttribute('aria-checked'), 'true');
+  assert.equal(oracle.disabled, false);
+  assert.ok(!oracle.parentElement.className.includes('-muted'));
+  await view.unmount();
+});
+
+test('toggles forward the right action with the flipped value', async () => {
+  const { view, calls } = await mountSection(pageOf(T.defaultConfig(), zhDict), zhDict);
+  await click(getByRole(view.container, 'switch', { name: zhDict.masterLabel }));
+  await click(getByRole(view.container, 'switch', { name: '侦察' }));
+  await click(getByRole(view.container, 'switch', { name: '设计' }));
+  assert.deepEqual(calls, [
+    ['toggleMaster', false],
+    ['toggleSpecialist', 'explorer', false],
+    ['toggleSpecialist', 'designer', false],
+  ]);
+  await view.unmount();
+});
+
+test('reload notice renders as a polite status region when set', async () => {
+  const page = { ...pageOf(T.defaultConfig(), zhDict), reloadNotice: true };
+  const { view } = await mountSection(page, zhDict);
+  const notice = view.container.querySelectorAll('[role="status"]');
+  assert.equal(notice.length, 1);
+  assert.equal(notice[0].getAttribute('aria-live'), 'polite');
+  assert.equal(notice[0].textContent, '设置已更新，已为你重新载入');
+  await view.unmount();
+});
+
+test('loading and unavailable states render the status copy', async () => {
+  for (const [status, expected] of [['loading', '正在加载设置…'], ['unavailable', '设置暂时不可用。']]) {
+    const { view } = await mountSection({ status }, zhDict);
+    assert.equal(view.container.textContent, `智能体委派${expected}`);
+    assert.equal(getAllByRole(view.container, 'switch').length, 0, 'no controls before the form is ready');
+    await view.unmount();
+  }
+});
+
+// ── apply(): wiring the form to the page store and the slot ────────────────
+
+const zhT = makeT(zhDict);
+
+test('apply registers dictionaries, injects the section slot with order 12', () => {
+  const form = makeFakeForm({ status: 'loading' });
+  const { ctx, calls, face } = makeFakeCtx(form, zhT);
+  const disposer = mod.apply(ctx);
+
+  same(calls.localeRegister, [['opencode-slim', { zh: zhDict, en: enDict }]]);
+  assert.deepEqual(calls.slotInject, ['settings.section']);
+  assert.equal(calls.slotRegister.length, 1);
+  const { options, component } = calls.slotRegister[0];
+  assert.equal(component, T.DelegationSection);
+  assert.equal(options.name, 'settings.section');
+  assert.equal(options.id, 'opencode-slim', 'the section id is the settings namespace');
+  assert.equal(options.locale, 'opencode-slim');
+  assert.equal(options.order, 12, 'between 模型 (10) and 内置插件 (15)');
+  assert.equal(options.label(), zhDict.nav);
+  assert.equal(face().t('title'), zhDict.title);
+  disposer();
+});
+
+test('apply derives the page from the form and fences writes with the revision', async () => {
+  const form = makeFakeForm({ status: 'loading' });
+  const { ctx, face } = makeFakeCtx(form, zhT);
+  const disposer = mod.apply(ctx);
+  const store = face().hooks.page;
+
+  same(store.getSnapshot(), { status: 'loading' });
+
+  // First ready arrival after subscription: the initial load stays silent.
+  form.setReady(T.defaultConfig());
+  const ready = store.getSnapshot();
+  assert.equal(ready.status, 'ready');
+  assert.equal(ready.masterEnabled, true);
+  assert.equal(ready.reloadNotice, undefined);
+
+  // An external change bumps the revision → the page reloads and says so.
+  form.setReady(T.applyAction(T.defaultConfig(), { type: 'toggleMaster', value: false }));
+  assert.equal(store.getSnapshot().reloadNotice, true);
+  assert.equal(store.getSnapshot().masterEnabled, false);
+
+  // Our own write folds back in silently and retires the notice.
+  face().actions.toggleMaster(true);
+  await tick();
+  const after = store.getSnapshot();
+  assert.ok(after.reloadNotice !== true, 'own writes retire the reload notice');
+  assert.equal(after.masterEnabled, true);
+  same(form.calls.mutate.at(-1), {
+    ops: [{ op: 'set', path: ['enabled'], value: true }],
+    rev: 2,
+  }, 'the write carried the observed revision (version fence)');
+
+  // Specialist writes replace the whole schemes field, still fenced.
+  face().actions.toggleSpecialist('fixer', false);
+  await tick();
+  const last = form.calls.mutate.at(-1);
+  assert.equal(last.rev, 3);
+  same(last.ops, [{ op: 'set', path: ['schemes'], value: last.ops[0].value }]);
+  assert.equal(last.ops[0].value[0].specialists.fixer.enabled, false);
+  assert.ok(store.getSnapshot().reloadNotice !== true, 'own writes never claim an external reload');
+
+  disposer();
+});
+
+test('apply survives a failed write and still flags later external changes', async () => {
+  const form = makeFakeForm({ status: 'loading' });
+  const { ctx, face } = makeFakeCtx(form, zhT);
+  const disposer = mod.apply(ctx);
+  const store = face().hooks.page;
+  form.setReady(T.defaultConfig());
+
+  form.failNextMutate();
+  face().actions.toggleSpecialist('oracle', false); // write rejects; counter must recover
+  await tick();
+  assert.equal(store.getSnapshot().agents[1].enabled, true, 'failed write leaves the page state alone');
+
+  // pendingOwnWrites returned to 0, so the next external change is reported.
+  form.setReady(T.applyAction(T.defaultConfig(), { type: 'toggleSpecialist', agent: 'oracle', value: false }));
+  assert.equal(store.getSnapshot().reloadNotice, true);
+  disposer();
+});
+
+test('unavailable and locale events flow through the wired store', () => {
+  const form = makeFakeForm({ status: 'loading' });
+  const { ctx, calls, face } = makeFakeCtx(form, zhT);
+  const disposer = mod.apply(ctx);
+  const store = face().hooks.page;
+
+  form.setUnavailable();
+  same(store.getSnapshot(), { status: 'unavailable' });
+
+  assert.ok(Array.isArray(calls.events['locale/change']), 'the module listens for locale changes');
+  form.setReady(T.defaultConfig());
+  calls.events['locale/change'][0]();
+  assert.equal(store.getSnapshot().status, 'ready', 'a locale switch re-derives the ready page');
+  disposer();
+
+  // After disposal the form subscription is gone: the store no longer updates.
+  form.setReady(T.applyAction(T.defaultConfig(), { type: 'toggleMaster', value: false }));
+  assert.equal(store.getSnapshot().masterEnabled, true, 'stale on purpose: disposed wiring stays disposed');
 });
