@@ -4,7 +4,7 @@
 
 **Blocked by:** 02（设置页分区、总开关与配置层）
 
-**Status:** implemented (implementer-06, 2026-12-09；91 tests green；真实会话实测一项待 lead 安排)
+**Status:** done (implemented by implementer-06, merged to integration/slim @8a54357, lead 2026-12-09；91 tests green；真实会话实测延至 ticket 09 集中验收)
 
 - [x] 总开关打开且至少一个智能体启用时，主会话里主智能体的工具里有 `slim_delegate`：`agent` 是已启用智能体的枚举，每个值带一句英文职责说明；`task` 必填；`cwd` 可选。
 - [x] 调用后立即返回：智能体代号、子代理名、实际使用的模型（此时恒为跟随主会话），并说明结果稍后以完成通知送达。
