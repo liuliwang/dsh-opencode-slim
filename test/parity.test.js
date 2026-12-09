@@ -36,6 +36,11 @@ const PAIRED = [
   'isModelRef',
   'isPlainObject',
   'cloneJson',
+  // ticket 04: catalog normalization + availability/tier helpers.
+  'normalizeCatalogView',
+  'findCatalogModel',
+  'modelAvailability',
+  'effortTiers',
 ];
 
 // Both halves evaluate in separate realms (the vm classic script vs this ESM
@@ -146,6 +151,23 @@ const ACTIONS = [
   { type: 'deleteScheme', id: 'default' },
   { type: 'deleteScheme', id: 'ghost' },
   { type: 'deleteScheme' },
+  // ticket 04: model + effort selection — valid and hostile shapes. `inherit`
+  // is the only non-object model value; effort writes are rejected while the
+  // model still follows the main session (spec H).
+  { type: 'selectModel', agent: 'explorer', model: 'inherit' },
+  { type: 'selectModel', agent: 'observer', model: { provider: 'p', model: 'm' } },
+  { type: 'selectModel', agent: 'fixer', model: { provider: 1, model: 'm' } },
+  { type: 'selectModel', agent: 'fixer', model: 'openai/gpt-6' },
+  { type: 'selectModel', agent: 'chief', model: 'inherit' },
+  { type: 'selectModel', agent: 'explorer' },
+  { type: 'selectModel', model: 'inherit' },
+  { type: 'selectModel' },
+  { type: 'selectEffort', agent: 'explorer', effort: 'high' },
+  { type: 'selectEffort', agent: 'explorer', effort: 'default' },
+  { type: 'selectEffort', agent: 'explorer', effort: '' },
+  { type: 'selectEffort', agent: 'explorer', effort: 7 },
+  { type: 'selectEffort', agent: 'chief', effort: 'high' },
+  { type: 'selectEffort' },
   { type: 'unknown' },
 ];
 
@@ -277,4 +299,148 @@ test('scheme actions produce identical configs on the multi-scheme input', () =>
     created.name = 'mutated';
   }
   same(createA, createB, 'deep-copy independence agrees');
+});
+
+// ── ticket 04: model/effort selection + catalog helper parity ───────────────
+
+// Raw catalog payloads in every shape the remote might hand over.
+const CATALOG_INPUTS = [
+  undefined,
+  null,
+  42,
+  'garbage',
+  {},
+  { groups: null, failures: null },
+  { groups: 'nope', failures: [] },
+  { groups: [{}, 42, null], failures: [null, 7] },
+  {
+    groups: [
+      { id: 'openai', name: 'OpenAI', models: [{ id: 'gpt-6', name: 'GPT-6', reasoning: { efforts: [{ id: 'high', name: 'High' }, { id: 'mid', name: 'Mid' }], defaultEffort: 'high' } }] },
+      { id: 42, name: 42, models: [{ id: 'x', reasoning: 'nope' }] },
+      { id: 'broken', name: 'Broken', models: 'nope' },
+      { name: 'no-id' },
+    ],
+    failures: [{ id: 'p-failed', name: 'Failed Provider', message: 'adapter error' }],
+  },
+];
+
+test('normalizeCatalogView agrees on every raw catalog input', () => {
+  for (const raw of CATALOG_INPUTS) {
+    same(
+      mirrored.normalizeCatalogView(raw),
+      host.normalizeCatalogView(raw),
+      `normalizeCatalogView(${JSON.stringify(raw)?.slice(0, 60)})`,
+    );
+  }
+  // The representative payload mirrors the real session catalog projection
+  // (catalog.js buildModelCatalog): groups per provider, models carrying a
+  // nested `reasoning` { efforts, defaultEffort }, and isolated failures.
+  // Extra top-level fields (default, routableProviders) are simply not
+  // consumed by this plugin.
+  const view = mirrored.normalizeCatalogView({
+    default: { provider: 'openai', model: 'gpt-6' },
+    routableProviders: ['openai'],
+    groups: [
+      { id: 'openai', name: 'OpenAI', models: [
+        { id: 'gpt-6', name: 'GPT-6', reasoning: { efforts: [{ id: 'high', name: 'High' }, { id: 'mid', name: 'Mid' }], defaultEffort: 'high' } },
+        { id: 'gpt-5', name: 'GPT-5' },
+      ] },
+      { id: 'anthropic', name: 'Anthropic', models: [{ id: 'claude', name: 'Claude', reasoning: { efforts: [{ id: 'max', name: 'Max' }] } }] },
+    ],
+    failures: [{ id: 'p-failed', name: 'Failed Provider', message: 'adapter error' }],
+  });
+  same(view.groups.map((group) => group.id), ['openai', 'anthropic']);
+  same(view.groups[0].models.map((model) => model.id), ['gpt-6', 'gpt-5']);
+  same(view.groups[0].models[0].efforts.map((tier) => tier.id), ['high', 'mid']);
+  same(view.groups[0].models[0].defaultEffort, 'high');
+  same(view.groups[0].models[1].efforts, []);
+  same(view.failures, [{ id: 'p-failed', name: 'Failed Provider', message: 'adapter error' }]);
+});
+
+test('findCatalogModel, modelAvailability and effortTiers agree on every catalog × ref pair', () => {
+  const refs = [
+    'inherit',
+    null,
+    42,
+    'openai/gpt-6',
+    { provider: 'openai', model: 'gpt-6' },
+    { provider: 'openai', model: 'gpt-9' },
+    { provider: 'ghost', model: 'x' },
+    { provider: 'p-failed', model: 'x' },
+    { provider: 'anthropic', model: 'claude' },
+    { provider: 42, model: 42 },
+    { provider: 'openai' },
+  ];
+  for (const raw of CATALOG_INPUTS) {
+    for (const ref of refs) {
+      const label = `catalog=${JSON.stringify(raw)?.slice(0, 40)} ref=${JSON.stringify(ref)}`;
+      const viewA = mirrored.normalizeCatalogView(raw);
+      const viewB = host.normalizeCatalogView(raw);
+      same(mirrored.findCatalogModel(viewA, ref?.provider, ref?.model), host.findCatalogModel(viewB, ref?.provider, ref?.model), `findCatalogModel: ${label}`);
+      assert.equal(
+        mirrored.modelAvailability(viewA, ref).available,
+        host.modelAvailability(viewB, ref).available,
+        `availability agreement: ${label}`,
+      );
+      same(mirrored.modelAvailability(viewA, ref), host.modelAvailability(viewB, ref), `modelAvailability: ${label}`);
+      same(mirrored.effortTiers(viewA, ref), host.effortTiers(viewB, ref), `effortTiers: ${label}`);
+    }
+  }
+});
+
+test('availability implements the spec glossary on the representative catalog', () => {
+  const raw = {
+    groups: [{ id: 'openai', name: 'OpenAI', models: [{ id: 'gpt-6', name: 'GPT-6', reasoning: { efforts: [{ id: 'high', name: 'High' }] } }] }],
+    failures: [{ id: 'p-failed', name: 'Failed Provider', message: 'adapter error' }],
+  };
+  const view = mirrored.normalizeCatalogView(raw);
+  // Glossary「不可用」, condition 1: the provider is unroutable (no group).
+  assert.equal(mirrored.modelAvailability(view, { provider: 'ghost', model: 'x' }).available, false);
+  // Condition 2: the catalog carries a failure record for the provider.
+  assert.equal(mirrored.modelAvailability(view, { provider: 'p-failed', model: 'x' }).available, false);
+  assert.equal(mirrored.modelAvailability(view, { provider: 'p-failed', model: 'x' }).reason, 'provider-failed');
+  // Condition 3: the model is no longer in the catalog (dropped from its group).
+  assert.equal(mirrored.modelAvailability(view, { provider: 'openai', model: 'gpt-9' }).available, false);
+  assert.equal(mirrored.modelAvailability(view, { provider: 'openai', model: 'gpt-9' }).reason, 'model-missing');
+  // Available model, and non-decidable cases: inherit and a missing catalog.
+  assert.equal(mirrored.modelAvailability(view, { provider: 'openai', model: 'gpt-6' }).available, true);
+  assert.equal(mirrored.modelAvailability(view, 'inherit').available, false);
+  assert.equal(mirrored.modelAvailability(null, { provider: 'openai', model: 'gpt-6' }).available, false);
+});
+
+test('effortTiers expose exactly the selected model declared tiers', () => {
+  const view = mirrored.normalizeCatalogView({
+    groups: [{ id: 'openai', name: 'OpenAI', models: [
+      { id: 'gpt-6', name: 'GPT-6', reasoning: { efforts: [{ id: 'high', name: 'High' }, { id: 'mid', name: 'Mid' }], defaultEffort: 'high' } },
+      { id: 'gpt-5', name: 'GPT-5' },
+    ] }],
+    failures: [],
+  });
+  same(mirrored.effortTiers(view, { provider: 'openai', model: 'gpt-6' }), {
+    ok: true, tiers: [{ id: 'high', name: 'High' }, { id: 'mid', name: 'Mid' }], defaultEffort: 'high',
+  });
+  same(mirrored.effortTiers(view, { provider: 'openai', model: 'gpt-5' }), { ok: true, tiers: [], defaultEffort: null });
+  same(mirrored.effortTiers(view, 'inherit'), { ok: false, tiers: [], defaultEffort: null });
+});
+
+test('selectEffort is rejected while the model follows the main session, in both halves', () => {
+  for (const half of [mirrored, host]) {
+    const rejected = half.applyAction(undefined, { type: 'selectEffort', agent: 'explorer', effort: 'high' });
+    assert.equal(rejected, null, `${half === mirrored ? 'mirror' : 'host'}: no effort write on an inherit model`);
+    const withModel = half.applyAction(undefined, { type: 'selectModel', agent: 'explorer', model: { provider: 'openai', model: 'gpt-6' } });
+    const written = half.applyAction(withModel, { type: 'selectEffort', agent: 'explorer', effort: 'high' });
+    same(written.schemes[0].specialists.explorer, {
+      enabled: true, model: { provider: 'openai', model: 'gpt-6' }, effort: 'high', externalTools: 'all',
+    });
+    // selectModel replaces the whole pair; a later pick of another model keeps
+    // the effort untouched (spec B: the two fields are independent).
+    const replaced = half.applyAction(written, { type: 'selectModel', agent: 'explorer', model: { provider: 'anthropic', model: 'claude' } });
+    assert.equal(replaced.schemes[0].specialists.explorer.effort, 'high');
+    // Back to 跟随主会话: model becomes inherit again, effort preserved.
+    const back = half.applyAction(replaced, { type: 'selectModel', agent: 'explorer', model: 'inherit' });
+    assert.equal(back.schemes[0].specialists.explorer.model, 'inherit');
+    assert.equal(back.schemes[0].specialists.explorer.effort, 'high');
+    // …and now the effort write locks again.
+    assert.equal(half.applyAction(back, { type: 'selectEffort', agent: 'explorer', effort: 'high' }), null);
+  }
 });

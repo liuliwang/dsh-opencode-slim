@@ -748,9 +748,19 @@
       // Unavailability of the CURRENT model (red trigger + hint under the
       // row): only decidable against a ready catalog, and never for inherit.
       var unavailable = !effortLocked && view !== null && modelAvailability(view, a.model).available === false;
-      // Trigger label: a declared tier id renders as the tier's display name
-      // when the catalog knows it; unknown ids keep their raw string.
+      // Trigger label: the model's display name when a ready catalog knows
+      // the pair; the raw `provider · model` string otherwise (a stored pair
+      // must stay visible even when the catalog dropped it).
+      var modelLabel;
+      if (a.model === 'inherit') {
+        modelLabel = copy.followMain;
+      } else {
+        var knownModel = view !== null ? findCatalogModel(view, a.model.provider, a.model.model) : null;
+        modelLabel = knownModel !== null ? knownModel.name : a.model.provider + ' · ' + a.model.model;
+      }
       var effortLabel;
+      // The effort trigger label resolves declared tier ids to their display
+      // names when the catalog knows them; unknown ids keep their raw string.
       if (effortLocked) {
         effortLabel = copy.follow;
       } else if (a.effort === 'default') {
@@ -771,7 +781,7 @@
         enabled: a.enabled === true,
         model: a.model,
         modelKey: a.model === 'inherit' ? 'inherit' : a.model.provider + '/' + a.model.model,
-        modelLabel: a.model === 'inherit' ? copy.followMain : a.model.provider + ' · ' + a.model.model,
+        modelLabel: modelLabel,
         modelEntries: modelEntries,
         modelUnavailable: unavailable,
         modelUnavailableHint: unavailable === true && typeof copy.modelUnavailableHint === 'string'
