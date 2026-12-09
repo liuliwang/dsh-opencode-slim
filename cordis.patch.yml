@@ -1,8 +1,12 @@
 # The dsh-opencode-slim bundle patch: one Loader row so the plugin owns the
-# entry id `opencode-slim`. That id becomes the plugin's settings namespace
-# once ticket 02 declares volatile Config fields. No `config` key yet — the
-# host half declares no Config in ticket 01, and a patch replaces the whole
-# `config` of the targeted row, so ticket 02 restates keys when it adds them.
+# entry id `opencode-slim`. That id is the plugin's settings namespace: the
+# host half (index.js) declares volatile Config fields under it and the client
+# half (client.js) renders the 智能体委派 section against it.
+#
+# No `config` key here, deliberately. Every Config field carries a schema
+# default, and user edits are written by the settings service through
+# configEditor.edit into the profile's own patch layer — never into this
+# bundle file — so pinning initial values here would only risk shadowing them.
 - insert:
     - id: opencode-slim
       name: 'dsh-opencode-slim'
