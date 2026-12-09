@@ -1,5 +1,5 @@
-// Parity test (ticket 02): config.js (host copy) and the verbatim mirror of
-// the same pure layer inside client.js must behave identically. The client
+// Parity test (ticket 02 + 03): config.js (host copy) and the verbatim mirror
+// of the same pure layer inside client.js must behave identically. The client
 // half cannot import ESM — it is a classic script with the pure layer
 // duplicated inside — so a drift between the two copies would silently change
 // what the user sees versus what gets written. This file loads both halves the
@@ -28,6 +28,9 @@ const PAIRED = [
   'normalizeAssignment',
   'normalizeConfig',
   'activeSchemeOf',
+  'validateSchemeName',
+  'nextSchemeId',
+  'createSchemeFrom',
   'applyAction',
   'planWrite',
   'isModelRef',
@@ -50,6 +53,7 @@ test('the mirror exposes every paired pure function under __test', () => {
   }
   same(mirrored.AGENT_IDS, host.AGENT_IDS);
   assert.equal(mirrored.FACTORY_SCHEME_ID, host.FACTORY_SCHEME_ID);
+  assert.equal(mirrored.SCHEME_NAME_MAX, host.SCHEME_NAME_MAX, 'SCHEME_NAME_MAX parity (ticket 03)');
 });
 
 // Shared inputs: representative valid, degraded, and hostile states.
@@ -74,6 +78,21 @@ const INPUTS = [
     activeScheme: 'ghost',
   },
   { schemes: [{ id: 'default', specialists: {} }], extraTopLevel: 'ignored-by-derivation' },
+  // ticket 03: a multi-scheme config with case-variant names, used by both the
+  // action battery below and the dedicated name-validation battery.
+  {
+    schemes: [
+      { id: 'default' },
+      { id: 'a', name: 'Alpha', specialists: { explorer: { enabled: false } } },
+      { id: 'b', name: 'alpha' },
+      { id: 'c', name: ' ' },
+    ],
+    activeScheme: 'a',
+  },
+  {
+    schemes: [{ id: 'default' }, { id: 'scheme-1' }, { id: 'scheme-3' }],
+    activeScheme: 'scheme-1',
+  },
 ];
 
 function defaultShape() {
@@ -100,6 +119,33 @@ const ACTIONS = [
   { type: 'toggleSpecialist', agent: 'chief', value: true },
   { type: 'toggleSpecialist', agent: 'explorer', value: 'yes' },
   { type: 'toggleSpecialist' },
+  // ticket 03: scheme actions — select, create, rename, delete — in valid and
+  // hostile shapes.
+  { type: 'selectScheme', id: 'a' },
+  { type: 'selectScheme', id: 'default' },
+  { type: 'selectScheme', id: 'ghost' },
+  { type: 'selectScheme', id: 7 },
+  { type: 'selectScheme' },
+  { type: 'createScheme', name: 'Gamma' },
+  { type: 'createScheme', name: '  Gamma  ' },
+  { type: 'createScheme', name: 'ALPHA' },
+  { type: 'createScheme', name: 'alpha' },
+  { type: 'createScheme', name: '   ' },
+  { type: 'createScheme', name: '' },
+  { type: 'createScheme', name: 'x'.repeat(41) },
+  { type: 'createScheme', name: 'x'.repeat(40) },
+  { type: 'createScheme', name: 42 },
+  { type: 'createScheme' },
+  { type: 'renameScheme', id: 'a', name: 'Renamed' },
+  { type: 'renameScheme', id: 'a', name: 'alpha' },
+  { type: 'renameScheme', id: 'a', name: 'Alpha' },
+  { type: 'renameScheme', id: 'default', name: 'Nope' },
+  { type: 'renameScheme', id: 'ghost', name: 'X' },
+  { type: 'renameScheme', name: 'X' },
+  { type: 'deleteScheme', id: 'a' },
+  { type: 'deleteScheme', id: 'default' },
+  { type: 'deleteScheme', id: 'ghost' },
+  { type: 'deleteScheme' },
   { type: 'unknown' },
 ];
 
@@ -156,4 +202,79 @@ test('both copies repair the same corrupted assignment during a toggle', () => {
     effort: 'default',
     externalTools: 'all',
   });
+});
+
+// ── ticket 03: scheme CRUD parity ───────────────────────────────────────────
+
+test('validateSchemeName agrees on every name × scheme-list × excludeId triple', () => {
+  const schemeLists = [
+    [],
+    [{ id: 'a', name: 'Alpha' }],
+    [{ id: 'a', name: ' Alpha ' }, { id: 'b', name: '写代码' }],
+    [{ id: 'a' }, { name: 'NoId' }],
+    [{ id: 'a', name: 42 }],
+    [null, 'garbage', 42],
+    null,
+    'garbage',
+  ];
+  const names = [
+    undefined, null, 42, '', '   ', 'Alpha', ' ALPHA ', '写代码',
+    'x'.repeat(40), 'x'.repeat(41), ' default ', 0,
+  ];
+  const excludeIds = [undefined, 'a', 'b', 'zzz'];
+  for (const schemes of schemeLists) {
+    for (const name of names) {
+      for (const excludeId of excludeIds) {
+        const a = mirrored.validateSchemeName(name, schemes, excludeId);
+        const b = host.validateSchemeName(name, schemes, excludeId);
+        assert.equal(a?.ok, b?.ok, `ok-agreement: name=${JSON.stringify(name)} exclude=${excludeId}`);
+        same(a, b, `validateSchemeName: name=${JSON.stringify(name)} exclude=${excludeId}`);
+      }
+    }
+  }
+});
+
+test('nextSchemeId and createSchemeFrom agree on every input', () => {
+  const lists = [
+    [],
+    [{ id: 'scheme-1' }],
+    [{ id: 'scheme-1' }, { id: 'scheme-3' }],
+    [{ id: 'default' }, { id: 'scheme-2' }],
+    [null, { id: 3 }, 'x', {}],
+    'garbage',
+  ];
+  for (const list of lists) {
+    assert.equal(mirrored.nextSchemeId(list), host.nextSchemeId(list), JSON.stringify(list));
+  }
+  const sources = [
+    undefined,
+    42,
+    { id: 'a', name: 'A', specialists: { explorer: { enabled: false }, extra: { deep: true } } },
+  ];
+  for (const source of sources) {
+    same(mirrored.createSchemeFrom(source, 'scheme-9', 'N'), host.createSchemeFrom(source, 'scheme-9', 'N'));
+  }
+});
+
+test('scheme actions produce identical configs on the multi-scheme input', () => {
+  const raw = INPUTS.find((input) => Array.isArray(input?.schemes) && input.schemes.some((scheme) => scheme?.name === 'alpha'));
+  const actions = ACTIONS.filter((action) => typeof action === 'object' && action !== null && ['selectScheme', 'createScheme', 'renameScheme', 'deleteScheme'].includes(action.type));
+  assert.ok(actions.length >= 20, 'the battery covers the scheme actions');
+  for (const action of actions) {
+    const a = mirrored.applyAction(raw, action);
+    const b = host.applyAction(raw, action);
+    assert.equal(a === null, b === null, `null-agreement: ${JSON.stringify(action)}`);
+    same(a, b, `scheme applyAction: ${JSON.stringify(action)}`);
+    same(mirrored.planWrite(raw, action), host.planWrite(raw, action), `scheme planWrite: ${JSON.stringify(action)}`);
+  }
+  // The create-then-edit independence contract holds in both halves: editing
+  // the created scheme never leaks into the source scheme.
+  const createA = mirrored.applyAction(raw, { type: 'createScheme', name: 'Gamma' });
+  const createB = host.applyAction(raw, { type: 'createScheme', name: 'Gamma' });
+  same(createA, createB);
+  for (const created of [createA.schemes.at(-1), createB.schemes.at(-1)]) {
+    created.specialists.explorer.enabled = true;
+    created.name = 'mutated';
+  }
+  same(createA, createB, 'deep-copy independence agrees');
 });
