@@ -245,7 +245,40 @@ export function applyAction(config, action) {
     if (next.activeScheme === action.id) next.activeScheme = FACTORY_SCHEME_ID;
     return next;
   }
+  if (action.type === 'selectModel') {
+    if (!AGENT_IDS.includes(action.agent)) return null;
+    const model = action.model;
+    if (model !== 'inherit' && !isModelRef(model)) return null;
+    // Shape-only validation on purpose: the catalog gates which options the
+    // UI lists, but stored settings stay catalog-independent so schemes
+    // survive catalogs changing underneath them (spec B: plain stored values).
+    const written = model === 'inherit' ? 'inherit' : { provider: model.provider, model: model.model };
+    return withSpecialistField(next, action.agent, 'model', written);
+  }
+  if (action.type === 'selectEffort') {
+    if (!AGENT_IDS.includes(action.agent)) return null;
+    if (typeof action.effort !== 'string' || action.effort === '') return null;
+    const scheme = activeSchemeOf(next);
+    if (scheme === null) return null;
+    // The effort control is locked while the model follows the main session
+    // (spec H): no effort write may slip through in that state.
+    if (normalizeAssignment(scheme.specialists[action.agent]).model === 'inherit') return null;
+    return withSpecialistField(next, action.agent, 'effort', action.effort);
+  }
   return null;
+}
+
+/** Replace one field of one specialist assignment in the active scheme. */
+function withSpecialistField(next, agent, field, value) {
+  const scheme = activeSchemeOf(next);
+  if (scheme === null) return null;
+  const schemeIndex = next.schemes.indexOf(scheme);
+  const assignment = normalizeAssignment(scheme.specialists[agent]);
+  next.schemes[schemeIndex] = {
+    ...cloneJson(scheme),
+    specialists: { ...cloneJson(scheme.specialists), [agent]: { ...cloneJson(assignment), [field]: value } },
+  };
+  return next;
 }
 
 /**
@@ -273,6 +306,112 @@ export function planWrite(config, action) {
       { op: 'set', path: ['activeScheme'], value: next.activeScheme },
     ];
   }
-  // toggleSpecialist and renameScheme only touch the schemes subtree.
+  // toggleSpecialist, renameScheme, selectModel and selectEffort only touch
+  // the schemes subtree.
   return [{ op: 'set', path: ['schemes'], value: next.schemes }];
+}
+
+// ── model catalog views (ticket 04) ─────────────────────────────────────────
+// The session model catalog face ({ groups, failures }) is outside data. The
+// settings layer needs a hardened view of it plus two questions: is a stored
+// (provider, model) pair still usable, and which effort tiers does a model
+// declare. All pure JSON-in / JSON-out, so the parity test mirrors them
+// verbatim against the client copy. Availability follows the spec glossary
+// 「不可用」: provider not routable, provider has a catalog failure record, or
+// the model is no longer in the catalog.
+
+/**
+ * Harden the raw session catalog into the canonical view used everywhere else.
+ * Drops malformed groups / models / failures, maps each model's declared
+ * effort tiers to plain { id, name } pairs and keeps catalog order (the host
+ * already orders groups deterministically). Accepts anything; never throws.
+ */
+export function normalizeCatalogView(raw) {
+  const out = { groups: [], failures: [] };
+  if (!isPlainObject(raw)) return out;
+  if (Array.isArray(raw.groups)) {
+    for (const group of raw.groups) {
+      if (!isPlainObject(group) || typeof group.id !== 'string' || group.id === '') continue;
+      const models = [];
+      if (Array.isArray(group.models)) {
+        for (const model of group.models) {
+          if (!isPlainObject(model)) continue;
+          if (typeof model.id !== 'string' || model.id === '' || typeof model.name !== 'string') continue;
+          const efforts = [];
+          let defaultEffort = null;
+          if (isPlainObject(model.reasoning)) {
+            if (Array.isArray(model.reasoning.efforts)) {
+              for (const tier of model.reasoning.efforts) {
+                if (!isPlainObject(tier)) continue;
+                if (typeof tier.id !== 'string' || tier.id === '' || typeof tier.name !== 'string') continue;
+                efforts.push({ id: tier.id, name: tier.name });
+              }
+            }
+            if (typeof model.reasoning.defaultEffort === 'string' && model.reasoning.defaultEffort !== '') {
+              defaultEffort = model.reasoning.defaultEffort;
+            }
+          }
+          models.push({ id: model.id, name: model.name, efforts, defaultEffort });
+        }
+      }
+      out.groups.push({ id: group.id, name: typeof group.name === 'string' ? group.name : group.id, models });
+    }
+  }
+  if (Array.isArray(raw.failures)) {
+    for (const failure of raw.failures) {
+      if (!isPlainObject(failure) || typeof failure.id !== 'string' || failure.id === '') continue;
+      out.failures.push({
+        id: failure.id,
+        name: typeof failure.name === 'string' ? failure.name : failure.id,
+        message: typeof failure.message === 'string' ? failure.message : '',
+      });
+    }
+  }
+  return out;
+}
+
+/** Find one model entry in a normalized catalog view. Returns the entry or null. */
+export function findCatalogModel(view, provider, modelId) {
+  if (!isPlainObject(view) || !Array.isArray(view.groups)) return null;
+  const group = view.groups.find((entry) => entry.id === provider);
+  if (group === undefined) return null;
+  return group.models.find((model) => model.id === modelId) ?? null;
+}
+
+/**
+ * Availability of a stored model reference against a ready catalog view —
+ * the spec glossary 「不可用」 in its three shapes. Returns { available,
+ * reason } with reason 'ok' | 'provider-failed' | 'provider-missing' |
+ * 'model-missing' | 'no-catalog' | 'invalid'. The failure record wins over
+ * the group scan: a provider that dropped out is diagnosed by its record when
+ * one exists.
+ */
+export function modelAvailability(view, ref) {
+  if (!isModelRef(ref)) return { available: false, reason: 'invalid' };
+  if (!isPlainObject(view) || !Array.isArray(view.groups)) return { available: false, reason: 'no-catalog' };
+  if (Array.isArray(view.failures) && view.failures.some((failure) => failure.id === ref.provider)) {
+    return { available: false, reason: 'provider-failed' };
+  }
+  const group = view.groups.find((entry) => entry.id === ref.provider);
+  if (group === undefined) return { available: false, reason: 'provider-missing' };
+  if (!group.models.some((model) => model.id === ref.model)) return { available: false, reason: 'model-missing' };
+  return { available: true, reason: 'ok' };
+}
+
+/**
+ * The effort tiers a concrete model declares. Returns { ok: true, tiers,
+ * defaultEffort } for a model found in the view (tiers: [{ id, name }] in
+ * catalog order), { ok: false, tiers: [], defaultEffort: null } for
+ * 'inherit', an unknown model, or a non-ready view. `defaultEffort` is the
+ * tier id the catalog marks as the model's default, when it declares one.
+ */
+export function effortTiers(view, ref) {
+  if (!isModelRef(ref)) return { ok: false, tiers: [], defaultEffort: null };
+  const model = findCatalogModel(view, ref.provider, ref.model);
+  if (model === null) return { ok: false, tiers: [], defaultEffort: null };
+  return {
+    ok: true,
+    tiers: (Array.isArray(model.efforts) ? model.efforts : []).map((tier) => ({ id: tier.id, name: tier.name })),
+    defaultEffort: typeof model.defaultEffort === 'string' ? model.defaultEffort : null,
+  };
 }

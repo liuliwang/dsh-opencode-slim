@@ -192,7 +192,7 @@ test('client.js evaluates as a classic script registering exactly one factory un
 
 test('materializing the factory yields the loader contract with its client services', () => {
   assert.equal(typeof mod.apply, 'function');
-  same(mod.inject, ['slots', 'locale', 'configForms']);
+  same(mod.inject, ['slots', 'locale', 'configForms', 'remote', 'remote.session']);
 });
 
 test('materialization injects the claimed plugin stylesheet exactly once', () => {
@@ -376,8 +376,16 @@ test('zh page renders every row of ticket 02 in order with live switches', async
   assert.equal(getByRole(view.container, 'button', { name: '新建' }).disabled, false, '新建 stays enabled');
   assert.equal(getByRole(view.container, 'button', { name: '重命名' }).disabled, true, 'the factory scheme cannot be renamed');
   assert.equal(getByRole(view.container, 'button', { name: '删除' }).disabled, true, 'the factory scheme cannot be deleted');
+  // Button inventory (ticket 04): the scheme card contributes the scheme
+  // dropdown trigger + 新建/重命名/删除; every agent row contributes a model
+  // and an effort dropdown trigger. Switches carry role="switch" and are
+  // excluded by the filter.
   const schemeButtons = getAllByRole(view.container, 'button').filter((el) => el.getAttribute('role') !== 'switch');
-  assert.deepEqual(schemeButtons.map((el) => el.getAttribute('aria-label') ?? el.textContent).map((s) => s.slice(0, 4)), ['多智能体', '新建', '重命名', '删除']);
+  assert.deepEqual(
+    schemeButtons.map((el) => el.getAttribute('aria-label') ?? el.textContent).map((s) => s.slice(0, 4)),
+    ['多智能体', '新建', '重命名', '删除',
+      ...['侦察', '顾问', '设计', '修复', '观察'].flatMap(() => ['模型', '推理强度'])],
+  );
 
   // Switches: master first, then the five specialists in the fixed directory order.
   const switches = getAllByRole(view.container, 'switch');
