@@ -104,10 +104,25 @@ function packageJsonPath(specifier) {
 function extractPackage(pkg) {
   if (extracted.has(pkg)) return true;
   const target = path.join(extractRoot, pkg);
-  const pkgJson = path.join(target, 'package.json');
-  if (fs.existsSync(pkgJson)) {
-    extracted.add(pkg);
-    return true;
+  const pkgJsonPath = path.join(target, 'package.json');
+  // Trust the on-disk cache only when the entry file actually exists: an
+  // interrupted extraction (package.json written, entry missing) used to
+  // poison the cache forever, because re-extraction ran only when
+  // package.json itself was absent.
+  if (fs.existsSync(pkgJsonPath)) {
+    try {
+      const pkgJson = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8'));
+      const entry = resolveExport(pkg, '', pkgJson);
+      if (fs.existsSync(entry)) {
+        extracted.add(pkg);
+        return true;
+      }
+    } catch {
+      // Unreadable or unresolvable package.json: fall through and re-extract
+      // from the asar (extractSubtree clears the target first). A package
+      // that genuinely has no usable entry still fails later in the resolve
+      // hook with the original message.
+    }
   }
   let headerInfo;
   try {
