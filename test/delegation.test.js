@@ -576,3 +576,150 @@ test('output render: one text block describing the delegation', () => {
   assert.equal(blocks[0].type, 'text');
   assert.ok(blocks[0].text.includes('explorer-2'));
 });
+
+// ---------------------------------------------------------------------------
+// Ticket 07: model assignment (specialist model/effort → spawn agentOptions)
+
+/** LLM fake: records every resolveCallConfig preflight. */
+function makeLlm() {
+  const calls = [];
+  return {
+    calls,
+    resolveCallConfig: async (config) => (calls.push(config), config),
+  };
+}
+
+/** Live-config stub over one mutable specialists map, for assignment tests. */
+function assignmentStub() {
+  const specialists = Object.fromEntries(
+    AGENT_IDS.map((id) => [id, { enabled: true, model: 'inherit', effort: 'default', externalTools: 'all' }]),
+  );
+  const config = {
+    enabled: { get: () => true },
+    activeScheme: { get: () => 'default' },
+    schemes: { get: () => [{ id: 'default', name: '', specialists }] },
+  };
+  return { config, specialists };
+}
+
+const assign = (model, effort = 'default') => ({ enabled: true, model, effort, externalTools: 'all' });
+
+test('ticket 07: inherit spawns with no agentOptions and never preflights', async () => {
+  const { agent, specs } = makeParent();
+  const llm = makeLlm();
+  const { config } = assignmentStub();
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm });
+  const result = await tool.execute({ agent: 'oracle', task: 't' }, { agent });
+  assert.equal('agentOptions' in specs[0], false, 'inherit sends no model option at all');
+  assert.equal(result.model, '跟随主会话');
+  assert.equal(result.note, 'Results arrive later as a completion notice from the child.', 'no fallback note on inherit');
+  assert.equal(llm.calls.length, 0, 'the parent route needs no preflight');
+});
+
+test('ticket 07: a concrete model preflights and spawns assigned; 默认 effort sends model only', async () => {
+  const { agent, specs } = makeParent();
+  const llm = makeLlm();
+  const { config, specialists } = assignmentStub();
+  specialists.explorer = assign({ provider: 'pi-ai', model: 'assigned-model' });
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm });
+  const result = await tool.execute({ agent: 'explorer', task: 't' }, { agent });
+  assert.deepEqual(specs[0].agentOptions, { provider: 'pi-ai', model: 'assigned-model' }, 'model without effort field');
+  assert.equal('reasoningEffort' in specs[0].agentOptions, false);
+  assert.equal(result.model, 'pi-ai/assigned-model');
+  assert.deepEqual(llm.calls, [{ provider: 'pi-ai', model: 'assigned-model' }], 'the exact preflight payload');
+});
+
+test('ticket 07: a non-default effort rides along and is described in the result', async () => {
+  const { agent, specs } = makeParent();
+  const llm = makeLlm();
+  const { config, specialists } = assignmentStub();
+  specialists.designer = assign({ provider: 'acme', model: 'm-1' }, 'minimal');
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm });
+  const result = await tool.execute({ agent: 'designer', task: 't' }, { agent });
+  assert.deepEqual(specs[0].agentOptions, { provider: 'acme', model: 'm-1', reasoningEffort: 'minimal' });
+  assert.equal(result.model, 'acme/m-1 (effort minimal)');
+  assert.deepEqual(llm.calls, [{ provider: 'acme', model: 'm-1', reasoningEffort: 'minimal' }]);
+});
+
+test('ticket 07: the assignment is re-read per call, so a settings change applies to the next delegation', async () => {
+  const { agent, specs } = makeParent();
+  const llm = makeLlm();
+  const { config, specialists } = assignmentStub();
+  specialists.observer = assign({ provider: 'pi-ai', model: 'first-model' });
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm });
+  await tool.execute({ agent: 'observer', task: 'a' }, { agent });
+  assert.equal(specs[0].agentOptions.model, 'first-model');
+  // Mutate the live scheme exactly like a settings-page write would (the
+  // volatile config hands out the same mutated object on the next read).
+  specialists.observer = assign({ provider: 'other', model: 'second-model' }, 'high');
+  await tool.execute({ agent: 'fixer', task: 'b' }, { agent }); // still inherit
+  assert.equal('agentOptions' in specs[1], false);
+  await tool.execute({ agent: 'observer', task: 'c' }, { agent });
+  assert.deepEqual(specs[2].agentOptions, { provider: 'other', model: 'second-model', reasoningEffort: 'high' });
+});
+
+test('ticket 07: a failed preflight still spawns on the parent route and carries the reason', async () => {
+  const { agent, specs } = makeParent();
+  const llm = {
+    resolveCallConfig: async () => {
+      throw Object.assign(new Error('no adapter registered for provider "gone"'), { code: 'NO_ADAPTER' });
+    },
+  };
+  const { config, specialists } = assignmentStub();
+  specialists.explorer = assign({ provider: 'gone', model: 'x' }, 'high');
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm });
+  const result = await tool.execute({ agent: 'explorer', task: 't' }, { agent });
+  assert.equal(specs.length, 1, 'the child still spawns');
+  assert.equal('agentOptions' in specs[0], false, 'on the parent route, not the unusable one');
+  assert.equal(result.model, '跟随主会话');
+  assert.ok(result.note.includes('NO_ADAPTER'), 'the stable error code leads the reason');
+  assert.ok(result.note.includes('已改用主会话的模型'));
+  assert.ok(result.note.includes('Results arrive later'), 'the arrival convention stays in the note');
+});
+
+test('ticket 07: a missing llm service is a preflight failure, not a crash', async () => {
+  const { agent, specs } = makeParent();
+  const { config, specialists } = assignmentStub();
+  specialists.observer = assign({ provider: 'pi-ai', model: 'm' });
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => undefined });
+  const result = await tool.execute({ agent: 'observer', task: 't' }, { agent });
+  assert.equal('agentOptions' in specs[0], false);
+  assert.equal(result.model, '跟随主会话');
+  assert.ok(result.note.includes('llm'), 'the reason names the missing service');
+});
+
+test('ticket 07: configured assignments never consult the Session model whitelist', async () => {
+  // The built-in tool runs configured selections through requestedAgentOptions
+  // + the Session policy gate (model-selection.ts:100-128); per spec B this
+  // tool must not: the assignment flows straight to preflight + spawn. These
+  // probes throw if any whitelist surface is ever touched.
+  const { agent, specs } = makeParent();
+  agent.ctx.subagents.assertAllowedModelSelection = () => {
+    throw new Error('whitelist consulted');
+  };
+  agent.ctx.subagents.getModelSelectionPolicy = () => {
+    throw new Error('whitelist consulted');
+  };
+  const llm = makeLlm();
+  const { config, specialists } = assignmentStub();
+  specialists.observer = assign({ provider: 'p', model: 'm' });
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm });
+  const result = await tool.execute({ agent: 'observer', task: 't' }, { agent });
+  assert.equal(result.model, 'p/m');
+  assert.equal(specs[0].agentOptions.model, 'm');
+});
+
+test('ticket 07: no retry surface — runtime model failures stay on the host settlement path', () => {
+  // When a child settles with stopReason 'error' (model failed at runtime,
+  // after a passing preflight) the host injects a settlement notice into the
+  // parent's inbox (@deepseek-ai/dsh-subagent manager.ts:1104-1141 →
+  // continuation-messages.ts:106-176). This plugin registers no settlement
+  // listener, so it can neither retry nor spawn a duplicate child.
+  const { ctx, state } = makePluginCtx();
+  wireDelegation(ctx, configStub());
+  assert.deepEqual(
+    [...state.handlers.keys()].sort(),
+    ['agent/created', 'subagent/provider-added'],
+    'the only handlers are wiring listeners; none reacts to settlements',
+  );
+});

@@ -30,13 +30,31 @@
 //     names, and retries on the host's DUPLICATE_AGENT_NAME error code, which
 //     is thrown before any state is reserved — retrying with the next suffix
 //     is safe.
-//   * Model selection is out of scope for ticket 06: the spawn spec omits
-//     `agentOptions`, so the child inherits the parent's route; ticket 07 adds
-//     per-specialist model/effort assignment.
+//   * Model assignment (ticket 07): each specialist's live `model`/`effort`
+//     assignment is read per delegation call and shipped to the spawn spec as
+//     `agentOptions` (DSH `AgentOptions`: {provider, model, reasoningEffort?}):
+//     `inherit` omits the field entirely; 「默认」 effort sends the model only.
+//     Before spawning an assigned route, the same pre-spawn preflight the
+//     built-in subagent tool runs is executed — `llm.resolveCallConfig`
+//     (@deepseek-ai/dsh-tool-subagent model-selection.ts:173-193 → dsh-llm
+//     index.ts:913), which rejects unregistered providers (NO_ADAPTER),
+//     unknown models (UNKNOWN_MODEL) and unsupported efforts
+//     (UNSUPPORTED_REASONING_EFFORT) before any child exists. A preflight
+//     failure is 「不可用」: the child still spawns on the parent's route and
+//     the tool result carries the reason. Runtime-only model failures are the
+//     host's business: the child settles with stopReason 'error' and the
+//     subagent manager injects a settlement notice into the parent's inbox
+//     (@deepseek-ai/dsh-subagent manager.ts:1104-1141,
+//     continuation-messages.ts:106-176) — no retry, no duplicate child, and
+//     this plugin spawns nothing in response.
+//   * The assignment is never checked against the 「子代理委派」 page's model
+//     whitelist: that Session policy gates only explicit per-call selection
+//     (model-selection.ts:100-128 `requestedAgentOptions`); configured values
+//     flow straight to the preflight + spawn, per spec B.
 
 import { randomUUID } from 'node:crypto';
 import { defineTool } from '@deepseek-ai/dsh-tools';
-import { AGENT_IDS, activeSchemeOf, normalizeConfig } from './config.js';
+import { AGENT_IDS, activeSchemeOf, normalizeAssignment, normalizeConfig } from './config.js';
 import { SPECIALISTS, buildSpecialistPrompt, buildRoutingText } from './specialists.js';
 
 /** The host spawn backend this plugin delegates through (ships with DSH). */
@@ -78,6 +96,110 @@ export function enabledSpecialists(config) {
 }
 
 /**
+ * Read the live model assignment of one specialist from the volatile config
+ * (fresh on every call, so a settings change applies to the next delegation).
+ * Returns the normalized assignment ({enabled, model, effort, externalTools})
+ * or undefined when the active scheme has no entry for the code — note that
+ * normalizeAssignment coerces a malformed model ref back to 'inherit', so a
+ * hand-edited scheme can never leak a broken route into the spawn spec.
+ */
+export function specialistAssignment(config, code) {
+  if (config === undefined) return undefined;
+  const snapshot = {
+    enabled: config.enabled.get(),
+    activeScheme: config.activeScheme.get(),
+    schemes: config.schemes.get(),
+  };
+  const scheme = activeSchemeOf(normalizeConfig(snapshot));
+  const raw = scheme?.specialists?.[code];
+  return raw === undefined ? undefined : normalizeAssignment(raw);
+}
+
+/**
+ * Map one assignment onto the spawn spec's `agentOptions` (ticket 07 matrix):
+ * `inherit` → undefined (no field at all, the child follows the parent's
+ * route); a concrete model → {provider, model}; effort 「默认」/'default' →
+ * model only. A non-default effort id is passed through verbatim — the
+ * preflight below is the authority on whether the route actually supports it.
+ */
+export function assignmentAgentOptions(assignment) {
+  if (assignment?.model === undefined || assignment.model === 'inherit') return undefined;
+  return {
+    provider: assignment.model.provider,
+    model: assignment.model.model,
+    ...(assignment.effort === 'default' || !assignment.effort ? {} : { reasoningEffort: assignment.effort }),
+  };
+}
+
+/**
+ * Human-facing description of the route a delegation runs on, for the tool
+ * result's `model` field: 「跟随主会话」 or `provider/model` with an effort
+ * suffix when one was assigned.
+ */
+function describeAssignmentRoute(assignment) {
+  const options = assignmentAgentOptions(assignment);
+  if (options === undefined) return '跟随主会话';
+  const base = `${options.provider}/${options.model}`;
+  return options.reasoningEffort === undefined ? base : `${base} (effort ${options.reasoningEffort})`;
+}
+
+/**
+ * One-line reason for a failed route preflight. Host LlmErrors carry a stable
+ * `.code` (NO_ADAPTER / UNKNOWN_MODEL / UNSUPPORTED_REASONING_EFFORT / …);
+ * leading with it keeps the note greppable without parsing prose.
+ */
+function describeRouteFailure(error) {
+  const text = error?.message ?? String(error);
+  return error?.code === undefined ? text : `${error.code}: ${text}`;
+}
+
+/**
+ * Mirror of the built-in subagent tool's pre-spawn preflight
+ * (@deepseek-ai/dsh-tool-subagent model-selection.ts:173-193,
+ * `preflightChildLlmRoute`): resolve the effective route through the live LLM
+ * adapter BEFORE the child is created, with the same effort semantics — an
+ * assigned effort wins; on an unchanged route an omitted effort preflights
+ * with the parent's effort (spawn has no `agentRouteDefaults`, so
+ * `inheritParentReasoningEffort` is always true for our configured
+ * assignments); on a changed route the parent's effort is dropped, matching
+ * the child-option merge (dsh-subagent child-agent.ts:116-117). Throws when
+ * the route is unusable — the caller decides the fallback.
+ */
+export async function preflightChildRoute(llm, parentOptions, requested, signal) {
+  const provider = requested?.provider ?? parentOptions.provider;
+  const model = requested?.model ?? parentOptions.model;
+  if (provider === undefined || model === undefined) {
+    throw new Error('cannot select child LLM values without an effective provider and model');
+  }
+  const routeChanged = provider !== parentOptions.provider || model !== parentOptions.model;
+  const reasoningEffort = requested?.reasoningEffort ?? (routeChanged ? undefined : parentOptions.reasoningEffort);
+  await llm.resolveCallConfig(
+    { provider, model, ...(reasoningEffort === undefined ? {} : { reasoningEffort }) },
+    signal,
+  );
+}
+
+/**
+ * Mirror of dsh-subagent's `parentAgentOptionsForDelegation`
+ * (child-agent.ts:68-85): the parent's latest request header owns the route
+ * after request-time selection; creation options are the fallback. Defensive
+ * form so fake hosts (no `requestHeader`) still resolve their `options`.
+ */
+export function parentRouteOf(parent) {
+  const requestConfig = parent?.session?.requestHeader?.()?.config;
+  if (requestConfig !== undefined) {
+    const { provider: _p, model: _m, reasoningEffort: _e, ...created } = parent.options ?? {};
+    return {
+      ...created,
+      provider: requestConfig.provider,
+      model: requestConfig.model,
+      ...(requestConfig.reasoningEffort === undefined ? {} : { reasoningEffort: requestConfig.reasoningEffort }),
+    };
+  }
+  return { ...(parent?.options ?? {}) };
+}
+
+/**
  * True when the delegation surface should exist: master on, at least one
  * specialist enabled, and the spawn provider registered.
  */
@@ -107,8 +229,14 @@ function firstLine(text, cap = 60) {
  * Spawn one specialist child and return the activation. The prompt carries
  * only the task — the role prompt arrives through the child's prompt section,
  * attached by the `agent/created` listener before the first request.
+ *
+ * `agentOptions` (ticket 07) is the resolved model assignment or undefined:
+ * the field name matches the host seam (`SubagentStartRequest.agentOptions`,
+ * dsh-subagent types.ts:172-177), which the spawn backend merges over the
+ * parent's route (child-agent.ts:98-119). Omitting it is the documented
+ * inherit path — no route fields reach the child at all.
  */
-async function spawnSpecialist({ delegation, parent, signal, specialist, task, cwd, childId }) {
+async function spawnSpecialist({ delegation, parent, signal, specialist, task, cwd, childId, agentOptions }) {
   const label = `${specialist.name} · ${firstLine(task)}`;
   const taken = delegation.takenNames(parent.id);
   let attempt = 1;
@@ -130,6 +258,7 @@ async function spawnSpecialist({ delegation, parent, signal, specialist, task, c
         cwd: cwd || undefined,
         prompt: [{ type: 'text', text: task }],
         parent,
+        ...(agentOptions === undefined ? {} : { agentOptions }),
         signal,
         delivery: 'parent',
       });
@@ -150,13 +279,19 @@ async function spawnSpecialist({ delegation, parent, signal, specialist, task, c
  * enabled specialists at attach time; `execute` re-reads the live config so a
  * specialist disabled mid-session is rejected with an actionable message.
  *
+ * `getLlm` (ticket 07) resolves the host `llm` service at execute time for the
+ * route preflight; when absent the preflight cannot run and an assigned model
+ * falls back to the parent's route with a note (same disposition as a failed
+ * preflight — the built-in tool throws instead, but for this tool the ticket
+ * mandates spawn-anyway semantics for every precheck failure source).
+ *
  * With two or more specialists the `agent` parameter is a `oneOf` of const
  * branches (the tool-schema DSL allows descriptions beside `oneOf` but not
  * beside a flat `enum`), the JSON-Schema-idiomatic way to give every enum
  * value its own description. A single enabled specialist compiles to a flat
  * one-entry `enum` carrying the duty in the property description.
  */
-export function createDelegateTool({ config, delegation, liveNow }) {
+export function createDelegateTool({ config, delegation, liveNow, getLlm }) {
   const enabled = enabledSpecialists(config);
   const agentProperty =
     enabled.length === 1
@@ -204,8 +339,17 @@ export function createDelegateTool({ config, delegation, liveNow }) {
         properties: {
           agent: { type: 'string', required: true, description: 'Specialist code.' },
           subagent: { type: 'string', required: true, description: 'Child agent name.' },
-          model: { type: 'string', required: true, description: 'Model the child runs on.' },
-          note: { type: 'string', required: true, description: 'How the result arrives.' },
+          model: {
+            type: 'string',
+            required: true,
+            description:
+              "Route the child runs on: `跟随主会话` (parent's model) or `provider/model` with an optional `(effort …)` suffix.",
+          },
+          note: {
+            type: 'string',
+            required: true,
+            description: 'How the result arrives, plus the fallback reason when the assigned model was unusable.',
+          },
         },
       },
       render(_args, value) {
@@ -224,11 +368,48 @@ export function createDelegateTool({ config, delegation, liveNow }) {
           'opencode-slim delegation is unavailable (master off, no specialist enabled, or spawn backend missing)',
         );
       }
-      if (enabledSpecialists(config).some((specialist) => specialist.code === args.agent) !== true) {
-        const codes = enabledSpecialists(config).map((s) => s.code).join(', ');
-        throw new Error(`specialist "${args.agent}" is not enabled; available: ${codes || '(none)'}`);
+      const enabledCodes = enabledSpecialists(config).map((specialist) => specialist.code);
+      if (enabledCodes.includes(args.agent) !== true) {
+        throw new Error(`specialist "${args.agent}" is not enabled; available: ${enabledCodes.join(', ') || '(none)'}`);
       }
       const specialist = SPECIALISTS[args.agent];
+
+      // Ticket 07: read the assignment fresh (per-call, so a settings change
+      // applies to the very next delegation) and resolve the spawn route.
+      const assignment = specialistAssignment(config, args.agent);
+      let agentOptions = assignmentAgentOptions(assignment);
+      let modelText = describeAssignmentRoute(assignment);
+      let note = 'Results arrive later as a completion notice from the child.';
+      if (agentOptions !== undefined) {
+        // Pre-spawn route preflight, same source of truth as the built-in
+        // subagent tool. Any failure — llm service missing, resolveCallConfig
+        // rejecting the provider/model/effort — means 「不可用」: spawn anyway
+        // on the parent's route and carry the reason in the result. (Catalog
+        // membership is advisory in DSH, so only provider/model/effort
+        // resolution failures surface here; a model that fails only at
+        // runtime reaches the parent as the host's settlement notice with
+        // stopReason 'error' — dsh-subagent manager.ts:1104-1141 — and this
+        // tool neither retries nor spawns a replacement child.)
+        const llm = typeof getLlm === 'function' ? getLlm() : undefined;
+        if (llm === undefined) {
+          agentOptions = undefined;
+          modelText = '跟随主会话';
+          note =
+            `分配的模型 ${describeAssignmentRoute(assignment)} 现在用不了（路由预检不可用：llm 服务缺失），` +
+            '已改用主会话的模型。Results arrive later as a completion notice from the child.';
+        } else {
+          try {
+            await preflightChildRoute(llm, parentRouteOf(exec.agent), agentOptions, exec.signal);
+          } catch (error) {
+            agentOptions = undefined;
+            modelText = '跟随主会话';
+            note =
+              `分配的模型 ${describeAssignmentRoute(assignment)} 现在用不了（${describeRouteFailure(error)}），` +
+              '已改用主会话的模型。Results arrive later as a completion notice from the child.';
+          }
+        }
+      }
+
       const childId = `slim-${randomUUID()}`;
       delegation.reserveChild(childId, specialist.code);
       try {
@@ -240,12 +421,13 @@ export function createDelegateTool({ config, delegation, liveNow }) {
           task: args.task,
           cwd: args.cwd,
           childId,
+          agentOptions,
         });
         return {
           agent: specialist.code,
           subagent: started.name,
-          model: '跟随主会话',
-          note: 'Results arrive later as a completion notice from the child.',
+          model: modelText,
+          note,
         };
       } finally {
         delegation.releaseChild(childId);
@@ -260,8 +442,8 @@ export function createDelegateTool({ config, delegation, liveNow }) {
  * die with the agent's scope. The section text re-reads the live config on
  * every assembly, so mid-session toggles degrade gracefully.
  */
-function attachParentSurface(agent, config, delegation, liveNow) {
-  const tool = createDelegateTool({ config, delegation, liveNow });
+function attachParentSurface(agent, config, delegation, liveNow, getLlm) {
+  const tool = createDelegateTool({ config, delegation, liveNow, getLlm });
   // Sections register through the agent scope's own SystemPrompt service
   // (scoped registration; the service resolves orders centrally).
   const systemPrompt = agent.ctx.systemPrompt;
@@ -355,6 +537,17 @@ export function wireDelegation(ctx, config) {
   // presence without reaching through unrelated contexts.
   let subagents;
   const liveNow = () => delegationLive(config, subagents);
+  // The host `llm` service is resolved at execute time, not at attach time
+  // (ticket 07): the preflight must see the registration the host has at the
+  // moment of the delegation. A context without `get` yields undefined — the
+  // tool then treats assigned models as 不可用 and spawns on the parent route.
+  const getLlm = () => {
+    try {
+      return typeof ctx?.get === 'function' ? ctx.get('llm') : undefined;
+    } catch {
+      return undefined;
+    }
+  };
 
   const startListening = () => {
     if (!canListen || listening) return;
@@ -372,7 +565,7 @@ export function wireDelegation(ctx, config) {
         if (!isParentless(agent)) return;
         // Main session: surface the tool + routing while delegation is live.
         if (!liveNow()) return;
-        attachParentSurface(agent, config, delegation, liveNow);
+        attachParentSurface(agent, config, delegation, liveNow, getLlm);
       });
       return () => {
         listening = false;
