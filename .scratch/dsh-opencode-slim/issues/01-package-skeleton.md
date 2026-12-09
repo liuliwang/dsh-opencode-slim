@@ -4,7 +4,7 @@
 
 **Blocked by:** None（can start immediately）
 
-**Status:** implementation done — pending restart verification (impl-01, 2026-12-09)
+**Status:** resolved (2026-12-09；重启后人工验证项延至 ticket 09)
 
 - [ ] 用插件管理器从本地文件夹的绝对路径把 `dsh-opencode-slim` 装进当前 Desktop profile 成功；重启 DSH 后宿主半和界面半都加载成功，DSH 日志里没有来自本插件的错误。（安装半已完成并实测通过；「重启后加载成功」需重启 DSH 后由 lead 验证，见 Comments）
 - [x] 包清单符合 spec「A. 包形态」：`exports` 提供 `.` 和 `./client`；`dsh.client` 声明 `platform: 'web'` 及其依赖的宿主客户端包；带 bundle 声明和一条 Loader 行。宿主半是原生 ESM；界面半是免构建的普通脚本，按宿主模块加载器的约定注册，不用 `import` / `export` / JSX。
@@ -27,3 +27,7 @@
 - **未验证项（重启后才能做）：** 「设置 → 内置插件」里出现本插件、双语 meta 显示、详情页打开、宿主半/界面半加载无错误。已把这三项留在未勾选状态，等 lead（或用户）重启 DSH 后验证。
 - 模拟 DOM 选型：happy-dom 21.0.4（纯 JS 无原生构建、比 jsdom 轻，满足挂载/点击/文本断言）；React 种子用 dev 依赖 `react@^18.3.1` 与宿主 18.3.1 同版本。已写进 README 开发说明。
 - `client.js` 工厂返回可带 `__test`（纯、无宿主耦合的自检用件），loader 忽略多余键；该约定已写进 client.js 注释与 README。
+
+- **Resolved (lead, 2026-12-09):** impl-01 on slim/01-package-skeleton (feddb56..b4f864e), ff-merged into integration/slim; 
+pm test 17/17 green (manifest contract, client-half VM loader + simulated DOM, host-half contract). Measured: local install via install_bundle absolute path succeeded; profile 
+ode_modules\dsh-opencode-slim is an NTFS junction → the worktree (update = edit worktree + restart DSH, no reinstall unless deps change); install returns pplication: "restart-required". Default npm registry works; DOM impl = happy-dom. Deferred to ticket 09 (need DSH restart + human eyes): plugins-page bilingual entry, details page, both halves live-loading, DSH log clean of this plugin's errors — checkboxes above stay unchecked until then.
