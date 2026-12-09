@@ -314,20 +314,7 @@
     }
     if (action.type === 'toggleSpecialist') {
       if (AGENT_IDS.indexOf(action.agent) === -1 || typeof action.value !== 'boolean') return null;
-      var scheme = activeSchemeOf(next);
-      if (scheme === null) return null;
-      var schemeIndex = -1;
-      for (var i = 0; i < next.schemes.length; i++) {
-        if (next.schemes[i] === scheme) schemeIndex = i;
-      }
-      var assignment = normalizeAssignment(scheme.specialists[action.agent]);
-      var specialists = cloneJson(scheme.specialists);
-      specialists[action.agent] = cloneJson(assignment);
-      specialists[action.agent].enabled = action.value;
-      var nextScheme = cloneJson(scheme);
-      nextScheme.specialists = specialists;
-      next.schemes[schemeIndex] = nextScheme;
-      return next;
+      return withSpecialistField(next, action.agent, 'enabled', action.value);
     }
     if (action.type === 'selectScheme') {
       if (typeof action.id !== 'string') return null;
@@ -596,7 +583,7 @@
 
   var MCP_TOOL_PREFIX = 'mcp__';
 
-  var QUERY_TOOL_PREFIXES = ['list', 'get', 'search', 'query', 'read', 'fetch', 'describe'];
+  var QUERY_TOOL_PREFIXES = ['get_', 'list_', 'search_', 'read_', 'query_', 'find_', 'fetch_', 'describe_', 'lookup_'];
 
   /** The agents whose external tools may be narrowed (侦察/顾问/观察). */
   var READ_ONLY_AGENT_IDS = ['explorer', 'oracle', 'observer'];
@@ -687,21 +674,17 @@
   /**
    * The button state for one agent's stored externalTools against the live
    * snapshot. mode is the locale-neutral label derivation the client maps to
-   * copy: 'not-connected' (button disabled) | 'all' | 'none' | 'partial'
-   * (「已选 N 个」 with selected.length). Stale explicit names that no longer
-   * belong to a usable service stay stored (catalog independence, spec B) but
-   * do not count towards the label. Never throws.
+   * copy: 'not-connected' (button disabled, only when no service is connected)
+   * | 'all' | 'none' (stored empty list) | 'partial' (「已选 N 个」 counting the
+   * stored list verbatim — stale names stay stored and count, spec B/H).
+   * Never throws.
    */
   function externalToolsState(externalTools, snapshot) {
     var usable = usableServiceNames(snapshot);
     if (usable.length === 0) return { mode: 'not-connected', usable: usable, selected: [] };
     var value = normalizeExternalTools(externalTools);
     if (value === 'all') return { mode: 'all', usable: usable, selected: [] };
-    var chosen = value;
-    var selected = [];
-    for (var i = 0; i < usable.length; i++) {
-      if (chosen.indexOf(usable[i]) !== -1) selected.push(usable[i]);
-    }
+    var selected = value;
     if (selected.length === 0) return { mode: 'none', usable: usable, selected: selected };
     return { mode: 'partial', usable: usable, selected: selected };
   }

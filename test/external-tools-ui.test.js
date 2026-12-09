@@ -313,7 +313,7 @@ test('connection changes re-derive button + rows without any cached service list
 
   const dropped = { status: 'ready', value: T.normalizeServiceSnapshot({ connected: [{ id: 'fetch', tools: ['mcp__fetch__fetch_url'] }], failures: [] }) };
   const after = pageOf(config, zhDict, dropped).agents[0];
-  same(after.externalLabel, '无', 'github dropped off; the stale stored name stays saved but uncounted');
+  same(after.externalLabel, '已选 1 个', 'github dropped off; N is the stored list length (spec H), so the label does not change');
   same(after.externalRows.map((row) => row.id), ['fetch']);
 
   const backOnline = pageOf(config, zhDict).agents[0];

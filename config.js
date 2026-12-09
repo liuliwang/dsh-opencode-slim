@@ -199,15 +199,7 @@ export function applyAction(config, action) {
   }
   if (action.type === 'toggleSpecialist') {
     if (!AGENT_IDS.includes(action.agent) || typeof action.value !== 'boolean') return null;
-    const scheme = activeSchemeOf(next);
-    if (scheme === null) return null;
-    const assignment = normalizeAssignment(scheme.specialists[action.agent]);
-    const schemeIndex = next.schemes.indexOf(scheme);
-    next.schemes[schemeIndex] = {
-      ...cloneJson(scheme),
-      specialists: { ...cloneJson(scheme.specialists), [action.agent]: { ...cloneJson(assignment), enabled: action.value } },
-    };
-    return next;
+    return withSpecialistField(next, action.agent, 'enabled', action.value);
   }
   if (action.type === 'selectScheme') {
     if (typeof action.id !== 'string' || !next.schemes.some((scheme) => scheme.id === action.id)) return null;
@@ -442,7 +434,7 @@ export function effortTiers(view, ref) {
 
 export const MCP_TOOL_PREFIX = 'mcp__';
 
-export const QUERY_TOOL_PREFIXES = ['list', 'get', 'search', 'query', 'read', 'fetch', 'describe'];
+export const QUERY_TOOL_PREFIXES = ['get_', 'list_', 'search_', 'read_', 'query_', 'find_', 'fetch_', 'describe_', 'lookup_'];
 
 /** The agents whose external tools may be narrowed (侦察/顾问/观察). */
 export const READ_ONLY_AGENT_IDS = ['explorer', 'oracle', 'observer'];
@@ -536,18 +528,17 @@ export function normalizeExternalTools(value) {
 /**
  * The button state for one agent's stored externalTools against the live
  * snapshot. mode is the locale-neutral label derivation the client maps to
- * copy: 'not-connected' (button disabled) | 'all' | 'none' | 'partial'
- * (「已选 N 个」 with selected.length). Stale explicit names that no longer
- * belong to a usable service stay stored (catalog independence, spec B) but
- * do not count towards the label. Never throws.
+ * copy: 'not-connected' (button disabled, only when no service is connected)
+ * | 'all' | 'none' (stored empty list) | 'partial' (「已选 N 个」 counting the
+ * stored list verbatim — stale names stay stored and count, spec B/H).
+ * Never throws.
  */
 export function externalToolsState(externalTools, snapshot) {
   const usable = usableServiceNames(snapshot);
   if (usable.length === 0) return { mode: 'not-connected', usable, selected: [] };
   const value = normalizeExternalTools(externalTools);
   if (value === 'all') return { mode: 'all', usable, selected: [] };
-  const chosen = value;
-  const selected = usable.filter((id) => chosen.includes(id));
+  const selected = value;
   if (selected.length === 0) return { mode: 'none', usable, selected };
   return { mode: 'partial', usable, selected };
 }

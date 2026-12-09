@@ -89,12 +89,20 @@ function makePluginCtx({ providers = new Set(['spawn']) } = {}) {
 
 /** Agent fake: records tool + section registrations on its own scope. */
 function makeAgent({ id = 'agent-main', parentless = true } = {}) {
-  const attached = { tools: [], sections: [] };
+  const attached = { tools: [], sections: [], unregistered: false };
   const agent = {
     id,
     session: { header: parentless ? {} : { parentSession: 'parent-1', origin: 'subagent' } },
     ctx: {
-      tools: { register: (tool) => (attached.tools.push(tool), () => {}) },
+      tools: {
+        register: (tool) => {
+          attached.tools.push(tool);
+          attached.unregistered = false;
+          return () => {
+            attached.unregistered = true;
+          };
+        },
+      },
       systemPrompt: {
         getSectionOrder: (name) => ({ TOOL_SUBAGENT: 2800, DEPLOYMENT_PERSONA_PREFIX: 0 })[name],
         section: (section) => (attached.sections.push(section), () => {}),
@@ -159,7 +167,7 @@ test('catalog: the five specialists with codes, zh names and read-only flags', (
   assert.deepEqual(Object.keys(SPECIALISTS), AGENT_IDS);
   assert.deepEqual(
     AGENT_IDS.map((id) => SPECIALISTS[id].name),
-    ['侦察员', '顾问', '设计师', '修复师', '观察员'],
+    ['侦察', '顾问', '设计', '修复', '观察'],
   );
   assert.deepEqual(
     AGENT_IDS.filter((id) => SPECIALISTS[id].readOnly),
@@ -174,7 +182,7 @@ test('catalog: the five specialists with codes, zh names and read-only flags', (
 test('prompts: role text, file rules by read-only flag, return convention, no leftover placeholders', () => {
   for (const code of AGENT_IDS) {
     const prompt = buildSpecialistPrompt(code);
-    assert.ok(prompt.startsWith(`You are ${SPECIALISTS[code].name === '设计师' ? 'a Designer' : code.charAt(0).toUpperCase() + code.slice(1)}`), `${code} prompt opens with its role`);
+    assert.ok(prompt.startsWith(`You are ${SPECIALISTS[code].name === '设计' ? 'a Designer' : code.charAt(0).toUpperCase() + code.slice(1)}`), `${code} prompt opens with its role`);
     if (SPECIALISTS[code].readOnly) {
       assert.ok(prompt.includes('READ-ONLY: inspect and report; do not modify files.'));
       assert.ok(!prompt.includes('dry-run first'), `${code} must not carry the writable rule`);
@@ -380,6 +388,69 @@ test('agent/created: the pending child id is consumed after matching', () => {
   assert.equal(second.attached.sections[0].name, 'slim:delegation');
 });
 
+test('agent/created: mid-session master-off removes the tool, master-on restores it', () => {
+  let master = true;
+  const config = {
+    enabled: { get: () => master },
+    activeScheme: { get: () => 'default' },
+    schemes: {
+      get: () => [
+        {
+          id: 'default',
+          name: '',
+          specialists: Object.fromEntries(
+            AGENT_IDS.map((id) => [
+              id,
+              { enabled: true, model: 'inherit', effort: 'default', externalTools: 'all' },
+            ]),
+          ),
+        },
+      ],
+    },
+  };
+  const { ctx, state } = makePluginCtx();
+  wireDelegation(ctx, config);
+  const agent = makeAgent();
+  ctx.emit('agent/created', { agent });
+  assert.equal(agent.attached.tools.length, 1, 'surface attached while delegation is live');
+
+  // Master off → the volatile-update sync unregisters the tool from the live
+  // scope (the host DSL supports it; see delegation.js attachParentSurface).
+  master = false;
+  ctx.emit('loader/volatile-update', {});
+  assert.equal(agent.attached.tools.length, 1, 'the tool object is not re-created');
+  assert.equal(agent.attached.unregistered, true, 'the registration disposer ran');
+
+  // Unrelated volatile writes (master still off) do not re-fire the disposer.
+  ctx.emit('loader/volatile-update', {});
+  assert.equal(agent.attached.unregistered, true);
+  // The section never detaches; its text just goes quiet while off.
+  assert.equal(agent.attached.sections.length, 1);
+  assert.equal(agent.attached.sections[0].text(), '');
+
+  // Master on again → the same session gets the tool back.
+  master = true;
+  ctx.emit('loader/volatile-update', {});
+  assert.equal(agent.attached.unregistered, false, 'the tool re-registers on the same scope');
+  assert.equal(agent.attached.tools[agent.attached.tools.length - 1].name, DELEGATE_TOOL_NAME);
+
+  // While off the section stayed registered with a quiet text; live again it
+  // contributes the routing text.
+  assert.equal(agent.attached.sections.length, 1);
+  assert.ok(agent.attached.sections[0].text().includes('`explorer`'));
+});
+
+test('agent/created: volatile-update without a live-surface flip is a no-op', () => {
+  const { ctx } = makePluginCtx();
+  wireDelegation(ctx, configStub());
+  const agent = makeAgent();
+  ctx.emit('agent/created', { agent });
+  assert.equal(agent.attached.tools.length, 1);
+  // A schemes edit while delegation stays live must not touch the tool.
+  ctx.emit('loader/volatile-update', {});
+  assert.equal(agent.attached.unregistered, false);
+});
+
 // ---------------------------------------------------------------------------
 // The slim_delegate tool
 
@@ -472,7 +543,7 @@ test('execute: spawns a fresh-context child and returns the delegation receipt',
   assert.equal(spec.provider, 'spawn');
   assert.equal(spec.name, 'explorer');
   assert.match(spec.childId, /^slim-/);
-  assert.equal(spec.label, '侦察员 · Find the auth flow');
+  assert.equal(spec.label, '侦察 · Find the auth flow');
   assert.deepEqual(spec.prompt, [{ type: 'text', text: 'Find the auth flow\nsecond line' }]);
   assert.equal(spec.cwd, 'C:\\tmp');
   assert.equal(spec.parent, agent);
@@ -719,7 +790,9 @@ test('ticket 07: no retry surface — runtime model failures stay on the host se
   wireDelegation(ctx, configStub());
   assert.deepEqual(
     [...state.handlers.keys()].sort(),
-    ['agent/created', 'subagent/provider-added'],
+    // `loader/volatile-update` is the mid-session master-off sync (tool
+    // removal/restore), not a settlement listener.
+    ['agent/created', 'loader/volatile-update', 'subagent/provider-added'],
     'the only handlers are wiring listeners; none reacts to settlements',
   );
 });

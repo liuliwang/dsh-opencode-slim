@@ -365,13 +365,12 @@ test('derivePageState: external tool labels honor the read-only allow list only'
   assert.equal(labels.observer, '无');
   assert.equal(labels.designer, '全部', 'designer is read-write and ignores externalTools');
   assert.equal(labels.fixer, '全部', 'fixer is read-write and ignores externalTools');
-  // Stored names that no longer resolve against the live services do not
-  // count toward the label (ticket 05: stale names stay saved but uncounted).
+  // Spec H: N is the stored list's length — stale names stay stored and count.
   const stale = T.normalizeConfig({
     schemes: [{ id: 'default', specialists: { explorer: { externalTools: ['github', 'ghost'] } } }],
   });
   const stalePage = pageOf(stale, zhDict, connectedServices());
-  assert.equal(stalePage.agents[0].externalLabel, '已选 1 个');
+  assert.equal(stalePage.agents[0].externalLabel, '已选 2 个');
 });
 
 test('derivePageState: disabled states and the {n} placeholder localize', () => {
@@ -382,9 +381,9 @@ test('derivePageState: disabled states and the {n} placeholder localize', () => 
   const config = T.normalizeConfig({
     schemes: [{ id: 'default', specialists: { observer: { externalTools: ['github', 'fetch', 'internal'] } } }],
   });
-  // 'internal' has no query-class tools, so it greys out in the popover and
-  // does not count: the placeholder label only counts usable services.
-  assert.equal(pageOf(config, enDict, connectedServices()).agents.at(-1).externalLabel, '2 selected');
+  // 'internal' stays stored and counts towards N (spec H: N is the stored
+  // list's length, regardless of current connectivity).
+  assert.equal(pageOf(config, enDict, connectedServices()).agents.at(-1).externalLabel, '3 selected');
 });
 
 // ── component rendering (zh) ────────────────────────────────────────────────

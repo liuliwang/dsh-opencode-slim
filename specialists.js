@@ -28,7 +28,7 @@
 export const SPECIALISTS = {
   explorer: {
     code: 'explorer',
-    name: '侦察员',
+    name: '侦察',
     readOnly: true,
     duty: 'Read-only codebase recon, parallel searches, official docs and tricky bugs. Returns relevant paths, lines and a direct answer. Never changes files.',
   },
@@ -40,19 +40,19 @@ export const SPECIALISTS = {
   },
   designer: {
     code: 'designer',
-    name: '设计师',
+    name: '设计',
     readOnly: false,
     duty: 'All UI/UX work: layout, hierarchy, motion, styling, responsive behavior. May change files.',
   },
   fixer: {
     code: 'fixer',
-    name: '修复师',
+    name: '修复',
     readOnly: false,
     duty: 'Bounded multi-file or mechanical edits from a clear specification. Not for investigation or design judgment. May change files.',
   },
   observer: {
     code: 'observer',
-    name: '观察员',
+    name: '观察',
     readOnly: true,
     duty: 'Analyzes images, screenshots, PDFs and charts. Send the full file path and the goal. Never changes files.',
   },

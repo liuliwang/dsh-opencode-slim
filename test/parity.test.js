@@ -587,11 +587,13 @@ test('externalToolsState agrees on every value × snapshot pair', () => {
   }
   // The spec-H button modes on the representative inputs: 未连接 (disabled)
   // wins whenever nothing is usable — even a stored 'all'; partial carries the
-  // usable-filtered selected list the label counts.
+  // stored list verbatim (spec H: N is the stored list's length, stale names
+  // stay stored and count; 无 only for a stored empty list).
   same(host.externalToolsState('all', snapshots[0]), { mode: 'not-connected', usable: [], selected: [] });
   same(host.externalToolsState('all', snapshots[3]), { mode: 'all', usable: ['a', 'b', 'c', 'd', 'e', 'f'], selected: [] });
-  same(host.externalToolsState(['github', 'ghost'], snapshots[1]), { mode: 'partial', usable: ['github'], selected: ['github'] });
-  same(host.externalToolsState(['ghost'], snapshots[1]), { mode: 'none', usable: ['github'], selected: [] });
+  same(host.externalToolsState(['github', 'ghost'], snapshots[1]), { mode: 'partial', usable: ['github'], selected: ['github', 'ghost'] });
+  same(host.externalToolsState(['ghost'], snapshots[1]), { mode: 'partial', usable: ['github'], selected: ['ghost'] });
+  same(host.externalToolsState([], snapshots[1]), { mode: 'none', usable: ['github'], selected: [] });
 });
 
 test('serviceRows agrees on every snapshot × assignment pair', () => {

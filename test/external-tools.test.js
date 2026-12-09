@@ -43,12 +43,17 @@ function liveSnapshot() {
 test('isQueryToolName: query-class verbs after the mcp__ prefix', () => {
   // Every whitelist prefix matches in the bare and the prefixed spelling.
   for (const prefix of QUERY_TOOL_PREFIXES) {
-    assert.equal(isQueryToolName(`${prefix}_things`), true, `bare ${prefix}_*`);
-    assert.equal(isQueryToolName(`mcp__svc__${prefix}_things`), true, `mcp__svc__${prefix}_*`);
+    assert.equal(isQueryToolName(`${prefix}things`), true, `bare ${prefix}*`);
+    assert.equal(isQueryToolName(`mcp__svc__${prefix}things`), true, `mcp__svc__${prefix}*`);
   }
   // Case-insensitive on the part after the prefix.
   assert.equal(isQueryToolName(`mcp__GitHub__LIST_issues`), true);
   assert.equal(isQueryToolName('mcp__fetch__Fetch_URL'), true);
+  // Spec F's exact underscored prefixes: a bare non-MCP name is the tool
+  // part itself, so `find_x`/`lookup_x` pass while `getterFoo` fails.
+  assert.equal(isQueryToolName('find_x'), true);
+  assert.equal(isQueryToolName('lookup_x'), true);
+  assert.equal(isQueryToolName('getterFoo'), false, 'bare verb without the underscore is not query-class');
 });
 
 test('isQueryToolName: write-class and malformed names are rejected', () => {
@@ -67,8 +72,9 @@ test('isQueryToolName: write-class and malformed names are rejected', () => {
 test('the prefix constants and the read-only agent directory stay pinned', () => {
   assert.equal(MCP_TOOL_PREFIX, 'mcp__');
   same(READ_ONLY_AGENT_IDS, ['explorer', 'oracle', 'observer']);
-  // The whitelist prefixes are the shared constant ticket 08 consumes.
-  assert.ok(QUERY_TOOL_PREFIXES.includes('list') && QUERY_TOOL_PREFIXES.includes('search'));
+  // The whitelist is spec F's nine exact underscored prefixes; the shared
+  // constant ticket 08 consumes.
+  same(QUERY_TOOL_PREFIXES, ['get_', 'list_', 'search_', 'read_', 'query_', 'find_', 'fetch_', 'describe_', 'lookup_']);
 });
 
 test('hasQueryTools: at least one query-class tool decides usability', () => {
@@ -129,11 +135,12 @@ test('externalToolsState: all / none / partial derive from the stored list vs us
   same(externalToolsState('all', snapshot), { mode: 'all', usable: ['github', 'fetch'], selected: [] });
   same(externalToolsState([], snapshot), { mode: 'none', usable: ['github', 'fetch'], selected: [] });
   same(externalToolsState(['github'], snapshot), { mode: 'partial', usable: ['github', 'fetch'], selected: ['github'] });
+  // Spec H: N is the stored list's length — stale names stay stored and count.
   same(externalToolsState(['fetch', 'docs'], snapshot), {
-    mode: 'partial', usable: ['github', 'fetch'], selected: ['fetch'],
-  }, 'docs has no query tools and never counts');
-  // Stale names stay saved but uncounted; garbage values read as 'all'.
-  same(externalToolsState(['ghost'], snapshot), { mode: 'none', usable: ['github', 'fetch'], selected: [] });
+    mode: 'partial', usable: ['github', 'fetch'], selected: ['fetch', 'docs'],
+  }, 'docs stays stored and counts even though it has no query tools');
+  same(externalToolsState(['ghost'], snapshot), { mode: 'partial', usable: ['github', 'fetch'], selected: ['ghost'] }, 'a stale-only list is still partial with N = stored length');
+  // Garbage values read as 'all'.
   same(externalToolsState(42, snapshot).mode, 'all');
   same(externalToolsState(null, snapshot).mode, 'all');
   same(externalToolsState(['github', 1], snapshot).mode, 'all', 'a list with a non-string is garbage → all');
