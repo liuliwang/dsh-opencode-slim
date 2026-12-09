@@ -6,7 +6,7 @@
 
 **Blocked by:** 01（包骨架与安装冒烟）
 
-**Status:** ready-for-agent
+**Status:** claimed (lead → implementer-02, 2026-12-09)
 
 - [ ] 配置按 spec「B. 配置」完整落地：`enabled`、`activeScheme`、`schemes`，以及每个智能体的 `{ enabled, model, effort, externalTools }`，默认值与 spec 一致；全部是可热改（volatile）字段；读取时归一化（缺失的智能体条目补默认值、未知字段保留、`activeScheme` 指向不存在的方案时回到 `default`）。
 - [ ] 插件声明「自带设置页」，「设置」里没有多出一张自动生成的表单页。
