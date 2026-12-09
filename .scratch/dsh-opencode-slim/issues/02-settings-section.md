@@ -6,7 +6,7 @@
 
 **Blocked by:** 01（包骨架与安装冒烟）
 
-**Status:** implemented on slim/02-settings-section (impl-02, 2026-12-09；装机 + 人工验收待 lead)
+**Status:** resolved (2026-12-09；重启后人工验收延至 ticket 09)
 
 - [x] 配置按 spec「B. 配置」完整落地：`enabled`、`activeScheme`、`schemes`，以及每个智能体的 `{ enabled, model, effort, externalTools }`，默认值与 spec 一致；全部是可热改（volatile）字段；读取时归一化（缺失的智能体条目补默认值、未知字段保留、`activeScheme` 指向不存在的方案时回到 `default`）。（config.js + index.js Config schema；19 项 A 层测试。volatile 只放三个顶层字段——schemastery 不允许 volatile 嵌在 volatile 字段内部，方案子树按普通值随 `schemes` 走）
 - [x] 插件声明「自带设置页」，「设置」里没有多出一张自动生成的表单页。（宿主半 `ctx.inject(['settings'], child => child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)))`——从 app.asar 提取的全部带设置页的官方宿主半（含 dsh-client-ui-settings-models 的宿主半）都是这个形状，apply 不返回释放函数，由模块系统随 inject 释放）
@@ -34,3 +34,5 @@
 - **测试底座注记：** 界面半在 `node:vm` 经典脚本域里求值，其对象与 ESM 宿主域的 `Object.prototype` 不同源，`deepStrictEqual` 会拒绝结构相同的对象——跨域比较一律走 JSON 序列化（parity 与界面测试都用这个约定）。`for (var …)` 闭包陷阱被界面测试当场抓出（每行的 onToggle 都指向了循环最后一个智能体），已用每行独立作用域修复——这正是 B 层「点开关 → 断言动作参数」测试存在的意义。
 - **装机步骤（待 lead / 用户）：** profile 目前链接的是 01 worktree（NTFS junction）。要让本 ticket 的成果上桌面：`plugin_manager install_bundle --target "C:\Users\79937\dsh-slim-worktrees\02-settings-section"`（junction 会改指本目录，返回 restart-required），重启 DSH，然后到「设置 → 智能体委派」人工看配色、布局与宿主协调度。测试全绿（63/63）但实机渲染未经本代理验证。
 - **实测（impl-02, 2026-12-09）：装机已完成** — `remove_bundle dsh-opencode-slim`（摘掉指向 01 worktree 的 junction）→ `install_bundle "C:\Users\79937\dsh-slim-worktrees\02-settings-section"`，两步都成功。pnpm 记录 `+ dsh-opencode-slim 0.0.0 <- ..\..\..\dsh-slim-worktrees\02-settings-section`，只装生产依赖（清理 48 个无关包），启用成功，`application: restart-required`（package-moved）。同名包换目录安装必须先 remove 再 install（`already-installed` 不会自动改链）。剩余动作：重启 DSH → 人工验收设置页效果。
+
+- **Resolved (lead, 2026-12-09):** impl-02 on slim/02-settings-section (80e232c..b5699b7), ff-merged into integration/slim; `npm test` 63/63 green. B 层抓到并修复 for(var) 闭包陷阱。实测：换目录重装必须先 remove_bundle 再 install_bundle（junction 已指向 02 worktree，restart-required）。延至 ticket 09：重启后设置页人工验收。
