@@ -67,18 +67,27 @@
       '.' + CSS_PREFIX + '-btn:disabled{opacity:.4;cursor:default}',
       '.' + CSS_PREFIX + '-btn:focus-visible,' + CSS_PREFIX + '-select:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}',
       // ticket 03: scheme dropdown + popovers (plugin-written per spec H).
-      '.' + CSS_PREFIX + '-card{position:relative}',
+      '.' + CSS_PREFIX + '-card{position:relative;flex-wrap:wrap}',
       '.' + CSS_PREFIX + '-menu{position:relative}',
       '.' + CSS_PREFIX + '-trigger{display:inline-flex;align-items:center;gap:6px;max-width:220px;height:28px;border-radius:8px;border:1px solid var(--dsw-alias-border-l3);background:transparent;color:inherit;padding:0 10px;font-size:12px;line-height:18px;cursor:pointer}',
+      '.' + CSS_PREFIX + '-trigger.is-bad{border-color:var(--dsw-alias-state-danger,#e5484d)}',
       '.' + CSS_PREFIX + '-triggervalue{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}',
       '.' + CSS_PREFIX + '-triggerarrow{flex:none;font-size:10px;color:var(--dsw-alias-label-caption)}',
       '.' + CSS_PREFIX + '-trigger:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}',
-      '.' + CSS_PREFIX + '-menupop{position:absolute;top:calc(100% + 4px);left:0;min-width:200px;max-height:240px;overflow-y:auto;border:1px solid var(--dsw-alias-border-l3);border-radius:12px;background:var(--dsw-alias-bg-module-platform);box-shadow:var(--dsw-alias-shadow-overlay,0 8px 24px rgba(0,0,0,.16));padding:4px;z-index:30}',
+      '.' + CSS_PREFIX + '-menupop{position:absolute;top:calc(100% + 4px);left:0;min-width:200px;max-width:280px;max-height:240px;overflow-y:auto;border:1px solid var(--dsw-alias-border-l3);border-radius:12px;background:var(--dsw-alias-bg-module-platform);box-shadow:var(--dsw-alias-shadow-overlay,0 8px 24px rgba(0,0,0,.16));padding:4px;z-index:30}',
       '.' + CSS_PREFIX + '-option{display:flex;align-items:center;gap:6px;width:100%;border:none;border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary);padding:6px 10px;font-size:12px;line-height:18px;text-align:left;cursor:pointer;white-space:nowrap}',
       '.' + CSS_PREFIX + '-option.is-current{color:var(--dsw-alias-brand-primary);font-weight:600}',
       '.' + CSS_PREFIX + '-option.is-highlight{background:var(--dsw-alias-bg-module-hover,transparent)}',
       '.' + CSS_PREFIX + '-option:focus{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}',
       '.' + CSS_PREFIX + '-optionmark{flex:none;width:14px}',
+      '.' + CSS_PREFIX + '-optionlabel{overflow:hidden;text-overflow:ellipsis}',
+      // ticket 04: provider group headers, the 「当前不可用」 tag on unavailable
+      // models, the empty-catalog status line, and the red unavailable hint
+      // under an agent row. Colors ride theme variables (danger fallback only).
+      '.' + CSS_PREFIX + '-optgroup{padding:6px 10px 4px;color:var(--dsw-alias-label-caption);font-size:11px;line-height:16px;font-weight:600;white-space:nowrap}',
+      '.' + CSS_PREFIX + '-optiontag{flex:none;margin-left:auto;color:var(--dsw-alias-label-danger,var(--dsw-alias-state-danger,#e5484d));font-size:11px;line-height:16px}',
+      '.' + CSS_PREFIX + '-menustatus{margin:0;padding:8px 10px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}',
+      '.' + CSS_PREFIX + '-rowalert{flex:1 1 100%;margin:8px 0 0;color:var(--dsw-alias-label-danger,var(--dsw-alias-state-danger,#e5484d));font-size:12px;line-height:18px}',
       '.' + CSS_PREFIX + '-dialog{position:absolute;top:calc(100% + 4px);right:16px;left:auto;min-width:240px;max-width:320px;border:1px solid var(--dsw-alias-border-l3);border-radius:12px;background:var(--dsw-alias-bg-module-platform);box-shadow:var(--dsw-alias-shadow-overlay,0 8px 24px rgba(0,0,0,.16));padding:14px;z-index:30}',
       '.' + CSS_PREFIX + '-dialogtitle{margin:0 0 8px;font-size:13px;line-height:20px;font-weight:600}',
       '.' + CSS_PREFIX + '-dialogmessage{margin:0 0 10px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}',
@@ -365,7 +374,47 @@
       if (next.activeScheme === action.id) next.activeScheme = FACTORY_SCHEME_ID;
       return next;
     }
+    if (action.type === 'selectModel') {
+      if (AGENT_IDS.indexOf(action.agent) === -1) return null;
+      var model = action.model;
+      if (model !== 'inherit' && !isModelRef(model)) return null;
+      // Shape-only validation on purpose: the catalog gates which options the
+      // UI lists, but stored settings stay catalog-independent so schemes
+      // survive catalogs changing underneath them (spec B: plain stored values).
+      var written = model === 'inherit'
+        ? 'inherit'
+        : { provider: model.provider, model: model.model };
+      return withSpecialistField(next, action.agent, 'model', written);
+    }
+    if (action.type === 'selectEffort') {
+      if (AGENT_IDS.indexOf(action.agent) === -1) return null;
+      if (typeof action.effort !== 'string' || action.effort === '') return null;
+      var effortScheme = activeSchemeOf(next);
+      if (effortScheme === null) return null;
+      // The effort control is locked while the model follows the main session
+      // (spec H): no effort write may slip through in that state.
+      if (normalizeAssignment(effortScheme.specialists[action.agent]).model === 'inherit') return null;
+      return withSpecialistField(next, action.agent, 'effort', action.effort);
+    }
     return null;
+  }
+
+  /** Replace one field of one specialist assignment in the active scheme. */
+  function withSpecialistField(next, agent, field, value) {
+    var scheme = activeSchemeOf(next);
+    if (scheme === null) return null;
+    var schemeIndex = -1;
+    for (var w = 0; w < next.schemes.length; w++) {
+      if (next.schemes[w] === scheme) schemeIndex = w;
+    }
+    var assignment = normalizeAssignment(scheme.specialists[agent]);
+    var specialists = cloneJson(scheme.specialists);
+    specialists[agent] = cloneJson(assignment);
+    specialists[agent][field] = value;
+    var nextScheme = cloneJson(scheme);
+    nextScheme.specialists = specialists;
+    next.schemes[schemeIndex] = nextScheme;
+    return next;
   }
 
   /**
@@ -392,8 +441,126 @@
         { op: 'set', path: ['activeScheme'], value: next.activeScheme },
       ];
     }
-    // toggleSpecialist and renameScheme only touch the schemes subtree.
+    // toggleSpecialist, renameScheme, selectModel and selectEffort only touch
+    // the schemes subtree.
     return [{ op: 'set', path: ['schemes'], value: next.schemes }];
+  }
+
+  // ── model catalog views (ticket 04) ──────────────────────────────────────
+  // Mirror of config.js (parity-tested). Availability follows the spec
+  // glossary 「不可用」: provider not routable, provider has a catalog failure
+  // record, or the model is no longer in the catalog.
+
+  /** Harden the raw session catalog into the canonical view (never throws). */
+  function normalizeCatalogView(raw) {
+    var out = { groups: [], failures: [] };
+    if (!isPlainObject(raw)) return out;
+    if (Array.isArray(raw.groups)) {
+      for (var g = 0; g < raw.groups.length; g++) {
+        var group = raw.groups[g];
+        if (!isPlainObject(group) || typeof group.id !== 'string' || group.id === '') continue;
+        var models = [];
+        if (Array.isArray(group.models)) {
+          for (var m = 0; m < group.models.length; m++) {
+            var model = group.models[m];
+            if (!isPlainObject(model)) continue;
+            if (typeof model.id !== 'string' || model.id === '' || typeof model.name !== 'string') continue;
+            var efforts = [];
+            var defaultEffort = null;
+            if (isPlainObject(model.reasoning)) {
+              if (Array.isArray(model.reasoning.efforts)) {
+                for (var e = 0; e < model.reasoning.efforts.length; e++) {
+                  var tier = model.reasoning.efforts[e];
+                  if (!isPlainObject(tier)) continue;
+                  if (typeof tier.id !== 'string' || tier.id === '' || typeof tier.name !== 'string') continue;
+                  efforts.push({ id: tier.id, name: tier.name });
+                }
+              }
+              if (typeof model.reasoning.defaultEffort === 'string' && model.reasoning.defaultEffort !== '') {
+                defaultEffort = model.reasoning.defaultEffort;
+              }
+            }
+            models.push({ id: model.id, name: model.name, efforts: efforts, defaultEffort: defaultEffort });
+          }
+        }
+        out.groups.push({
+          id: group.id,
+          name: typeof group.name === 'string' ? group.name : group.id,
+          models: models,
+        });
+      }
+    }
+    if (Array.isArray(raw.failures)) {
+      for (var f = 0; f < raw.failures.length; f++) {
+        var failure = raw.failures[f];
+        if (!isPlainObject(failure) || typeof failure.id !== 'string' || failure.id === '') continue;
+        out.failures.push({
+          id: failure.id,
+          name: typeof failure.name === 'string' ? failure.name : failure.id,
+          message: typeof failure.message === 'string' ? failure.message : '',
+        });
+      }
+    }
+    return out;
+  }
+
+  /** Find one model entry in a normalized catalog view. Returns the entry or null. */
+  function findCatalogModel(view, provider, modelId) {
+    if (!isPlainObject(view) || !Array.isArray(view.groups)) return null;
+    var group = null;
+    for (var i = 0; i < view.groups.length; i++) {
+      if (view.groups[i].id === provider) group = view.groups[i];
+    }
+    if (group === null) return null;
+    for (var j = 0; j < group.models.length; j++) {
+      if (group.models[j].id === modelId) return group.models[j];
+    }
+    return null;
+  }
+
+  /**
+   * Availability of a stored model reference against a ready catalog view.
+   * Returns { available, reason } with reason 'ok' | 'provider-failed' |
+   * 'provider-missing' | 'model-missing' | 'no-catalog' | 'invalid'.
+   */
+  function modelAvailability(view, ref) {
+    if (!isModelRef(ref)) return { available: false, reason: 'invalid' };
+    if (!isPlainObject(view) || !Array.isArray(view.groups)) return { available: false, reason: 'no-catalog' };
+    if (Array.isArray(view.failures)) {
+      for (var i = 0; i < view.failures.length; i++) {
+        if (view.failures[i].id === ref.provider) return { available: false, reason: 'provider-failed' };
+      }
+    }
+    var group = null;
+    for (var g = 0; g < view.groups.length; g++) {
+      if (view.groups[g].id === ref.provider) group = view.groups[g];
+    }
+    if (group === null) return { available: false, reason: 'provider-missing' };
+    var present = false;
+    for (var m = 0; m < group.models.length; m++) {
+      if (group.models[m].id === ref.model) present = true;
+    }
+    if (!present) return { available: false, reason: 'model-missing' };
+    return { available: true, reason: 'ok' };
+  }
+
+  /**
+   * The effort tiers a concrete model declares. Returns { ok, tiers,
+   * defaultEffort }; tiers is [{ id, name }] in catalog order.
+   */
+  function effortTiers(view, ref) {
+    if (!isModelRef(ref)) return { ok: false, tiers: [], defaultEffort: null };
+    var model = findCatalogModel(view, ref.provider, ref.model);
+    if (model === null) return { ok: false, tiers: [], defaultEffort: null };
+    var tiers = [];
+    if (Array.isArray(model.efforts)) {
+      for (var i = 0; i < model.efforts.length; i++) tiers.push({ id: model.efforts[i].id, name: model.efforts[i].name });
+    }
+    return {
+      ok: true,
+      tiers: tiers,
+      defaultEffort: typeof model.defaultEffort === 'string' ? model.defaultEffort : null,
+    };
   }
 
   // ── locale dictionaries ──────────────────────────────────────────────────
@@ -427,6 +594,10 @@
     followMain: '跟随主会话',
     follow: '跟随',
     defaultEffort: '默认',
+    modelUnavailableTag: '当前不可用',
+    modelUnavailableHint: '这个模型现在用不了。派任务时会改用主会话的模型，这里的设置会保留。',
+    catalogLoading: '正在加载模型目录…',
+    catalogError: '模型目录暂时不可用。',
     allTools: '全部',
     noneTools: '无',
     selectedCount: '已选 {n} 个',
@@ -475,6 +646,10 @@
     followMain: 'Follow main session',
     follow: 'Follow',
     defaultEffort: 'Default',
+    modelUnavailableTag: 'Currently unavailable',
+    modelUnavailableHint: "This model is unavailable right now. Tasks fall back to the main session's model; your settings are kept.",
+    catalogLoading: 'Loading the model catalog…',
+    catalogError: 'The model catalog is unavailable right now.',
     allTools: 'All',
     noneTools: 'None',
     selectedCount: '{n} selected',
@@ -495,14 +670,50 @@
   };
 
   /**
-   * Derive the section's page state from a (possibly unnormalized) config and
-   * a display-copy bundle. Pure: same inputs → same output.
+   * Derive the section's page state from a (possibly unnormalized) config, a
+   * display-copy bundle and the catalog store snapshot. Pure: same inputs →
+   * same output. `catalog` is the snapshot { status, value? } of the model
+   * catalog store; absent or not ready it degrades to the catalog-less page
+   * (dropdowns keep the stored labels, model list empty until one arrives).
    * copy: { agentName(agent), agentDuty(agent), followMain, follow,
-   *         defaultEffort, allTools, noneTools, schemeDefault, selectedCount(n) }
+   *         defaultEffort, allTools, noneTools, schemeDefault, selectedCount(n),
+   *         modelUnavailableTag, modelUnavailableHint }
    */
-  function derivePageState(config, copy) {
+  function derivePageState(config, copy, catalog) {
     var normalized = normalizeConfig(config);
     var scheme = activeSchemeOf(normalized);
+    var view = catalog !== undefined && catalog !== null
+      && catalog.status === 'ready' && isPlainObject(catalog.value)
+      ? catalog.value
+      : null;
+    var catalogStatus = catalog !== undefined && catalog !== null && typeof catalog.status === 'string'
+      ? catalog.status
+      : 'idle';
+
+    // Model dropdown entries, shared by every agent row: 「跟随主会话」 first,
+    // then models grouped by provider (spec H), each tagged 「当前不可用」
+    // when unavailable right now (spec glossary). Built only from a ready
+    // view; null keeps the dropdown on its loading / error status line.
+    var modelEntries = null;
+    if (view !== null) {
+      modelEntries = [{ kind: 'option', key: 'inherit', value: 'inherit', label: copy.followMain, tag: null }];
+      for (var g = 0; g < view.groups.length; g++) {
+        var group = view.groups[g];
+        modelEntries.push({ kind: 'header', key: 'header-' + group.id, label: group.name });
+        for (var m = 0; m < group.models.length; m++) {
+          var ref = { provider: group.id, model: group.models[m].id };
+          var usable = modelAvailability(view, ref).available;
+          modelEntries.push({
+            kind: 'option',
+            key: group.id + '/' + group.models[m].id,
+            value: ref,
+            label: group.models[m].name,
+            tag: usable ? null : copy.modelUnavailableTag,
+          });
+        }
+      }
+    }
+
     var agents = [];
     for (var i = 0; i < AGENT_IDS.length; i++) {
       var agent = AGENT_IDS[i];
@@ -521,13 +732,65 @@
       } else {
         toolsLabel = copy.noneTools;
       }
+
+      // Model/effort cells (ticket 04). The effort control is locked to
+      // 「跟随」 while the model follows the main session (spec H). Its
+      // option list is 默认 first, then the selected model's declared tiers.
+      var effortLocked = a.model === 'inherit';
+      var effortEntries = null;
+      if (!effortLocked) {
+        effortEntries = [{ kind: 'option', key: 'default', value: 'default', label: copy.defaultEffort, tag: null }];
+        var tiers = view !== null ? effortTiers(view, a.model).tiers : [];
+        for (var e = 0; e < tiers.length; e++) {
+          effortEntries.push({ kind: 'option', key: tiers[e].id, value: tiers[e].id, label: tiers[e].name, tag: null });
+        }
+      }
+      // Unavailability of the CURRENT model (red trigger + hint under the
+      // row): only decidable against a ready catalog, and never for inherit.
+      var unavailable = !effortLocked && view !== null && modelAvailability(view, a.model).available === false;
+      // Trigger label: the model's display name when a ready catalog knows
+      // the pair; the raw `provider · model` string otherwise (a stored pair
+      // must stay visible even when the catalog dropped it).
+      var modelLabel;
+      if (a.model === 'inherit') {
+        modelLabel = copy.followMain;
+      } else {
+        var knownModel = view !== null ? findCatalogModel(view, a.model.provider, a.model.model) : null;
+        modelLabel = knownModel !== null ? knownModel.name : a.model.provider + ' · ' + a.model.model;
+      }
+      var effortLabel;
+      // The effort trigger label resolves declared tier ids to their display
+      // names when the catalog knows them; unknown ids keep their raw string.
+      if (effortLocked) {
+        effortLabel = copy.follow;
+      } else if (a.effort === 'default') {
+        effortLabel = copy.defaultEffort;
+      } else {
+        effortLabel = a.effort;
+        if (view !== null) {
+          var known = effortTiers(view, a.model).tiers;
+          for (var e2 = 0; e2 < known.length; e2++) {
+            if (known[e2].id === a.effort) effortLabel = known[e2].name;
+          }
+        }
+      }
       agents.push({
         agent: agent,
         name: copy.agentName(agent),
         duty: copy.agentDuty(agent),
         enabled: a.enabled === true,
-        modelLabel: a.model === 'inherit' ? copy.followMain : a.model.provider + ' · ' + a.model.model,
-        effortLabel: a.model === 'inherit' ? copy.follow : (a.effort === 'default' ? copy.defaultEffort : a.effort),
+        model: a.model,
+        modelKey: a.model === 'inherit' ? 'inherit' : a.model.provider + '/' + a.model.model,
+        modelLabel: modelLabel,
+        modelEntries: modelEntries,
+        modelUnavailable: unavailable,
+        modelUnavailableHint: unavailable === true && typeof copy.modelUnavailableHint === 'string'
+          ? copy.modelUnavailableHint
+          : null,
+        effortLocked: effortLocked,
+        effortKey: a.effort,
+        effortLabel: effortLabel,
+        effortEntries: effortEntries,
         externalLabel: toolsLabel,
       });
     }
@@ -551,6 +814,7 @@
     return {
       status: 'ready',
       masterEnabled: normalized.enabled === true,
+      catalogStatus: catalogStatus,
       schemeId: scheme.id,
       schemeName: scheme.id === FACTORY_SCHEME_ID ? copy.schemeDefault : scheme.name,
       schemeRawName: scheme.name,
@@ -623,14 +887,42 @@
         var agent = props.agent;
         var t = props.t;
         var muted = props.masterEnabled === false || agent.enabled === false ? ' ' + CSS_PREFIX + '-muted' : '';
+        // Ticket 04: the model and effort cells are live dropdowns. Both are
+        // 置灰 while the agent is disabled (ticket checklist); the effort
+        // control additionally cannot open while the model follows the main
+        // session (spec H). The catalog status line doubles as the dropdown's
+        // empty text so a loading/broken catalog explains itself in place.
+        var emptyText = props.catalogStatus === 'error' ? t('catalogError') : t('catalogLoading');
         var cells = [
           jsx.jsxs('div', { className: CSS_PREFIX + '-cell', children: [
             jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('modelColumn') }, 'cap'),
-            jsx.jsx('p', { className: CSS_PREFIX + '-cellvalue', children: agent.modelLabel }, 'val'),
+            jsx.jsx(Dropdown, {
+              entries: agent.modelEntries !== null && agent.modelEntries !== undefined ? agent.modelEntries : [],
+              currentKey: agent.modelKey,
+              currentLabel: agent.modelLabel,
+              label: t('modelColumn'),
+              menuLabel: agent.name + ' · ' + t('modelColumn'),
+              idPrefix: NS + '-model-option-' + agent.agent + '-',
+              emptyText: emptyText,
+              disabled: agent.enabled === false,
+              bad: agent.modelUnavailable === true,
+              onPick: typeof props.onSelectModel === 'function' ? props.onSelectModel : undefined,
+            }, 'dropdown'),
           ] }, 'cell-model'),
           jsx.jsxs('div', { className: CSS_PREFIX + '-cell', children: [
             jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('effortColumn') }, 'cap'),
-            jsx.jsx('p', { className: CSS_PREFIX + '-cellvalue', children: agent.effortLabel }, 'val'),
+            jsx.jsx(Dropdown, {
+              entries: agent.effortEntries !== null && agent.effortEntries !== undefined ? agent.effortEntries : [],
+              currentKey: agent.effortKey,
+              currentLabel: agent.effortLabel,
+              label: t('effortColumn'),
+              menuLabel: agent.name + ' · ' + t('effortColumn'),
+              idPrefix: NS + '-effort-option-' + agent.agent + '-',
+              emptyText: emptyText,
+              disabled: agent.enabled === false || agent.effortLocked === true,
+              bad: false,
+              onPick: typeof props.onSelectEffort === 'function' ? props.onSelectEffort : undefined,
+            }, 'dropdown'),
           ] }, 'cell-effort'),
           jsx.jsxs('div', { className: CSS_PREFIX + '-cell', children: [
             jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('toolsColumn') }, 'cap'),
@@ -649,6 +941,15 @@
             jsx.jsx('p', { className: CSS_PREFIX + '-rowdesc', children: agent.duty }, 'duty'),
           ] }, 'main'),
           jsx.jsxs('div', { className: CSS_PREFIX + '-cells', children: cells }, 'cells'),
+          // Selected model unavailable (glossary): red trigger above (is-bad)
+          // plus an alert line under the row; the stored settings stay put.
+          agent.modelUnavailableHint
+            ? jsx.jsx('p', {
+                className: CSS_PREFIX + '-rowalert',
+                role: 'alert',
+                children: agent.modelUnavailableHint,
+              }, 'alert')
+            : null,
           jsx.jsx(Switch, {
             checked: agent.enabled,
             disabled: props.masterEnabled === false,
@@ -658,15 +959,16 @@
         ] }, agent.agent);
       }
 
-      // ── scheme controls (ticket 03) ────────────────────────────────────────
+      // ── dropdown controls (tickets 03 + 04) ───────────────────────────────
       // All popovers are plugin-written (spec H): theme variables only, prefixed
       // classes, focus management, Esc + outside-mousedown close. The dropdown
-      // is a plain listbox today; ticket 04 turns it into a grouped menu, so
-      // options render through one path keyed by item id (groups slot in
-      // without a redesign).
+      // is generic since ticket 04: `entries` is a flat ordered list where
+      // kind 'header' rows render as non-selectable provider group headers and
+      // kind 'option' rows are selectable options (a `tag` renders after the
+      // label, e.g. the localized 「当前不可用」 marker). Highlight and the
+      // keyboard walk options only, jumping over headers.
 
-      /** The scheme dropdown: trigger button + listbox popup. */
-      function SchemeDropdown(props) {
+      function Dropdown(props) {
         var openState = react.useState(false);
         var open = openState[0];
         var setOpen = openState[1];
@@ -676,13 +978,24 @@
         var triggerRef = react.useRef(null);
         var listRef = react.useRef(null);
 
-        // While open: focus the listbox, start on the current scheme, and wire
+        // Positions of the option entries among all entries: the highlight
+        // index runs over options only, so navigation skips headers.
+        function optionPositions() {
+          var positions = [];
+          for (var i = 0; i < props.entries.length; i++) {
+            if (props.entries[i].kind === 'option') positions.push(i);
+          }
+          return positions;
+        }
+
+        // While open: focus the listbox, start on the current option, and wire
         // Esc + outside-mousedown (capture) so clicks anywhere else dismiss it.
         react.useEffect(function () {
           if (!open) return undefined;
+          var positions = optionPositions();
           var current = 0;
-          for (var i = 0; i < props.schemes.length; i++) {
-            if (props.schemes[i].id === props.currentId) current = i;
+          for (var p = 0; p < positions.length; p++) {
+            if (props.entries[positions[p]].key === props.currentKey) current = p;
           }
           setHighlight(current);
           if (listRef.current !== null) listRef.current.focus();
@@ -706,48 +1019,73 @@
           };
         }, [open]);
 
-        function choose(scheme) {
+        function choose(entry) {
           setOpen(false);
           if (triggerRef.current !== null) triggerRef.current.focus();
-          if (scheme.id !== props.currentId) props.onSelect(scheme.id);
+          if (entry.key !== props.currentKey && typeof props.onPick === 'function') {
+            props.onPick(entry.value);
+          }
         }
 
         var options = [];
-        for (var i = 0; i < props.schemes.length; i++) {
-          (function (scheme, index) {
+        var optionPosition = 0;
+        for (var i = 0; i < props.entries.length; i++) {
+          (function (entry) {
+            if (entry.kind === 'header') {
+              options.push(jsx.jsx('div', {
+                className: CSS_PREFIX + '-optgroup',
+                children: entry.label,
+              }, 'header-' + entry.key));
+              return;
+            }
+            var position = optionPosition;
+            optionPosition += 1;
+            var current = entry.key === props.currentKey;
+            var nodes = [
+              jsx.jsx('span', {
+                className: CSS_PREFIX + '-optionmark',
+                'aria-hidden': 'true',
+                children: current ? '✓' : '',
+              }, 'mark'),
+              jsx.jsx('span', { className: CSS_PREFIX + '-optionlabel', children: entry.label }, 'label'),
+            ];
+            if (entry.tag) {
+              nodes.push(jsx.jsx('span', { className: CSS_PREFIX + '-optiontag', children: entry.tag }, 'tag'));
+            }
             options.push(jsx.jsx('button', {
               type: 'button',
               role: 'option',
-              id: NS + '-scheme-option-' + scheme.id,
-              'aria-selected': scheme.id === props.currentId ? 'true' : 'false',
+              id: props.idPrefix + entry.key,
+              'aria-selected': current ? 'true' : 'false',
               className: CSS_PREFIX + '-option'
-                + (scheme.id === props.currentId ? ' is-current' : '')
-                + (index === highlight ? ' is-highlight' : ''),
-              onMouseEnter: function () { setHighlight(index); },
-              onClick: function () { choose(scheme); },
-              children: [
-                jsx.jsx('span', {
-                  className: CSS_PREFIX + '-optionmark',
-                  'aria-hidden': 'true',
-                  children: scheme.id === props.currentId ? '✓' : '',
-                }, 'mark'),
-                jsx.jsx('span', { children: scheme.label }, 'label'),
-              ],
-            }, 'option-' + scheme.id));
-          })(props.schemes[i], i);
+                + (current ? ' is-current' : '')
+                + (position === highlight ? ' is-highlight' : ''),
+              onMouseEnter: function () { setHighlight(position); },
+              onClick: function () { choose(entry); },
+              children: nodes,
+            }, 'option-' + entry.key));
+          })(props.entries[i]);
         }
 
-        var activeId = props.schemes[highlight] ? NS + '-scheme-option-' + props.schemes[highlight].id : undefined;
+        // aria-activedescendant points at the highlighted OPTION (headers are
+        // never highlighted). Empty catalogs render the status copy instead.
+        var positions = optionPositions();
+        var highlighted = positions[highlight] !== undefined ? props.entries[positions[highlight]] : null;
+        var activeId = highlighted !== null ? props.idPrefix + highlighted.key : undefined;
+        var listChildren = options.length > 0
+          ? options
+          : [jsx.jsx('p', { className: CSS_PREFIX + '-menustatus', children: props.emptyText }, 'status')];
 
         return jsx.jsxs('div', { className: CSS_PREFIX + '-menu', children: [
           jsx.jsxs('button', {
             ref: triggerRef,
             type: 'button',
-            className: CSS_PREFIX + '-trigger',
+            className: CSS_PREFIX + '-trigger' + (props.bad === true ? ' is-bad' : ''),
+            disabled: props.disabled === true,
             'aria-label': props.label,
             'aria-haspopup': 'listbox',
             'aria-expanded': open ? 'true' : 'false',
-            onClick: function () { setOpen(!open); },
+            onClick: function () { if (props.disabled !== true) setOpen(!open); },
             children: [
               jsx.jsx('span', { className: CSS_PREFIX + '-triggervalue', children: props.currentLabel }, 'value'),
               jsx.jsx('span', {
@@ -766,7 +1104,8 @@
                 'aria-label': props.menuLabel,
                 'aria-activedescendant': activeId,
                 onKeyDown: function (event) {
-                  var count = props.schemes.length;
+                  var count = positions.length;
+                  if (count === 0) return;
                   var next = highlight;
                   if (event.key === 'ArrowDown') next = Math.min(highlight + 1, count - 1);
                   else if (event.key === 'ArrowUp') next = Math.max(highlight - 1, 0);
@@ -774,7 +1113,7 @@
                   else if (event.key === 'End') next = count - 1;
                   else if (event.key === 'Enter' || event.key === ' ') {
                     event.preventDefault();
-                    if (props.schemes[highlight]) choose(props.schemes[highlight]);
+                    if (highlighted !== null) choose(highlighted);
                     return;
                   } else {
                     return;
@@ -782,10 +1121,28 @@
                   event.preventDefault();
                   setHighlight(next);
                 },
-                children: options,
+                children: listChildren,
               }, 'popup')
             : null,
         ] }, 'dropdown');
+      }
+
+      /** The scheme dropdown (ticket 03): flat option entries over the scheme list. */
+      function SchemeDropdown(props) {
+        var entries = [];
+        for (var i = 0; i < props.schemes.length; i++) {
+          var scheme = props.schemes[i];
+          entries.push({ kind: 'option', key: scheme.id, value: scheme.id, label: scheme.label, tag: null });
+        }
+        return jsx.jsx(Dropdown, {
+          entries: entries,
+          currentKey: props.currentId,
+          currentLabel: props.currentLabel,
+          label: props.label,
+          menuLabel: props.menuLabel,
+          idPrefix: NS + '-scheme-option-',
+          onPick: function (id) { props.onSelect(id); },
+        }, 'dropdown');
       }
 
       /**
@@ -1080,8 +1437,11 @@
             children.push(jsx.jsx(AgentRow, {
               agent: agent,
               masterEnabled: page.masterEnabled,
+              catalogStatus: page.catalogStatus,
               t: t,
               onToggle: function (next) { props.actions.toggleSpecialist(agent.agent, next); },
+              onSelectModel: function (value) { props.actions.selectModel(agent.agent, value); },
+              onSelectEffort: function (value) { props.actions.selectEffort(agent.agent, value); },
             }, 'agent-' + agent.agent));
           })(page.agents[i]);
         }
@@ -1112,7 +1472,9 @@
       ensureStylesheet(document);
 
       return {
-        inject: ['slots', 'locale', 'configForms'],
+        // 'remote' + 'remote.session' (ticket 04): the session model catalog
+        // that feeds the per-specialist model/effort dropdowns.
+        inject: ['slots', 'locale', 'configForms', 'remote', 'remote.session'],
         apply: function apply(ctx) {
           // Locale dictionaries (zh + en) under the plugin namespace; a
           // duplicate (ns, locale) would throw, so this effect is idempotent
@@ -1123,6 +1485,12 @@
 
           var t = ctx.locale.bind(NS);
           var pageStore = createSnapshotStore({ status: 'loading' });
+          // The catalog arrives out of band (refresh events), so it lives in
+          // its own store and recompute folds both stores into one page.
+          var catalogStore = createSnapshotStore({ status: 'idle' });
+          // remote.session is the *current* session's catalog surface; the
+          // fake-host tests inject no remote at all, so every touch is guarded.
+          var remoteSession = ctx.remote && ctx.remote.session ? ctx.remote.session : null;
 
           // Display-copy bundle for derivePageState, rebuilt per derivation so
           // a locale switch (locale/change below) re-derives fresh strings.
@@ -1137,6 +1505,8 @@
               selectedCount: function (n) { return t('selectedCount', { n: n }); },
               agentName: function (agent) { return t('agent.' + agent + '.name'); },
               agentDuty: function (agent) { return t('agent.' + agent + '.duty'); },
+              modelUnavailableTag: t('modelUnavailableTag'),
+              modelUnavailableHint: t('modelUnavailableHint'),
             };
           }
 
@@ -1150,13 +1520,48 @@
             var snap = form.getSnapshot();
             if (snap.status === 'ready') {
               // The notice is UI state layered on the derived page; a plain
-              // re-derive (form folded back, locale switch) must not wipe it.
-              pageStore.update(Object.assign({}, derivePageState(snap.value, makeCopy()), {
+              // re-derive (form folded back, locale switch, catalog refresh)
+              // must not wipe it.
+              pageStore.update(Object.assign({}, derivePageState(snap.value, makeCopy(), catalogStore.getSnapshot()), {
                 reloadNotice: pageStore.getSnapshot().reloadNotice === true,
               }));
             } else {
               pageStore.update({ status: snap.status });
             }
+          }
+
+          // ── model catalog (ticket 04) ─────────────────────────────────────
+          // Load shape matches the shipped ui-settings-subagent client: a
+          // generation guard supersedes stale responses (a slower earlier
+          // load must never overwrite a newer one). Refresh timing follows
+          // spec H / the shipped plugin: provider adapter updates and
+          // settings-document changes re-pull the catalog; a connection reset
+          // clears it (the catalog is session-scoped).
+          var catalogGeneration = 0;
+          function loadCatalog() {
+            if (remoteSession === null || typeof remoteSession.modelCatalog !== 'function') return;
+            var generation = ++catalogGeneration;
+            catalogStore.update({ status: 'loading' });
+            recompute();
+            Promise.resolve().then(function () { return remoteSession.modelCatalog(); }).then(function (response) {
+              if (generation !== catalogGeneration) return;
+              if (response && response.ok === true && isPlainObject(response.value)) {
+                catalogStore.update({ status: 'ready', value: normalizeCatalogView(response.value) });
+              } else {
+                catalogStore.update({ status: 'error' });
+              }
+              recompute();
+            }, function () {
+              if (generation !== catalogGeneration) return;
+              catalogStore.update({ status: 'error' });
+              recompute();
+            });
+          }
+          function resetCatalog() {
+            if (remoteSession === null) return;
+            catalogGeneration += 1; // retire any in-flight load
+            catalogStore.update({ status: 'idle' });
+            recompute();
           }
 
           function perform(action) {
@@ -1195,6 +1600,12 @@
             },
             deleteScheme: function (id) {
               perform({ type: 'deleteScheme', id: id });
+            },
+            selectModel: function (agent, model) {
+              perform({ type: 'selectModel', agent: agent, model: model });
+            },
+            selectEffort: function (agent, effort) {
+              perform({ type: 'selectEffort', agent: agent, effort: effort });
             },
           };
 
@@ -1236,6 +1647,24 @@
             recompute();
           });
 
+          // Catalog refresh (spec H 数据来源): provider adapter updates and
+          // settings-document changes re-pull the catalog without reopening
+          // settings; a connection reset clears it. Mirrors the shipped
+          // ui-settings-subagent client. Every handle is guarded so the
+          // fake-host tests (no remote) still apply cleanly.
+          var disposeCatalogEvents = [];
+          if (ctx.remote && typeof ctx.remote.$on === 'function') {
+            disposeCatalogEvents.push(ctx.remote.$on('llm/adapters-updated', function () { loadCatalog(); }));
+            disposeCatalogEvents.push(ctx.remote.$on('settings/document-updated', function () { loadCatalog(); }));
+          }
+          var disposeConnectionReset = ctx.on('connection/reset', function () {
+            resetCatalog();
+          });
+          if (remoteSession !== null) loadCatalog();
+          var disposeCatalog = catalogStore.subscribe(function () {
+            recompute();
+          });
+
           var disposeSlot = ctx.slots.inject('settings.section', function () {
             return ctx.slots.register({
               name: 'settings.section',
@@ -1257,6 +1686,10 @@
             disposeSlot();
             disposeForm();
             disposeLocale();
+            disposeCatalog();
+            disposeConnectionReset();
+            for (var i = 0; i < disposeCatalogEvents.length; i++) disposeCatalogEvents[i]();
+            catalogGeneration += 1; // retire any in-flight catalog load
           };
         },
         __test: {
@@ -1268,6 +1701,7 @@
           Switch: Switch,
           AgentRow: AgentRow,
           SchemeDropdown: SchemeDropdown,
+          Dropdown: Dropdown,
           NamePopover: NamePopover,
           ConfirmPopover: ConfirmPopover,
           createSnapshotStore: createSnapshotStore,
@@ -1290,6 +1724,11 @@
           createSchemeFrom: createSchemeFrom,
           applyAction: applyAction,
           planWrite: planWrite,
+          // Catalog helpers (ticket 04, parity-tested against config.js):
+          normalizeCatalogView: normalizeCatalogView,
+          findCatalogModel: findCatalogModel,
+          modelAvailability: modelAvailability,
+          effortTiers: effortTiers,
           derivePageState: derivePageState,
         },
       };
