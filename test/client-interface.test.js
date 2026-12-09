@@ -58,6 +58,8 @@ function makeCopy(dict) {
     defaultEffort: dict.defaultEffort,
     allTools: dict.allTools,
     noneTools: dict.noneTools,
+    notConnected: dict.notConnected,
+    noUsableTools: dict.noUsableTools,
     schemeDefault: dict.schemeNameDefault,
     selectedCount: (n) => dict.selectedCount.split('{n}').join(String(n)),
     agentName: (agent) => dict[`agent.${agent}.name`],
@@ -65,9 +67,21 @@ function makeCopy(dict) {
   };
 }
 
-/** (config, dictionary) → page state, via the shipped pure function. */
-function pageOf(config, dict) {
-  return T.derivePageState(config, makeCopy(dict));
+/** (config, dictionary, services?) → page state, via the shipped pure function. */
+function pageOf(config, dict, services) {
+  return T.derivePageState(config, makeCopy(dict), undefined, services);
+}
+
+/** A ready service snapshot: two usable services, one without query tools. */
+function connectedServices() {
+  return {
+    status: 'ready',
+    value: T.normalizeServiceSnapshot({ connected: [
+      { id: 'github', tools: ['create_issue', 'search_code'] },
+      { id: 'fetch', tools: ['fetch_url'] },
+      { id: 'internal', tools: [] },
+    ], failures: [] }),
+  };
 }
 
 /** Mount DelegationSection with a plain snapshot provider and recording actions. */
@@ -292,7 +306,7 @@ test('en copy: section title, specialist names, and key phrases', () => {
 // ── pure page derivation ────────────────────────────────────────────────────
 
 test('derivePageState: defaults read as 跟随主会话 / 跟随 / 全部 with factory scheme 默认', () => {
-  const page = pageOf(T.defaultConfig(), zhDict);
+  const page = pageOf(T.defaultConfig(), zhDict, connectedServices());
   assert.equal(page.status, 'ready');
   assert.equal(page.masterEnabled, true);
   assert.equal(page.schemeName, '默认');
@@ -304,6 +318,15 @@ test('derivePageState: defaults read as 跟随主会话 / 跟随 / 全部 with f
     assert.equal(agent.effortLabel, '跟随');
     assert.equal(agent.externalLabel, '全部');
   }
+  // Without the service snapshot the read-only rows cannot resolve their
+  // allow list live (ticket 05): they fall back to 未连接, and the button
+  // disables; the read-write rows stay fixed 全部 regardless. (same(): the
+  // mirror realm's Array identity differs, so compare canonical JSON.)
+  const offline = pageOf(T.defaultConfig(), zhDict);
+  same(offline.agents.map((agent) => agent.externalLabel), [
+    '未连接', '未连接', '全部', '全部', '未连接',
+  ]);
+  assert.equal(offline.agents[0].externalDisabled, true);
 });
 
 test('derivePageState: custom scheme shows its own name', () => {
@@ -335,13 +358,20 @@ test('derivePageState: external tool labels honor the read-only allow list only'
       },
     }],
   });
-  const labels = Object.fromEntries(pageOf(config, zhDict).agents.map((agent) => [agent.agent, agent.externalLabel]));
+  const labels = Object.fromEntries(pageOf(config, zhDict, connectedServices()).agents.map((agent) => [agent.agent, agent.externalLabel]));
   // Read-only agents honor their list; empty means 无; read-write agents always show 全部.
   assert.equal(labels.explorer, '已选 1 个');
   assert.equal(labels.oracle, '已选 2 个');
   assert.equal(labels.observer, '无');
   assert.equal(labels.designer, '全部', 'designer is read-write and ignores externalTools');
   assert.equal(labels.fixer, '全部', 'fixer is read-write and ignores externalTools');
+  // Stored names that no longer resolve against the live services do not
+  // count toward the label (ticket 05: stale names stay saved but uncounted).
+  const stale = T.normalizeConfig({
+    schemes: [{ id: 'default', specialists: { explorer: { externalTools: ['github', 'ghost'] } } }],
+  });
+  const stalePage = pageOf(stale, zhDict, connectedServices());
+  assert.equal(stalePage.agents[0].externalLabel, '已选 1 个');
 });
 
 test('derivePageState: disabled states and the {n} placeholder localize', () => {
@@ -350,15 +380,17 @@ test('derivePageState: disabled states and the {n} placeholder localize', () => 
   const page = pageOf(T.defaultConfig(), enDict);
   assert.equal(page.agents[0].modelLabel, 'Follow main session');
   const config = T.normalizeConfig({
-    schemes: [{ id: 'default', specialists: { observer: { externalTools: ['a', 'b', 'c'] } } }],
+    schemes: [{ id: 'default', specialists: { observer: { externalTools: ['github', 'fetch', 'internal'] } } }],
   });
-  assert.equal(pageOf(config, enDict).agents.at(-1).externalLabel, '3 selected');
+  // 'internal' has no query-class tools, so it greys out in the popover and
+  // does not count: the placeholder label only counts usable services.
+  assert.equal(pageOf(config, enDict, connectedServices()).agents.at(-1).externalLabel, '2 selected');
 });
 
 // ── component rendering (zh) ────────────────────────────────────────────────
 
 test('zh page renders every row of ticket 02 in order with live switches', async () => {
-  const { view } = await mountSection(pageOf(T.defaultConfig(), zhDict), zhDict);
+  const { view } = await mountSection(pageOf(T.defaultConfig(), zhDict, connectedServices()), zhDict);
   const text = view.container.textContent;
 
   assert.equal(getByRole(view.container, 'heading', { name: '智能体委派' }).textContent, '智能体委派');
@@ -376,15 +408,16 @@ test('zh page renders every row of ticket 02 in order with live switches', async
   assert.equal(getByRole(view.container, 'button', { name: '新建' }).disabled, false, '新建 stays enabled');
   assert.equal(getByRole(view.container, 'button', { name: '重命名' }).disabled, true, 'the factory scheme cannot be renamed');
   assert.equal(getByRole(view.container, 'button', { name: '删除' }).disabled, true, 'the factory scheme cannot be deleted');
-  // Button inventory (ticket 04): the scheme card contributes the scheme
-  // dropdown trigger + 新建/重命名/删除; every agent row contributes a model
-  // and an effort dropdown trigger. Switches carry role="switch" and are
-  // excluded by the filter.
+  // Button inventory (ticket 04 + 05): the scheme card contributes the scheme
+  // dropdown trigger + 新建/重命名/删除; every agent row contributes a model,
+  // an effort, and an external-tools dropdown trigger (the read-write rows'
+  // tools trigger is disabled but still a button). Switches carry role="switch"
+  // and are excluded by the filter.
   const schemeButtons = getAllByRole(view.container, 'button').filter((el) => el.getAttribute('role') !== 'switch');
   assert.deepEqual(
     schemeButtons.map((el) => el.getAttribute('aria-label') ?? el.textContent).map((s) => s.slice(0, 4)),
     ['多智能体', '新建', '重命名', '删除',
-      ...['侦察', '顾问', '设计', '修复', '观察'].flatMap(() => ['模型', '推理强度'])],
+      ...['侦察', '顾问', '设计', '修复', '观察'].flatMap(() => ['模型', '推理强度', '外部工具'])],
   );
 
   // Switches: master first, then the five specialists in the fixed directory order.
@@ -445,7 +478,7 @@ test('en page renders the same structure with English copy', async () => {
 
 test('master off: every other control greys out but every setting stays visible', async () => {
   const config = T.applyAction(T.defaultConfig(), { type: 'toggleMaster', value: false });
-  const { view } = await mountSection(pageOf(config, zhDict), zhDict);
+  const { view } = await mountSection(pageOf(config, zhDict, connectedServices()), zhDict);
   const master = getByRole(view.container, 'switch', { name: zhDict.masterLabel });
   assert.equal(master.getAttribute('aria-checked'), 'false');
 

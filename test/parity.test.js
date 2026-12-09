@@ -41,6 +41,15 @@ const PAIRED = [
   'findCatalogModel',
   'modelAvailability',
   'effortTiers',
+  // ticket 05: external-tools picker — the query-class predicate and its
+  // service-snapshot derivations are shared with the ticket 08 whitelist
+  // layer, so both copies must agree exactly.
+  'isQueryToolName',
+  'normalizeServiceSnapshot',
+  'usableServiceNames',
+  'externalToolsState',
+  'serviceRows',
+  'toggleExternalService',
 ];
 
 // Both halves evaluate in separate realms (the vm classic script vs this ESM
@@ -59,6 +68,11 @@ test('the mirror exposes every paired pure function under __test', () => {
   same(mirrored.AGENT_IDS, host.AGENT_IDS);
   assert.equal(mirrored.FACTORY_SCHEME_ID, host.FACTORY_SCHEME_ID);
   assert.equal(mirrored.SCHEME_NAME_MAX, host.SCHEME_NAME_MAX, 'SCHEME_NAME_MAX parity (ticket 03)');
+  // ticket 05 constants: the mcp prefix, the query-class prefixes (shared with
+  // the ticket 08 whitelist) and the read-only agent ids (spec D).
+  same(mirrored.QUERY_TOOL_PREFIXES, host.QUERY_TOOL_PREFIXES);
+  same(mirrored.READ_ONLY_AGENT_IDS, host.READ_ONLY_AGENT_IDS);
+  assert.equal(mirrored.MCP_TOOL_PREFIX, host.MCP_TOOL_PREFIX);
 });
 
 // Shared inputs: representative valid, degraded, and hostile states.
@@ -168,6 +182,17 @@ const ACTIONS = [
   { type: 'selectEffort', agent: 'explorer', effort: 7 },
   { type: 'selectEffort', agent: 'chief', effort: 'high' },
   { type: 'selectEffort' },
+  // ticket 05: explicit external-tools list writes — read-only agents accept
+  // them (spec D), designer/fixer/chief and garbage shapes are rejected. The
+  // value is a service-id list, stored verbatim (shape-checked only).
+  { type: 'selectExternalTools', agent: 'explorer', value: [] },
+  { type: 'selectExternalTools', agent: 'oracle', value: ['github', 'fetch'] },
+  { type: 'selectExternalTools', agent: 'explorer', value: 'all' },
+  { type: 'selectExternalTools', agent: 'designer', value: [] },
+  { type: 'selectExternalTools', agent: 'chief', value: [] },
+  { type: 'selectExternalTools', agent: 'ghost', value: [] },
+  { type: 'selectExternalTools', value: [] },
+  { type: 'selectExternalTools', agent: 'explorer', value: ['github', 7] },
   { type: 'unknown' },
 ];
 
@@ -442,5 +467,230 @@ test('selectEffort is rejected while the model follows the main session, in both
     assert.equal(back.schemes[0].specialists.explorer.effort, 'high');
     // …and now the effort write locks again.
     assert.equal(half.applyAction(back, { type: 'selectEffort', agent: 'explorer', effort: 'high' }), null);
+  }
+});
+
+// ── ticket 05: external-tools picker parity ─────────────────────────────────
+
+// Raw service snapshots in every shape the host face might hand over.
+const SERVICE_INPUTS = [
+  undefined,
+  null,
+  42,
+  'garbage',
+  {},
+  { connected: null, failures: null },
+  { connected: 'nope', failures: [] },
+  { connected: [{}, 42, null], failures: [null, 7] },
+  {
+    connected: [
+      { id: 'github', tools: ['mcp__github__list_issues', 'mcp__github__create_issue', 'mcp__github__push_files'] },
+      { id: 'fetch', tools: ['mcp__fetch__fetch_url'] },
+      { id: 'internal', tools: ['mcp__internal__deploy_site', 'mcp__internal__restart_worker'] },
+      { id: 'docs', tools: [] },
+      { tools: ['mcp__noname__x'] },
+      { id: 42, tools: ['mcp__x__y'] },
+    ],
+    failures: [{ id: 'p-failed', name: 'Failed MCP', message: 'connect timeout' }],
+  },
+];
+
+// Tool-name shapes for the query-class predicate, shared with ticket 08.
+const TOOL_NAMES = [
+  'mcp__github__list_issues',
+  'mcp__github__create_issue',
+  'mcp__github__push_files',
+  'mcp__fetch__fetch_url',
+  'mcp__internal__deploy_site',
+  'mcp__internal__restart_worker',
+  'mcp__svc__run_batch',
+  'mcp__svc__',
+  'mcp__',
+  'mcp',
+  'mcp__SVC__LIST_things',
+  'internal__list_things',
+  'list_things',
+  'read_file',
+  'execute',
+  '',
+  null,
+  42,
+];
+
+test('isQueryToolName agrees on every tool-name shape', () => {
+  for (const name of TOOL_NAMES) {
+    assert.equal(
+      mirrored.isQueryToolName(name),
+      host.isQueryToolName(name),
+      `isQueryToolName(${JSON.stringify(name)})`,
+    );
+  }
+  // The representative set pins the actual semantics: query-class prefixes
+  // match case-insensitively, mutation verbs do not, and non-strings are false.
+  assert.equal(host.isQueryToolName('mcp__github__list_issues'), true);
+  assert.equal(host.isQueryToolName('mcp__fetch__FETCH_url'), true);
+  assert.equal(host.isQueryToolName('mcp__github__create_issue'), false);
+  assert.equal(host.isQueryToolName('mcp__internal__push_files'), false);
+  assert.equal(host.isQueryToolName('mcp__svc__run_batch'), false);
+  assert.equal(host.isQueryToolName('mcp__'), false);
+  assert.equal(host.isQueryToolName(42), false);
+});
+
+test('normalizeServiceSnapshot agrees on every raw service input', () => {
+  for (const raw of SERVICE_INPUTS) {
+    same(
+      mirrored.normalizeServiceSnapshot(raw),
+      host.normalizeServiceSnapshot(raw),
+      `normalizeServiceSnapshot(${JSON.stringify(raw)?.slice(0, 60)})`,
+    );
+  }
+  // The representative payload shows the shape the client consumes: connected
+  // services in list order, tools filtered to non-empty strings, failures kept.
+  const view = mirrored.normalizeServiceSnapshot(SERVICE_INPUTS.at(-1));
+  same(view.connected.map((service) => service.id), ['github', 'fetch', 'internal', 'docs']);
+  same(view.connected[0].tools, ['mcp__github__list_issues', 'mcp__github__create_issue', 'mcp__github__push_files']);
+  same(view.connected[3].tools, []);
+  same(view.failures, [{ id: 'p-failed', message: 'connect timeout' }]);
+});
+
+test('usableServiceNames agrees on every snapshot', () => {
+  for (const raw of SERVICE_INPUTS) {
+    const a = mirrored.normalizeServiceSnapshot(raw);
+    const b = host.normalizeServiceSnapshot(raw);
+    same(mirrored.usableServiceNames(a), host.usableServiceNames(b), `usableServiceNames(${JSON.stringify(raw)?.slice(0, 40)})`);
+  }
+  // Only services carrying at least one query-class tool are usable.
+  same(host.usableServiceNames(host.normalizeServiceSnapshot(SERVICE_INPUTS.at(-1))), ['github', 'fetch']);
+  same(host.usableServiceNames(host.normalizeServiceSnapshot(undefined)), []);
+});
+
+test('externalToolsState agrees on every value × snapshot pair', () => {
+  const values = [
+    undefined, null, 'all', 42, '', 'ghost',
+    [], ['github'], ['github', 'fetch'], ['github', 'ghost'], ['ghost'], [7], ['github', 7],
+  ];
+  // One connected snapshot per usable-set shape (every service query-capable).
+  const snapshots = [
+    undefined,
+    { connected: [{ id: 'github', tools: ['mcp__github__list_issues'] }] },
+    { connected: ['github', 'fetch', 'internal'].map((id) => ({ id, tools: [`mcp__${id}__get_state`] })) },
+    { connected: ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => ({ id, tools: [`mcp__${id}__search_x`] })) },
+  ];
+  for (const snapshot of snapshots) {
+    for (const value of values) {
+      const label = `value=${JSON.stringify(value)} snapshot=${JSON.stringify(snapshot)?.slice(0, 50)}`;
+      const a = mirrored.externalToolsState(value, snapshot);
+      const b = host.externalToolsState(value, snapshot);
+      assert.equal(a.mode, b.mode, `mode-agreement: ${label}`);
+      same(a, b, `externalToolsState: ${label}`);
+    }
+  }
+  // The spec-H button modes on the representative inputs: 未连接 (disabled)
+  // wins whenever nothing is usable — even a stored 'all'; partial carries the
+  // usable-filtered selected list the label counts.
+  same(host.externalToolsState('all', snapshots[0]), { mode: 'not-connected', usable: [], selected: [] });
+  same(host.externalToolsState('all', snapshots[3]), { mode: 'all', usable: ['a', 'b', 'c', 'd', 'e', 'f'], selected: [] });
+  same(host.externalToolsState(['github', 'ghost'], snapshots[1]), { mode: 'partial', usable: ['github'], selected: ['github'] });
+  same(host.externalToolsState(['ghost'], snapshots[1]), { mode: 'none', usable: ['github'], selected: [] });
+});
+
+test('serviceRows agrees on every snapshot × assignment pair', () => {
+  const snapshot = host.normalizeServiceSnapshot(SERVICE_INPUTS.at(-1));
+  const assignments = [
+    'all',
+    [],
+    ['github'],
+    ['github', 'ghost'],
+    [7],
+    null,
+    undefined,
+  ];
+  for (const value of assignments) {
+    const label = `value=${JSON.stringify(value)}`;
+    const rowsA = mirrored.serviceRows(snapshot, value);
+    const rowsB = host.serviceRows(snapshot, value);
+    same(rowsA, rowsB, `serviceRows: ${label}`);
+    assert.equal(rowsA.length, rowsB.length, `row-count: ${label}`);
+  }
+  // The representative projection: every connected service is listed in order,
+  // gray rows carry no checked state and usable rows reflect the assignment.
+  const rows = host.serviceRows(snapshot, ['github']);
+  assert.equal(rows.length, 4);
+  assert.deepEqual(rows.map((row) => [row.id, row.usable, row.checked]), [
+    ['github', true, true],
+    ['fetch', true, false],
+    ['internal', false, false],
+    ['docs', false, false],
+  ]);
+  const all = host.serviceRows(snapshot, 'all');
+  assert.deepEqual(all.map((row) => row.checked), [false, false, false, false]);
+});
+
+test('toggleExternalService agrees on every value × id × checked × usable tuple', () => {
+  const values = ['all', [], ['github'], ['github', 'fetch'], ['fetch', 'ghost'], [7], null, undefined];
+  const ids = ['github', 'fetch', 'ghost', ''];
+  for (const value of values) {
+    for (const id of ids) {
+      for (const checked of [true, false]) {
+        for (const usable of [[], ['github', 'fetch'], null]) {
+          const label = `value=${JSON.stringify(value)} id=${JSON.stringify(id)} checked=${checked} usable=${JSON.stringify(usable)}`;
+          const a = mirrored.toggleExternalService(value, id, checked, usable);
+          const b = host.toggleExternalService(value, id, checked, usable);
+          assert.equal(a === null, b === null, `null-agreement: ${label}`);
+          same(a, b, `toggleExternalService: ${label}`);
+        }
+      }
+    }
+  }
+  // The spec transitions: unchecking inside 'all' starts the explicit list as
+  // the usable set minus that one service; checking from an explicit list
+  // grows; shrinking to [] is 「无」; the no-ops (non-list ids, hostile usable
+  // lists read as empty). Checking a service while stored 'all' means "keep
+  // only this one" — the explicit list collapses to it.
+  assert.deepEqual(host.toggleExternalService('all', 'github', false, ['github', 'fetch']), ['fetch']);
+  assert.deepEqual(host.toggleExternalService('all', 'github', true, ['github', 'fetch']), ['github']);
+  assert.deepEqual(host.toggleExternalService(['fetch'], 'github', true, ['github', 'fetch']), ['fetch', 'github']);
+  assert.deepEqual(host.toggleExternalService(['fetch', 'github'], 'github', false, ['github', 'fetch']), ['fetch']);
+  assert.equal(host.toggleExternalService(['fetch'], 'github', false, ['github', 'fetch']), null, 'unchecking a service not in the list is a no-op');
+  assert.equal(host.toggleExternalService('all', '', false, ['github']), null);
+  assert.equal(host.toggleExternalService('all', 7, false, ['github']), null);
+  // A hostile stored value repairs to 'all' first, so checking from it yields
+  // the explicit keep-only list (never null).
+  assert.deepEqual(host.toggleExternalService(null, 'github', true, ['github']), ['github']);
+  assert.deepEqual(host.toggleExternalService('all', 'github', false, null), []);
+});
+
+test('selectExternalTools writes only read-only agents, in both halves', () => {
+  // String lists are stored verbatim (shape-only validation: ghost ids and
+  // unknown names survive services coming and going, spec B); 'all' is also a
+  // legal stored value (the picker can write it back); mixed-type lists and
+  // non-list shapes are rejected.
+  const valid = [[], ['github', 'fetch'], ['ghost'], ['x']];
+  for (const half of [mirrored, host]) {
+    for (const agent of host.READ_ONLY_AGENT_IDS) {
+      for (const value of valid) {
+        const next = half.applyAction(undefined, { type: 'selectExternalTools', agent, value });
+        assert.ok(next, `${half === mirrored ? 'mirror' : 'host'}: ${agent} accepts ${JSON.stringify(value)}`);
+        same(next.schemes[0].specialists[agent].externalTools, value, 'the list is stored verbatim');
+        const ops = half.planWrite(undefined, { type: 'selectExternalTools', agent, value });
+        assert.equal(ops.length, 1);
+        assert.equal(ops[0].op, 'set');
+        same(ops[0].path, ['schemes']);
+      }
+      const allNext = half.applyAction(undefined, { type: 'selectExternalTools', agent, value: 'all' });
+      assert.equal(allNext.schemes[0].specialists[agent].externalTools, 'all');
+    }
+    // designer/fixer are never addressable; missing agent, mixed lists,
+    // non-list shapes rejected.
+    for (const bad of [
+      { agent: 'designer', value: [] },
+      { agent: 'fixer', value: [] },
+      { agent: undefined, value: [] },
+      { agent: 'explorer', value: ['github', 7] },
+      { agent: 'explorer', value: 42 },
+      { agent: 'explorer' },
+    ]) {
+      assert.equal(half.applyAction(undefined, { type: 'selectExternalTools', ...bad }), null);
+    }
   }
 });

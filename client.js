@@ -97,6 +97,13 @@
       '.' + CSS_PREFIX + '-dialogactions{display:flex;justify-content:flex-end;gap:8px}',
       '.' + CSS_PREFIX + '-btnprimary{background:var(--dsw-alias-brand-primary);color:var(--dsw-alias-label-primary-foreground,#fff)}',
       '.' + CSS_PREFIX + '-btndanger{color:var(--dsw-alias-label-danger,var(--dsw-alias-state-danger,#e5484d))}',
+      // ticket 05: the external-tools checkbox list (one row per connected
+      // service; rows without query-class tools render grayed and uncheckable).
+      '.' + CSS_PREFIX + '-svc{display:flex;align-items:center;gap:8px;width:100%;border:none;border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary);padding:6px 10px;font-size:12px;line-height:18px;text-align:left;cursor:pointer;white-space:nowrap}',
+      '.' + CSS_PREFIX + '-svc:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}',
+      '.' + CSS_PREFIX + '-svc.is-muted{opacity:.4;cursor:default}',
+      '.' + CSS_PREFIX + '-svcname{overflow:hidden;text-overflow:ellipsis}',
+      '.' + CSS_PREFIX + '-svctag{flex:none;margin-left:auto;color:var(--dsw-alias-label-caption);font-size:11px;line-height:16px}',
     ].join('\n');
   }
 
@@ -396,6 +403,19 @@
       if (normalizeAssignment(effortScheme.specialists[action.agent]).model === 'inherit') return null;
       return withSpecialistField(next, action.agent, 'effort', action.effort);
     }
+    if (action.type === 'selectExternalTools') {
+      // Only the read-only agents (侦察/顾问/观察) may narrow their tool set;
+      // designer/fixer keep the fixed 全部 policy and are not writable.
+      if (READ_ONLY_AGENT_IDS.indexOf(action.agent) === -1) return null;
+      var toolsValue = action.value;
+      var toolsValid = toolsValue === 'all'
+        || (Array.isArray(toolsValue) && toolsValue.every(function (item) { return typeof item === 'string'; }));
+      if (!toolsValid) return null;
+      // Shape-only validation on purpose: the service list gates which rows the
+      // UI shows, but stored settings stay snapshot-independent so explicit
+      // lists survive services coming and going (spec B: plain stored values).
+      return withSpecialistField(next, action.agent, 'externalTools', toolsValue === 'all' ? 'all' : toolsValue.slice());
+    }
     return null;
   }
 
@@ -441,8 +461,8 @@
         { op: 'set', path: ['activeScheme'], value: next.activeScheme },
       ];
     }
-    // toggleSpecialist, renameScheme, selectModel and selectEffort only touch
-    // the schemes subtree.
+    // toggleSpecialist, renameScheme, selectModel, selectEffort and
+    // selectExternalTools only touch the schemes subtree.
     return [{ op: 'set', path: ['schemes'], value: next.schemes }];
   }
 
@@ -563,6 +583,190 @@
     };
   }
 
+  // ── external tools (ticket 05) ────────────────────────────────────────────
+  // Mirror of config.js (parity-tested). The live service snapshot comes from
+  // the host half's remote face ({ connected: [{ id, tools }], failures:
+  // [{ id, message }] }); everything below re-derives from that snapshot on
+  // every call, so connection changes show up without any cached state.
+  //
+  // 「查询类工具」 (query-class tools) is THE shared notion of spec F's
+  // read-only whitelist: a tool whose name (after the `mcp__<service>__`
+  // prefix) starts with one of QUERY_TOOL_PREFIXES. Ticket 08 reuses
+  // isQueryToolName + QUERY_TOOL_PREFIXES from the pure module.
+
+  var MCP_TOOL_PREFIX = 'mcp__';
+
+  var QUERY_TOOL_PREFIXES = ['list', 'get', 'search', 'query', 'read', 'fetch', 'describe'];
+
+  /** The agents whose external tools may be narrowed (侦察/顾问/观察). */
+  var READ_ONLY_AGENT_IDS = ['explorer', 'oracle', 'observer'];
+
+  /**
+   * Is this tool name a query-class tool? MCP tools arrive as
+   * `mcp__<service>__<tool>`; the predicate isolates the tool part (everything
+   * after the first `__` inside the `mcp__` namespace) and matches it
+   * case-insensitively against QUERY_TOOL_PREFIXES. A bare tool name without
+   * the prefix (as some hosts register non-MCP tools) is treated as the tool
+   * part itself. Accepts anything; non-strings are never query tools.
+   */
+  function isQueryToolName(name) {
+    if (typeof name !== 'string' || name === '') return false;
+    var bare = name.toLowerCase().indexOf(MCP_TOOL_PREFIX) === 0 ? name.slice(MCP_TOOL_PREFIX.length) : name;
+    var segments = bare.split('__');
+    var tool = segments.length >= 2 ? segments.slice(1).join('__') : segments[0];
+    var lower = tool.toLowerCase();
+    for (var i = 0; i < QUERY_TOOL_PREFIXES.length; i++) {
+      if (lower.indexOf(QUERY_TOOL_PREFIXES[i]) === 0) return true;
+    }
+    return false;
+  }
+
+  /** Does this service's tool list contain at least one query-class tool? */
+  function hasQueryTools(tools) {
+    if (!Array.isArray(tools)) return false;
+    for (var i = 0; i < tools.length; i++) {
+      if (isQueryToolName(tools[i])) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Harden the raw host snapshot into the canonical view. Drops malformed
+   * entries, keeps snapshot order, keeps only non-empty string tool names.
+   * Accepts anything; never throws.
+   */
+  function normalizeServiceSnapshot(raw) {
+    var out = { connected: [], failures: [] };
+    if (!isPlainObject(raw)) return out;
+    if (Array.isArray(raw.connected)) {
+      for (var c = 0; c < raw.connected.length; c++) {
+        var entry = raw.connected[c];
+        if (!isPlainObject(entry) || typeof entry.id !== 'string' || entry.id === '') continue;
+        var tools = [];
+        if (Array.isArray(entry.tools)) {
+          for (var t = 0; t < entry.tools.length; t++) {
+            if (typeof entry.tools[t] === 'string' && entry.tools[t] !== '') tools.push(entry.tools[t]);
+          }
+        }
+        out.connected.push({ id: entry.id, tools: tools });
+      }
+    }
+    if (Array.isArray(raw.failures)) {
+      for (var f = 0; f < raw.failures.length; f++) {
+        var failure = raw.failures[f];
+        if (!isPlainObject(failure) || typeof failure.id !== 'string' || failure.id === '') continue;
+        out.failures.push({ id: failure.id, message: typeof failure.message === 'string' ? failure.message : '' });
+      }
+    }
+    return out;
+  }
+
+  /** Service ids that currently have at least one query-class tool (snapshot order). */
+  function usableServiceNames(snapshot) {
+    var view = normalizeServiceSnapshot(snapshot);
+    var usable = [];
+    for (var i = 0; i < view.connected.length; i++) {
+      if (hasQueryTools(view.connected[i].tools)) usable.push(view.connected[i].id);
+    }
+    return usable;
+  }
+
+  /** Repair a stored externalTools value: 'all' or a string[] copy, else 'all'. */
+  function normalizeExternalTools(value) {
+    if (value === 'all') return 'all';
+    if (Array.isArray(value)) {
+      var ok = true;
+      for (var i = 0; i < value.length; i++) {
+        if (typeof value[i] !== 'string') ok = false;
+      }
+      if (ok) return value.slice();
+    }
+    return 'all';
+  }
+
+  /**
+   * The button state for one agent's stored externalTools against the live
+   * snapshot. mode is the locale-neutral label derivation the client maps to
+   * copy: 'not-connected' (button disabled) | 'all' | 'none' | 'partial'
+   * (「已选 N 个」 with selected.length). Stale explicit names that no longer
+   * belong to a usable service stay stored (catalog independence, spec B) but
+   * do not count towards the label. Never throws.
+   */
+  function externalToolsState(externalTools, snapshot) {
+    var usable = usableServiceNames(snapshot);
+    if (usable.length === 0) return { mode: 'not-connected', usable: usable, selected: [] };
+    var value = normalizeExternalTools(externalTools);
+    if (value === 'all') return { mode: 'all', usable: usable, selected: [] };
+    var chosen = value;
+    var selected = [];
+    for (var i = 0; i < usable.length; i++) {
+      if (chosen.indexOf(usable[i]) !== -1) selected.push(usable[i]);
+    }
+    if (selected.length === 0) return { mode: 'none', usable: usable, selected: selected };
+    return { mode: 'partial', usable: usable, selected: selected };
+  }
+
+  /**
+   * Checkbox rows for the popover: every connected service in snapshot order,
+   * usable when it has query tools; checked only for usable services present in
+   * the stored explicit list (in 'all' mode the client renders all usable rows
+   * checked — stored value stays 'all').
+   */
+  function serviceRows(snapshot, externalTools) {
+    var view = normalizeServiceSnapshot(snapshot);
+    var chosen = normalizeExternalTools(externalTools);
+    var rows = [];
+    for (var i = 0; i < view.connected.length; i++) {
+      var entry = view.connected[i];
+      var usable = hasQueryTools(entry.tools);
+      rows.push({
+        id: entry.id,
+        usable: usable,
+        checked: usable && chosen !== 'all' && chosen.indexOf(entry.id) !== -1,
+      });
+    }
+    return rows;
+  }
+
+  /**
+   * Toggle one service in an agent's externalTools list. `usable` is the live
+   * usable-service list (usableServiceNames output). Checking starts or grows
+   * the explicit list; unchecking shrinks it, and unchecking inside 'all' mode
+   * starts the explicit list as every usable service except that one (an empty
+   * result means 「无」 — stored as [], never conflated with 'all'). Returns the
+   * next value ('all' | string[]) or null for no-ops / invalid input.
+   */
+  function toggleExternalService(externalTools, serviceId, checked, usable) {
+    if (typeof serviceId !== 'string' || serviceId === '' || typeof checked !== 'boolean') return null;
+    var ids = [];
+    if (Array.isArray(usable)) {
+      for (var u = 0; u < usable.length; u++) {
+        if (typeof usable[u] === 'string') ids.push(usable[u]);
+      }
+    }
+    var current = normalizeExternalTools(externalTools);
+    if (checked) {
+      if (current !== 'all' && current.indexOf(serviceId) !== -1) return null; // already chosen
+      var list = current === 'all' ? [] : current.slice();
+      if (list.indexOf(serviceId) === -1) list.push(serviceId);
+      return list;
+    }
+    if (current === 'all') {
+      // 'all' minus one service: the full usable list without it.
+      var next = [];
+      for (var n = 0; n < ids.length; n++) {
+        if (ids[n] !== serviceId) next.push(ids[n]);
+      }
+      return next;
+    }
+    if (current.indexOf(serviceId) === -1) return null; // not chosen — no-op
+    var remaining = [];
+    for (var r = 0; r < current.length; r++) {
+      if (current[r] !== serviceId) remaining.push(current[r]);
+    }
+    return remaining;
+  }
+
   // ── locale dictionaries ──────────────────────────────────────────────────
 
   var zh = {
@@ -601,6 +805,9 @@
     allTools: '全部',
     noneTools: '无',
     selectedCount: '已选 {n} 个',
+    notConnected: '未连接',
+    noUsableTools: '没有可用工具',
+    toolsMenuTrigger: '选择外部工具',
     footnote: '「跟随主会话」：主会话用哪个模型，它就用哪个。外部工具指在 DSH 里连接的 MCP 服务。',
     reloaded: '设置已更新，已为你重新载入',
     loading: '正在加载设置…',
@@ -653,6 +860,9 @@
     allTools: 'All',
     noneTools: 'None',
     selectedCount: '{n} selected',
+    notConnected: 'Not connected',
+    noUsableTools: 'No usable tools',
+    toolsMenuTrigger: 'Choose external tools',
     footnote: '"Follow main session": it uses whatever model the main session uses. External tools are MCP services connected in DSH.',
     reloaded: 'Settings were updated elsewhere; reloaded for you.',
     loading: 'Loading settings…',
@@ -671,15 +881,19 @@
 
   /**
    * Derive the section's page state from a (possibly unnormalized) config, a
-   * display-copy bundle and the catalog store snapshot. Pure: same inputs →
-   * same output. `catalog` is the snapshot { status, value? } of the model
-   * catalog store; absent or not ready it degrades to the catalog-less page
-   * (dropdowns keep the stored labels, model list empty until one arrives).
+   * display-copy bundle, the catalog store snapshot and the service store
+   * snapshot. Pure: same inputs → same output. `catalog` is the snapshot
+   * { status, value? } of the model catalog store; absent or not ready it
+   * degrades to the catalog-less page (dropdowns keep the stored labels, model
+   * list empty until one arrives). `services` is the snapshot of the host
+   * half's MCP service face; absent or not ready the tools button reads
+   * 未连接 (spec H: the label states what is connected right now).
    * copy: { agentName(agent), agentDuty(agent), followMain, follow,
-   *         defaultEffort, allTools, noneTools, schemeDefault, selectedCount(n),
+   *         defaultEffort, allTools, noneTools, notConnected, noUsableTools,
+   *         schemeDefault, selectedCount(n),
    *         modelUnavailableTag, modelUnavailableHint }
    */
-  function derivePageState(config, copy, catalog) {
+  function derivePageState(config, copy, catalog, services) {
     var normalized = normalizeConfig(config);
     var scheme = activeSchemeOf(normalized);
     var view = catalog !== undefined && catalog !== null
@@ -689,6 +903,8 @@
     var catalogStatus = catalog !== undefined && catalog !== null && typeof catalog.status === 'string'
       ? catalog.status
       : 'idle';
+    var servicesReady = services !== undefined && services !== null
+      && services.status === 'ready' && isPlainObject(services.value);
 
     // Model dropdown entries, shared by every agent row: 「跟随主会话」 first,
     // then models grouped by provider (spec H), each tagged 「当前不可用」
@@ -719,18 +935,32 @@
       var agent = AGENT_IDS[i];
       var a = normalizeAssignment(scheme.specialists[agent]);
       // Only designer and fixer are read-write (spec C): they ignore
-      // externalTools and always show 全部. The three read-only agents
-      // (explorer, oracle, observer) honor the per-agent allow list.
+      // externalTools and always show 全部 (not clickable). The three
+      // read-only agents (explorer, oracle, observer) honor the per-agent
+      // allow list, derived live against the connected services (spec H):
+      // nothing usable right now → 未连接 with the button disabled; else the
+      // four-state label counts only services still usable (stale stored
+      // names stay saved but do not count).
       var readWrite = agent === 'designer' || agent === 'fixer';
-      var toolsLabel;
+      var serviceSnapshot = servicesReady ? services.value : null;
+      var toolsState = externalToolsState(a.externalTools, serviceSnapshot);
+      var externalMode;
+      var externalLabel;
+      var externalDisabled;
+      var externalRows;
       if (readWrite) {
-        toolsLabel = copy.allTools;
-      } else if (a.externalTools === 'all') {
-        toolsLabel = copy.allTools;
-      } else if (Array.isArray(a.externalTools)) {
-        toolsLabel = a.externalTools.length === 0 ? copy.noneTools : copy.selectedCount(a.externalTools.length);
+        externalMode = 'fixed';
+        externalLabel = copy.allTools;
+        externalDisabled = true;
+        externalRows = [];
       } else {
-        toolsLabel = copy.noneTools;
+        externalMode = toolsState.mode;
+        if (toolsState.mode === 'not-connected') externalLabel = copy.notConnected;
+        else if (toolsState.mode === 'all') externalLabel = copy.allTools;
+        else if (toolsState.mode === 'none') externalLabel = copy.noneTools;
+        else externalLabel = copy.selectedCount(toolsState.selected.length);
+        externalDisabled = toolsState.mode === 'not-connected';
+        externalRows = serviceRows(serviceSnapshot, a.externalTools);
       }
 
       // Model/effort cells (ticket 04). The effort control is locked to
@@ -791,7 +1021,12 @@
         effortKey: a.effort,
         effortLabel: effortLabel,
         effortEntries: effortEntries,
-        externalLabel: toolsLabel,
+        externalLabel: externalLabel,
+        externalMode: externalMode,
+        externalDisabled: externalDisabled,
+        externalRows: externalRows,
+        externalUsable: toolsState.usable,
+        externalValue: a.externalTools,
       });
     }
     // Scheme list for the dropdown: factory scheme first (even if the stored
@@ -926,7 +1161,21 @@
           ] }, 'cell-effort'),
           jsx.jsxs('div', { className: CSS_PREFIX + '-cell', children: [
             jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('toolsColumn') }, 'cap'),
-            jsx.jsx('p', { className: CSS_PREFIX + '-cellvalue', children: agent.externalLabel }, 'val'),
+            // Ticket 05: designer/fixer show the fixed 全部 (not clickable);
+            // the read-only rows open the checkbox list over connected
+            // services. Same disable rule as the other live controls: the
+            // whole row is 置灰 while the agent is off.
+            jsx.jsx(ExternalMenu, {
+              currentLabel: agent.externalLabel,
+              rows: agent.externalRows !== null && agent.externalRows !== undefined ? agent.externalRows : [],
+              allMode: agent.externalMode === 'all',
+              label: t('toolsColumn'),
+              menuLabel: agent.name + ' · ' + t('toolsColumn'),
+              noToolsLabel: t('noUsableTools'),
+              emptyText: t('notConnected'),
+              disabled: agent.enabled === false || agent.externalDisabled === true,
+              onToggle: typeof props.onToggleExternalTools === 'function' ? props.onToggleExternalTools : undefined,
+            }, 'menu'),
           ] }, 'cell-tools'),
         ];
         return jsx.jsxs('div', { className: CSS_PREFIX + '-card' + muted, children: [
@@ -1122,6 +1371,120 @@
                   setHighlight(next);
                 },
                 children: listChildren,
+              }, 'popup')
+            : null,
+        ] }, 'dropdown');
+      }
+
+      /**
+       * The external-tools checkbox list (ticket 05): a trigger button showing
+       * the current label plus a popover of one checkbox row per connected
+       * service (spec H). Rows whose service has no query-class tools render
+       * grayed with 「没有可用工具」 and cannot be checked. Toggling calls
+       * props.onToggle(serviceId, checked) once per change; the parent owns
+       * the toggle→config mapping and the write. Same focus recipe as the
+       * dropdown: the panel takes focus on open, Esc closes and refocuses the
+       * trigger, outside mousedown closes.
+       */
+      function ExternalMenu(props) {
+        var openState = react.useState(false);
+        var open = openState[0];
+        var setOpen = openState[1];
+        var triggerRef = react.useRef(null);
+        var listRef = react.useRef(null);
+
+        react.useEffect(function () {
+          if (!open) return undefined;
+          if (listRef.current !== null) listRef.current.focus();
+          var onKey = function (event) {
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              setOpen(false);
+              if (triggerRef.current !== null) triggerRef.current.focus();
+            }
+          };
+          var onOutside = function (event) {
+            if (listRef.current !== null && listRef.current.contains(event.target)) return;
+            if (triggerRef.current !== null && triggerRef.current.contains(event.target)) return;
+            setOpen(false);
+          };
+          document.addEventListener('keydown', onKey, true);
+          document.addEventListener('mousedown', onOutside, true);
+          return function () {
+            document.removeEventListener('keydown', onKey, true);
+            document.removeEventListener('mousedown', onOutside, true);
+          };
+        }, [open]);
+
+        function toggleRow(row, checked) {
+          if (!row.usable || typeof props.onToggle !== 'function') return;
+          props.onToggle(row.id, checked);
+        }
+
+        var rows = [];
+        var entries = Array.isArray(props.rows) ? props.rows : [];
+        for (var i = 0; i < entries.length; i++) {
+          (function (row) {
+            // In 'all' mode the stored value is not an explicit list, so every
+            // usable row renders checked (spec H); unchecking one starts the
+            // explicit list from the parent's toggle mapping.
+            var checked = props.allMode === true ? row.usable === true : row.checked === true;
+            rows.push(jsx.jsxs('label', {
+              className: CSS_PREFIX + '-svc' + (row.usable ? '' : ' is-muted'),
+              children: [
+                jsx.jsx('input', {
+                  type: 'checkbox',
+                  checked: checked,
+                  disabled: row.usable !== true,
+                  onChange: row.usable === true
+                    ? function (event) { toggleRow(row, event.target.checked); }
+                    : undefined,
+                }, 'box'),
+                jsx.jsx('span', { className: CSS_PREFIX + '-svcname', children: row.id }, 'name'),
+                row.usable === true
+                  ? null
+                  : jsx.jsx('span', { className: CSS_PREFIX + '-svctag', children: props.noToolsLabel }, 'tag'),
+              ],
+            }, 'svc-' + row.id));
+          })(entries[i]);
+        }
+
+        return jsx.jsxs('div', { className: CSS_PREFIX + '-menu', children: [
+          jsx.jsxs('button', {
+            ref: triggerRef,
+            type: 'button',
+            className: CSS_PREFIX + '-trigger',
+            disabled: props.disabled === true,
+            'aria-label': props.label,
+            'aria-haspopup': 'true',
+            'aria-expanded': open ? 'true' : 'false',
+            onClick: function () { if (props.disabled !== true) setOpen(!open); },
+            children: [
+              jsx.jsx('span', { className: CSS_PREFIX + '-triggervalue', children: props.currentLabel }, 'value'),
+              jsx.jsx('span', {
+                className: CSS_PREFIX + '-triggerarrow',
+                'aria-hidden': 'true',
+                children: open ? '▲' : '▼',
+              }, 'arrow'),
+            ],
+          }, 'trigger'),
+          open
+            ? jsx.jsx('div', {
+                ref: listRef,
+                role: 'group',
+                className: CSS_PREFIX + '-menupop',
+                tabIndex: -1,
+                'aria-label': props.menuLabel,
+                onKeyDown: function (event) {
+                  if (event.key === 'Escape') {
+                    event.preventDefault();
+                    setOpen(false);
+                    if (triggerRef.current !== null) triggerRef.current.focus();
+                  }
+                },
+                children: rows.length > 0
+                  ? rows
+                  : [jsx.jsx('p', { className: CSS_PREFIX + '-menustatus', children: props.emptyText }, 'status')],
               }, 'popup')
             : null,
         ] }, 'dropdown');
@@ -1442,6 +1805,13 @@
               onToggle: function (next) { props.actions.toggleSpecialist(agent.agent, next); },
               onSelectModel: function (value) { props.actions.selectModel(agent.agent, value); },
               onSelectEffort: function (value) { props.actions.selectEffort(agent.agent, value); },
+              onToggleExternalTools: function (serviceId, checked) {
+                // The toggle→config mapping is a pure derivation (parity
+                // mirror): compute the next explicit list from the row's
+                // stored value + the live usable list, then write it.
+                var value = toggleExternalService(agent.externalValue, serviceId, checked, agent.externalUsable);
+                if (value !== null) props.actions.selectExternalTools(agent.agent, value);
+              },
             }, 'agent-' + agent.agent));
           })(page.agents[i]);
         }
@@ -1488,6 +1858,9 @@
           // The catalog arrives out of band (refresh events), so it lives in
           // its own store and recompute folds both stores into one page.
           var catalogStore = createSnapshotStore({ status: 'idle' });
+          // Ticket 05: the connected MCP services live in a third store with
+          // the same lifecycle (idle → ready → error, cleared on reset).
+          var serviceStore = createSnapshotStore({ status: 'idle' });
           // remote.session is the *current* session's catalog surface; the
           // fake-host tests inject no remote at all, so every touch is guarded.
           var remoteSession = ctx.remote && ctx.remote.session ? ctx.remote.session : null;
@@ -1501,6 +1874,8 @@
               defaultEffort: t('defaultEffort'),
               allTools: t('allTools'),
               noneTools: t('noneTools'),
+              notConnected: t('notConnected'),
+              noUsableTools: t('noUsableTools'),
               schemeDefault: t('schemeNameDefault'),
               selectedCount: function (n) { return t('selectedCount', { n: n }); },
               agentName: function (agent) { return t('agent.' + agent + '.name'); },
@@ -1522,7 +1897,7 @@
               // The notice is UI state layered on the derived page; a plain
               // re-derive (form folded back, locale switch, catalog refresh)
               // must not wipe it.
-              pageStore.update(Object.assign({}, derivePageState(snap.value, makeCopy(), catalogStore.getSnapshot()), {
+              pageStore.update(Object.assign({}, derivePageState(snap.value, makeCopy(), catalogStore.getSnapshot(), serviceStore.getSnapshot()), {
                 reloadNotice: pageStore.getSnapshot().reloadNotice === true,
               }));
             } else {
@@ -1562,6 +1937,135 @@
             catalogGeneration += 1; // retire any in-flight load
             catalogStore.update({ status: 'idle' });
             recompute();
+          }
+
+          // ── connected MCP services (ticket 05) ────────────────────────────
+          // The host half exposes two zero-argument Remote endpoints
+          // (index.js): opencodeSlim/snapshot and opencodeSlim/watch. The
+          // client half mounts its own gateway contribution — the same shape
+          // the shipped api-remotes aggregate feeds ctx.remote.$mount —
+          // using a hand-inlined createTypertRemoteInfo: the typert-protocol
+          // package ships no './client' export, so the browser-safe lazy
+          // assembly (lib/types/remote-info.js) is inlined here, reduced to
+          // what $mount reads (package + lazy descriptors index). Zero
+          // business parameters on both endpoints keeps the client-side
+          // strict-input check trivially satisfied. Everything is guarded: an
+          // environment without the face (fake-host tests, older hosts, mount
+          // failure) simply keeps the 未连接 button.
+          function createTypertRemoteInfo(spec) {
+            var index;
+            return {
+              get package() { return spec.package; },
+              get descriptors() { return resolve().descriptors; },
+              get methods() { return resolve().methods; },
+            };
+            function resolve() {
+              if (index !== undefined) return index;
+              var descriptors = [];
+              for (var endpoint in spec.methods) {
+                var definition = spec.methods[endpoint];
+                var slash = endpoint.indexOf('/');
+                descriptors.push(Object.assign({}, definition, {
+                  id: spec.package + '#' + endpoint,
+                  namespace: endpoint.slice(0, slash),
+                  method: endpoint.slice(slash + 1),
+                  parameters: definition.parameters.map(function (parameter) {
+                    return Object.assign({}, parameter, { wire: parameter.wire ?? parameter.name });
+                  }),
+                  result: definition.result,
+                }));
+              }
+              return (index = { descriptors: descriptors, methods: Object.create(null) });
+            }
+          }
+
+          var externalToolsInfo = createTypertRemoteInfo({
+            package: 'dsh-opencode-slim',
+            methods: {
+              'opencodeSlim/snapshot': {
+                service: 'opencodeSlim',
+                implementation: 'snapshot',
+                invocation: { kind: 'direct' },
+                parameters: [],
+                result: { mode: 'json' },
+              },
+              'opencodeSlim/watch': {
+                service: 'opencodeSlim',
+                implementation: 'watch',
+                mode: 'stream',
+                invocation: { kind: 'direct' },
+                parameters: [],
+                cancellation: { parameter: 'signal' },
+                result: { mode: 'json' },
+              },
+            },
+          });
+
+          var remoteFace = null; // set once the contribution is mounted
+          var serviceGeneration = 0;
+          var disposeExternalToolsRemote = null;
+
+          function applyServiceSnapshot(value) {
+            serviceStore.update({ status: 'ready', value: normalizeServiceSnapshot(value) });
+            recompute();
+          }
+
+          function loadServices() {
+            if (remoteFace === null) return;
+            var generation = ++serviceGeneration;
+            Promise.resolve().then(function () { return remoteFace.snapshot(); }).then(function (response) {
+              if (generation !== serviceGeneration) return;
+              if (response && response.ok === true && isPlainObject(response.value)) {
+                applyServiceSnapshot(response.value);
+              } else {
+                serviceStore.update({ status: 'error' });
+                recompute();
+              }
+            }, function () {
+              if (generation !== serviceGeneration) return;
+              serviceStore.update({ status: 'error' });
+              recompute();
+            });
+          }
+
+          function startServicesWatch() {
+            if (remoteFace === null) return;
+            var generation = ++serviceGeneration;
+            Promise.resolve().then(function () { return remoteFace.watch(); }).then(function (handle) {
+              if (generation !== serviceGeneration) return;
+              var iterate = typeof handle[Symbol.asyncIterator] === 'function'
+                ? handle[Symbol.asyncIterator]()
+                : handle;
+              if (iterate === null || typeof iterate.next !== 'function') return;
+              (function pump() {
+                Promise.resolve().then(function () { return iterate.next(); }).then(function (step) {
+                  if (generation !== serviceGeneration || !step || step.done) return;
+                  if (isPlainObject(step.value)) applyServiceSnapshot(step.value);
+                  pump();
+                }, function () {
+                  // Stream ended (connection reset / host gone): a new
+                  // connection/reset round restarts it.
+                });
+              })();
+            }, function () { /* mount or open failed — stay 未连接 */ });
+          }
+
+          function resetServices() {
+            serviceGeneration += 1; // retire any in-flight snapshot / stream
+            serviceStore.update({ status: 'idle' });
+            recompute();
+            loadServices();
+            startServicesWatch();
+          }
+
+          function mountExternalToolsRemote() {
+            if (ctx.remote == null || typeof ctx.remote.$mount !== 'function') return;
+            Promise.resolve().then(function () { return ctx.remote.$mount(externalToolsInfo); }).then(function (dispose) {
+              disposeExternalToolsRemote = typeof dispose === 'function' ? dispose : null;
+              remoteFace = ctx.remote.opencodeSlim ?? null;
+              loadServices();
+              startServicesWatch();
+            }, function () { /* gateway remote unavailable — stay 未连接 */ });
           }
 
           function perform(action) {
@@ -1606,6 +2110,9 @@
             },
             selectEffort: function (agent, effort) {
               perform({ type: 'selectEffort', agent: agent, effort: effort });
+            },
+            selectExternalTools: function (agent, value) {
+              perform({ type: 'selectExternalTools', agent: agent, value: value });
             },
           };
 
@@ -1659,11 +2166,16 @@
           }
           var disposeConnectionReset = ctx.on('connection/reset', function () {
             resetCatalog();
+            resetServices();
           });
           if (remoteSession !== null) loadCatalog();
           var disposeCatalog = catalogStore.subscribe(function () {
             recompute();
           });
+          var disposeServices = serviceStore.subscribe(function () {
+            recompute();
+          });
+          mountExternalToolsRemote();
 
           var disposeSlot = ctx.slots.inject('settings.section', function () {
             return ctx.slots.register({
@@ -1687,9 +2199,17 @@
             disposeForm();
             disposeLocale();
             disposeCatalog();
+            disposeServices();
             disposeConnectionReset();
             for (var i = 0; i < disposeCatalogEvents.length; i++) disposeCatalogEvents[i]();
             catalogGeneration += 1; // retire any in-flight catalog load
+            serviceGeneration += 1; // retire any in-flight service load / stream
+            if (disposeExternalToolsRemote !== null) {
+              var dispose = disposeExternalToolsRemote;
+              disposeExternalToolsRemote = null;
+              remoteFace = null;
+              dispose();
+            }
           };
         },
         __test: {
@@ -1730,6 +2250,18 @@
           modelAvailability: modelAvailability,
           effortTiers: effortTiers,
           derivePageState: derivePageState,
+          // External tools (ticket 05, parity-tested against config.js):
+          MCP_TOOL_PREFIX: MCP_TOOL_PREFIX,
+          QUERY_TOOL_PREFIXES: QUERY_TOOL_PREFIXES,
+          READ_ONLY_AGENT_IDS: READ_ONLY_AGENT_IDS,
+          isQueryToolName: isQueryToolName,
+          hasQueryTools: hasQueryTools,
+          normalizeServiceSnapshot: normalizeServiceSnapshot,
+          usableServiceNames: usableServiceNames,
+          externalToolsState: externalToolsState,
+          serviceRows: serviceRows,
+          toggleExternalService: toggleExternalService,
+          ExternalMenu: ExternalMenu,
         },
       };
     },
