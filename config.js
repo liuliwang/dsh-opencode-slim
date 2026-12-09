@@ -24,6 +24,9 @@ export const AGENT_IDS = ['explorer', 'oracle', 'designer', 'fixer', 'observer']
 
 export const FACTORY_SCHEME_ID = 'default';
 
+/** Max scheme-name length after trimming (spec B: 1–40 characters). */
+export const SCHEME_NAME_MAX = 40;
+
 export function isPlainObject(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -127,6 +130,61 @@ export function activeSchemeOf(config) {
   return config.schemes.find((scheme) => scheme.id === config.activeScheme) ?? null;
 }
 
+// ── scheme CRUD (ticket 03) ──────────────────────────────────────────────
+// Validation and the create / rename / delete / select rules of spec B as
+// pure functions. Reason codes are locale-neutral ('empty' | 'long' |
+// 'duplicate'); the client maps them to zh/en hint copy.
+
+/**
+ * Validate a user-entered scheme name against the stored schemes.
+ * Trimmed length must be 1–SCHEME_NAME_MAX; unique case-insensitively against
+ * every other scheme's stored (trimmed) name. `excludeId` leaves one scheme
+ * out of the duplicate check so a scheme may keep its own name on rename.
+ * Returns { ok: true, name } with the trimmed name, or
+ * { ok: false, reason: 'empty' | 'long' | 'duplicate' }.
+ */
+export function validateSchemeName(name, schemes, excludeId) {
+  if (typeof name !== 'string') return { ok: false, reason: 'empty' };
+  const trimmed = name.trim();
+  if (trimmed.length === 0) return { ok: false, reason: 'empty' };
+  if (trimmed.length > SCHEME_NAME_MAX) return { ok: false, reason: 'long' };
+  const lower = trimmed.toLowerCase();
+  const list = Array.isArray(schemes) ? schemes : [];
+  for (const scheme of list) {
+    if (!isPlainObject(scheme)) continue;
+    if (typeof scheme.id === 'string' && scheme.id === excludeId) continue;
+    if (typeof scheme.name === 'string' && scheme.name.trim().toLowerCase() === lower) {
+      return { ok: false, reason: 'duplicate' };
+    }
+  }
+  return { ok: true, name: trimmed };
+}
+
+/**
+ * The smallest unused 'scheme-N' id (N ≥ 1). Deliberately deterministic (no
+ * Math.random / Date.now) so the pure layer stays JSON-in / JSON-out and the
+ * parity test can compare both copies exactly.
+ */
+export function nextSchemeId(schemes) {
+  const taken = new Set(
+    (Array.isArray(schemes) ? schemes : [])
+      .map((scheme) => (isPlainObject(scheme) && typeof scheme.id === 'string' ? scheme.id : ''))
+      .filter((id) => id !== ''),
+  );
+  for (let n = 1; ; n++) {
+    const id = 'scheme-' + n;
+    if (!taken.has(id)) return id;
+  }
+}
+
+/** A brand-new scheme object: full deep copy of the source, new id and name. */
+export function createSchemeFrom(source, id, name) {
+  const scheme = cloneJson(isPlainObject(source) ? source : {});
+  scheme.id = id;
+  scheme.name = name;
+  return scheme;
+}
+
 /**
  * Apply one user action to a (possibly unnormalized) config.
  * Returns the full next config, or null when the action is invalid.
@@ -151,6 +209,42 @@ export function applyAction(config, action) {
     };
     return next;
   }
+  if (action.type === 'selectScheme') {
+    if (typeof action.id !== 'string' || !next.schemes.some((scheme) => scheme.id === action.id)) return null;
+    next.activeScheme = action.id;
+    return next;
+  }
+  if (action.type === 'createScheme') {
+    const verdict = validateSchemeName(action.name, next.schemes);
+    if (!verdict.ok) return null;
+    const source = activeSchemeOf(next);
+    if (source === null) return null;
+    // Full independent copy of the current scheme, appended in creation order,
+    // and the new scheme becomes active (spec B: 新建方案).
+    next.schemes.push(createSchemeFrom(source, nextSchemeId(next.schemes), verdict.name));
+    next.activeScheme = next.schemes[next.schemes.length - 1].id;
+    return next;
+  }
+  if (action.type === 'renameScheme') {
+    if (typeof action.id !== 'string') return null;
+    const scheme = next.schemes.find((entry) => entry.id === action.id);
+    if (scheme === undefined || scheme.id === FACTORY_SCHEME_ID) return null; // factory: no rename
+    const verdict = validateSchemeName(action.name, next.schemes, scheme.id);
+    if (!verdict.ok) return null;
+    const index = next.schemes.indexOf(scheme);
+    next.schemes[index] = { ...cloneJson(scheme), name: verdict.name };
+    return next;
+  }
+  if (action.type === 'deleteScheme') {
+    if (typeof action.id !== 'string' || action.id === FACTORY_SCHEME_ID) return null; // factory: no delete
+    const index = next.schemes.findIndex((entry) => entry.id === action.id);
+    if (index === -1) return null;
+    next.schemes.splice(index, 1);
+    // Deleting the current scheme falls back to 默认; deleting any other
+    // scheme leaves the selection untouched (spec B).
+    if (next.activeScheme === action.id) next.activeScheme = FACTORY_SCHEME_ID;
+    return next;
+  }
   return null;
 }
 
@@ -167,5 +261,18 @@ export function planWrite(config, action) {
   if (action.type === 'toggleMaster') {
     return [{ op: 'set', path: ['enabled'], value: next.enabled }];
   }
+  if (action.type === 'selectScheme') {
+    return [{ op: 'set', path: ['activeScheme'], value: next.activeScheme }];
+  }
+  if (action.type === 'createScheme' || action.type === 'deleteScheme') {
+    // One versioned write (one revision) covering both changed fields: the
+    // schemes list plus the selection (create always switches; delete falls
+    // back to 默认 only when the current scheme was removed).
+    return [
+      { op: 'set', path: ['schemes'], value: next.schemes },
+      { op: 'set', path: ['activeScheme'], value: next.activeScheme },
+    ];
+  }
+  // toggleSpecialist and renameScheme only touch the schemes subtree.
   return [{ op: 'set', path: ['schemes'], value: next.schemes }];
 }
