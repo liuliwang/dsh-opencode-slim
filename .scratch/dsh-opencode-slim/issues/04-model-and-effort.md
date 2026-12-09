@@ -4,7 +4,7 @@
 
 **Blocked by:** 02（设置页分区、总开关与配置层）
 
-**Status:** claimed (lead → implementer-04, 2026-12-09；串行波次，基于 03 之后)
+**Status:** done (implemented by implementer-04, merged to integration/slim @fa658c2, lead 2026-12-09；192 tests green (全仓)；视觉人工验收延至 ticket 09)
 
 - [x] 模型下拉：第一项「跟随主会话」（英文 "Follow main session"），其后是按供应商分组的模型，当前选中项有标记；选项来自会话的模型目录。
 - [x] 选择具体模型，写入「供应商 + 模型」一对值；选择「跟随主会话」，写入 `inherit`。
