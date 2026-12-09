@@ -4,7 +4,7 @@
 
 **Blocked by:** 02（设置页分区、总开关与配置层）
 
-**Status:** claimed (lead → implementer-03, 2026-12-09；与 06 并行波次)
+**Status:** done (implemented by implementer-03, merged to integration/slim @504fb01, lead 2026-12-09；150 tests green (全仓)；真实安装验收延至 ticket 09)
 
 - [x] 方案下拉列出全部方案，「默认」排第一；选中即写入 `activeScheme`，页面各处显示所选方案的值；重启 DSH 后保持。
 - [x] 「新建」：以当前方案的完整副本创建新方案并弹出命名框；名字合法（去掉首尾空格后 1–40 个字符，不与现有方案重名，比较时不区分大小写）才创建并切换过去；不合法时在输入框旁提示，不写入。
