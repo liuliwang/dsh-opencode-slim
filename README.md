@@ -8,9 +8,9 @@ Canonical terminology lives in [GLOSSARY.md](./GLOSSARY.md). Upstream lineage an
 
 **Ticket 06 — agent delegation (implemented on this branch).** The host half now owns the delegation surface:
 
-- `specialists.js` — the five-specialist catalog (侦察员/顾问/设计师/修复师/观察员), read-only flags, self-contained duty sentences, and the per-specialist system prompt builder.
-- `delegation.js` — parent-less detection, parent-surface attachment (the `slim_delegate` tool + a compact `slim:delegation` routing section), spawn bookkeeping (pending-child ledger, per-parent taken names with `-2` retry suffixes), and the child-side journal-note requirement (「必须在回信前先记录 journal 笔记」).
-- The `slim_delegate` tool compiles its `agent` enum from the enabled specialists at attach time (`oneOf` of const branches; a single enabled specialist flattens to a one-entry enum), and re-reads the live config on every call, so a specialist disabled mid-session is rejected with an actionable message. Model and effort always inherit the parent session — ticket 06 scope.
+- `specialists.js` — the five-specialist catalog (侦察/顾问/设计/修复/观察), read-only flags, self-contained duty sentences, and the per-specialist system prompt builder.
+- `delegation.js` — parent-less detection, parent-surface attachment (the `slim_delegate` tool + a compact `slim:delegation` routing section), and spawn bookkeeping (pending-child ledger, per-parent taken names with `-2` retry suffixes).
+- The `slim_delegate` tool compiles its `agent` enum from the enabled specialists at attach time (`oneOf` of const branches; a single enabled specialist flattens to a one-entry enum), and re-reads the live config on every call, so a specialist disabled mid-session is rejected with an actionable message. Model and effort come from the per-specialist assignment (ticket 07): an explicit provider/model is passed to the spawn, `inherit` keeps the parent session's values, and unset agents fall back to the scheme's `inherit`/`default` defaults.
 - 91 tests green via `npm test`.
 
 **Ticket 02 — settings section (implemented on this branch).** The plugin now has its full configuration layer and the 「智能体委派」 settings section:
@@ -53,7 +53,9 @@ What a lead session gets:
 
 - **Routing section** (`slim:delegation`): a compact list of enabled specialists with their duties and read-only/write markers, kept well under ~300 tokens.
 - **`slim_delegate` tool**: `agent` (pick from the enabled enum), `task` (self-contained: goal, scope, paths, expected return; pass full file paths for image/PDF analysis), and optional `cwd`. The child runs in a fresh context with the specialist's system prompt and reports back to the parent as a completion notice — the tool returns a receipt immediately.
-- **Child rules**: read-only specialists (explorer/oracle/observer) must not modify files; designer/fixer may. Children named after an already-taken specialist get a `-2` suffix. Every child must record a journal note before replying.
+- **Child rules**: read-only specialists (explorer/oracle/observer) must not modify files; designer/fixer may. Children named after an already-taken specialist get a `-2` suffix.
+
+Toggling the master switch off (or disabling every specialist) **mid-session** removes `slim_delegate` from live lead sessions on the next volatile-config write, and toggling it back on restores the tool in the same session — no restart needed. The child rules never change; the host `execute` re-read still rejects disabled specialists even if a stale tool reference survives.
 
 Configure per-agent model/effort and the active scheme in the 「智能体委派」 settings section (ticket 02).
 

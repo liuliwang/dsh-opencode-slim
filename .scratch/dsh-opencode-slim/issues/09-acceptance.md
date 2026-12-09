@@ -18,3 +18,4 @@
 
 - 这张 ticket 以整体验收为主。其中「在真实会话里委派」「看真实界面」需要用户一起看：实现者先把每条用户故事的操作步骤和预期结果列成清单，再请用户确认。
 - 需要用户点头的人工验收集中在这里做一次；各 ticket 自带的人工过目（见 spec「Testing Decisions」）仍按 ticket 进行。
+- 2026-12-09（fix-review）mid-session master-off 可行性核查结论：**宿主工具 DSL 支持在会话中途移除工具，无需等重启**。证据（只读探查当前安装 `app.asar\dsh`）：`@deepseek-ai/dsh-tools` `lib/index.js:431-444` 的 `register()` 契约明确返回「the exact disposer that unregisters the tool」，且按智能体自身作用域注册；`@deepseek-ai/dsh-scope` `lib/index.js:21-38` 的 `NamedEntries.insert` 撤销是幂等的 `data.delete(name)`，直接作用于活动作用域；`dsh-tools` `lib/index.js:480-497` 的工具解析逐次遍历 `layer.tools.entries()`（无会话启动快照），故移除从智能体下一轮对话生效。宿主已有同类事件面：`loader/volatile-update`（`index.js:174-177` 已订阅它刷新外部工具面板，设置字段为 `.volatile()`）。因此 `delegation.js` 现在订阅该事件做同步：master 关（或所有专家停用）即从存活的 lead 会话摘除 `slim_delegate`，重新打开则原作用域内恢复；不再保留旧的「已建会话保留工具、调用时报错」降级行为，`README` 用法一节已同步更新。

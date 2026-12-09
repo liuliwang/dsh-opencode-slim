@@ -6,9 +6,12 @@
 //      routing prompt section — but only while the plugin master is on, at
 //      least one specialist is enabled, and the host's `spawn` subagent
 //      provider is registered. The section's text function re-reads the live
-//      config on every assembly, so toggling specialists or the master
-//      degrades gracefully within the same session (the tool then rejects
-//      disabled specialists; the section contributes nothing).
+//      config on every assembly, and a `loader/volatile-update` sync detaches
+//      the tool itself from sessions that already carry it when delegation
+//      stops being live mid-session (restoring it when it goes live again):
+//      toggling specialists or the master applies within the same session.
+//      The tool's `execute` still re-reads the live config as a second gate,
+//      rejecting disabled specialists with an actionable message.
 //
 //   2. Children the plugin itself spawned (matched by pre-reserved child ids)
 //      get exactly one thing plus, for the read-only specialists (侦察/顾问/
@@ -20,10 +23,11 @@
 // Design notes (decided in the ticket):
 //
 //   * Registration topology happens at agent creation — the `agent/created`
-//     listener is the only seam. A main session that already existed before
-//     the plugin loads (or before the master is switched on) picks the tool up
-//     on its NEXT session creation, not retroactively; within an existing
-//     session only the graceful-degradation behavior above applies.
+//     listener is the only seam for attaching a NEW surface. A main session
+//     that already existed before the plugin loads (or before the master is
+//     switched on) picks the tool up on its NEXT session creation, not
+//     retroactively; within an existing session the surface tracks the live
+//     config through the volatile-update sync (tool removal/restore above).
 //   * Child ids are globally unique (`slim-<uuid>`) because the host rejects
 //     a child id that matches any resident agent, session, or persisted
 //     history entry (SubagentError DUPLICATE_CHILD).
@@ -85,6 +89,28 @@ const NAME_ATTEMPT_LIMIT = 99;
 
 /**
  * Read the live config as the plain snapshot the pure layer expects, then
+ * return the normalized active scheme (or null when there is none — a
+ * disabled master switch or a config with no schemes). Shared prologue of
+ * enabledSpecialists and specialistAssignment.
+ *
+ * @param {{ enabled: {get(): boolean}, activeScheme: {get(): string}, schemes: {get(): unknown} } | undefined} config
+ * @returns {object | null} The normalized active scheme, or null when none.
+ */
+function liveActiveScheme(config) {
+  if (config === undefined) return null;
+  // Normalize first: a user-written scheme may omit specialist entries, and
+  // the pure layer's contract is that missing entries mean factory defaults.
+  return activeSchemeOf(
+    normalizeConfig({
+      enabled: config.enabled.get(),
+      activeScheme: config.activeScheme.get(),
+      schemes: config.schemes.get(),
+    }),
+  );
+}
+
+/**
+ * Read the live config as the plain snapshot the pure layer expects, then
  * return the enabled specialists of the active scheme, in AGENT_IDS order.
  * Unknown specialist ids in a scheme are ignored.
  *
@@ -92,15 +118,7 @@ const NAME_ATTEMPT_LIMIT = 99;
  * @returns {Array<{code: string, name: string, readOnly: boolean, duty: string}>}
  */
 export function enabledSpecialists(config) {
-  if (config === undefined) return [];
-  const snapshot = {
-    enabled: config.enabled.get(),
-    activeScheme: config.activeScheme.get(),
-    schemes: config.schemes.get(),
-  };
-  // Normalize first: a user-written scheme may omit specialist entries, and
-  // the pure layer's contract is that missing entries mean factory defaults.
-  const scheme = activeSchemeOf(normalizeConfig(snapshot));
+  const scheme = liveActiveScheme(config);
   return AGENT_IDS.filter((id) => scheme?.specialists?.[id]?.enabled === true).map(
     (id) => SPECIALISTS[id],
   );
@@ -115,13 +133,7 @@ export function enabledSpecialists(config) {
  * hand-edited scheme can never leak a broken route into the spawn spec.
  */
 export function specialistAssignment(config, code) {
-  if (config === undefined) return undefined;
-  const snapshot = {
-    enabled: config.enabled.get(),
-    activeScheme: config.activeScheme.get(),
-    schemes: config.schemes.get(),
-  };
-  const scheme = activeSchemeOf(normalizeConfig(snapshot));
+  const scheme = liveActiveScheme(config);
   const raw = scheme?.specialists?.[code];
   return raw === undefined ? undefined : normalizeAssignment(raw);
 }
@@ -452,14 +464,50 @@ export function createDelegateTool({ config, delegation, liveNow, getLlm }) {
  * `slim_delegate` tool plus the routing prompt section. Both registrations
  * die with the agent's scope. The section text re-reads the live config on
  * every assembly, so mid-session toggles degrade gracefully.
+ *
+ * Returns `{ removeTool, restoreTool }` so wireDelegation can also detach the
+ * tool mid-session when delegation stops being live (master off or every
+ * specialist disabled): the host tools DSL supports unregistering from a live
+ * scope — `ctx.tools.register` returns "the exact disposer that unregisters
+ * the tool" (@deepseek-ai/dsh-tools lib/index.js:431-444), the disposer
+ * deletes from the live per-scope registry (dsh-scope NamedEntries.insert,
+ * dsh-scope lib/index.js:27-38), and tool resolution iterates those live
+ * entries on every request (dsh-tools lib/index.js:480-497), so the removal
+ * applies from the agent's next turn. `restoreTool` re-registers the same
+ * tool object when delegation goes live again; its `agent` enum still
+ * reflects attach-time state, but `execute` re-reads the live config, so a
+ * specialist disabled meanwhile is rejected with the clean error.
+ * `onGone` fires once from the scope-death cleanup so the caller can drop the
+ * surface from its ledger.
  */
-function attachParentSurface(agent, config, delegation, liveNow, getLlm) {
+function attachParentSurface(agent, config, delegation, liveNow, getLlm, onGone) {
   const tool = createDelegateTool({ config, delegation, liveNow, getLlm });
   // Sections register through the agent scope's own SystemPrompt service
   // (scoped registration; the service resolves orders centrally).
   const systemPrompt = agent.ctx.systemPrompt;
+  let unregisterTool;
+  let removed = false;
+  const removeTool = () => {
+    if (removed) return;
+    removed = true;
+    try {
+      unregisterTool?.();
+    } catch {
+      /* degrade: the scope may be tearing down; the cleanup below is a no-op */
+    }
+  };
+  const restoreTool = () => {
+    if (!removed) return;
+    try {
+      unregisterTool = agent.ctx.tools.register(tool);
+      removed = false;
+    } catch {
+      /* degrade: a dying scope cannot take registrations; the next sync no-ops */
+    }
+  };
   agent.ctx.effect(() => {
-    const unregisterTool = agent.ctx.tools.register(tool);
+    removed = false;
+    unregisterTool = agent.ctx.tools.register(tool);
     const unregisterSection =
       typeof systemPrompt?.section === 'function'
         ? systemPrompt.section({
@@ -477,9 +525,11 @@ function attachParentSurface(agent, config, delegation, liveNow, getLlm) {
         : undefined;
     return () => {
       unregisterSection?.();
-      unregisterTool?.();
+      removeTool();
+      onGone?.();
     };
   });
+  return { removeTool, restoreTool };
 }
 
 /**
@@ -546,8 +596,8 @@ function mcpServiceOf(name) {
 /**
  * The read-only allow list for one specialist child (spec F): builtin
  * read-only candidates that exist in the registry right now, plus the
- * query-class tools (the `list`/`get`/`search`/… prefixes of
- * config.QUERY_TOOL_PREFIXES)
+ * query-class tools (matching config.QUERY_TOOL_PREFIXES, e.g. `get_`/
+ * `list_`/`search_`, against the `mcp__<service>__<tool>` tool part)
  * of the services the assignment allows, plus every tool of an
  * always-query-class service (config.ALWAYS_QUERY_SERVICES). `externalTools`
  * is the assignment's stored value; anything malformed degrades to 'all'
@@ -628,6 +678,10 @@ export function wireDelegation(ctx, config) {
 
   const pendingChildren = new Map(); // childId -> { code, externalTools }
   const namesByParent = new Map(); // parent agent id -> Set<child name>
+  const parentSurfaces = new Map(); // parent agent id -> { removeTool, restoreTool }
+  // Last known live-state the surfaces were synced to; null until the first
+  // sync runs, so the first volatile-update always reconciles.
+  let surfacesLive = null;
   const delegation = {
     reserveChild(childId, code, externalTools) {
       pendingChildren.set(childId, { code, externalTools });
@@ -669,6 +723,26 @@ export function wireDelegation(ctx, config) {
   const startListening = () => {
     if (!canListen || listening) return;
     listening = true;
+    // Mid-session master-off (or every specialist disabled) removes the
+    // `slim_delegate` tool from sessions that already carry it: the loader
+    // fires `loader/volatile-update` on every volatile write (shipping
+    // precedent: index.js subscribes the same event for the external-tools
+    // face), and the tools DSL unregisters from live scopes (see
+    // attachParentSurface). Master-on restores the tool on the same sessions.
+    const syncParentSurfaces = () => {
+      let live;
+      try {
+        live = delegationLive(config, subagents);
+      } catch {
+        return;
+      }
+      if (live === surfacesLive) return;
+      surfacesLive = live;
+      for (const surface of parentSurfaces.values()) {
+        if (live) surface.restoreTool();
+        else surface.removeTool();
+      }
+    };
     ctx.effect(() => {
       const off = ctx.on('agent/created', ({ agent }) => {
         // Plugin-spawned child: the specialist role prompt, and for read-only
@@ -686,11 +760,21 @@ export function wireDelegation(ctx, config) {
         if (!isParentless(agent)) return;
         // Main session: surface the tool + routing while delegation is live.
         if (!liveNow()) return;
-        attachParentSurface(agent, config, delegation, liveNow, getLlm);
+        const surface = attachParentSurface(agent, config, delegation, liveNow, getLlm, () => {
+          parentSurfaces.delete(agent.id);
+        });
+        parentSurfaces.set(agent.id, surface);
       });
+      // Volatile config writes reach the root context; listeners there fire
+      // regardless of which fiber did the emitting (ctx.root ?? ctx keeps the
+      // minimal fake hosts of the tests working).
+      const root = ctx.root ?? ctx;
+      const offUpdate =
+        typeof root?.on === 'function' ? root.on('loader/volatile-update', syncParentSurfaces) : undefined;
       return () => {
         listening = false;
         off?.();
+        offUpdate?.();
       };
     });
   };
