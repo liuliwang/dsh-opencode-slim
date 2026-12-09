@@ -1,0 +1,266 @@
+// A-layer tests for the pure configuration layer (ticket 02):
+// defaults, read-time normalization, action validation, and write planning.
+// config.js is the host copy; the identical logic inside client.js is compared
+// against it in parity.test.js.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  AGENT_IDS,
+  FACTORY_SCHEME_ID,
+  isPlainObject,
+  cloneJson,
+  defaultAssignment,
+  factoryScheme,
+  defaultConfig,
+  normalizeAssignment,
+  isModelRef,
+  normalizeConfig,
+  activeSchemeOf,
+  applyAction,
+  planWrite,
+} from '../config.js';
+
+test('AGENT_IDS is the fixed directory in display order', () => {
+  assert.deepEqual(AGENT_IDS, ['explorer', 'oracle', 'designer', 'fixer', 'observer']);
+});
+
+test('defaultAssignment matches spec B exactly', () => {
+  assert.deepEqual(defaultAssignment(), {
+    enabled: true,
+    model: 'inherit',
+    effort: 'default',
+    externalTools: 'all',
+  });
+});
+
+test('factoryScheme: id "default", no name, five enabled specialists on inherit', () => {
+  const scheme = factoryScheme();
+  assert.equal(scheme.id, FACTORY_SCHEME_ID);
+  assert.equal(scheme.name, '');
+  assert.deepEqual(Object.keys(scheme.specialists), AGENT_IDS);
+  for (const agent of AGENT_IDS) {
+    assert.deepEqual(scheme.specialists[agent], defaultAssignment());
+  }
+  // Mutating the returned scheme must not corrupt the next factoryScheme().
+  scheme.specialists.explorer.enabled = false;
+  assert.equal(factoryScheme().specialists.explorer.enabled, true);
+});
+
+test('defaultConfig: master on, factory scheme selected, exactly one scheme', () => {
+  const config = defaultConfig();
+  assert.deepEqual(config, {
+    enabled: true,
+    activeScheme: FACTORY_SCHEME_ID,
+    schemes: [factoryScheme()],
+  });
+});
+
+test('normalizeAssignment repairs every invalid field to schema-valid shape', () => {
+  assert.deepEqual(
+    normalizeAssignment({ enabled: 'yes', model: { provider: 1 }, effort: 42, externalTools: 5 }),
+    defaultAssignment(),
+  );
+  assert.deepEqual(normalizeAssignment(undefined), defaultAssignment());
+  assert.deepEqual(normalizeAssignment('garbage'), defaultAssignment());
+  // Model refs survive (cloned, never shared with the input); invalid ones fall back to inherit.
+  const ref = { provider: 'openai', model: 'gpt-5' };
+  const normalized = normalizeAssignment({ model: ref });
+  assert.deepEqual(normalized.model, ref);
+  assert.notEqual(normalized.model, ref, 'the output is a copy, never the input object');
+  assert.equal(normalizeAssignment({ model: { provider: 'openai' } }).model, 'inherit');
+  // A tool list survives; a list with non-string members falls back to all.
+  assert.deepEqual(normalizeAssignment({ externalTools: ['github', 'fetch'] }).externalTools, ['github', 'fetch']);
+  assert.equal(normalizeAssignment({ externalTools: ['github', 3] }).externalTools, 'all');
+  assert.deepEqual(normalizeAssignment({ externalTools: [] }).externalTools, [], 'an empty list is kept (a copy)');
+  // Unknown fields are preserved (spec: 未知字段保留不动).
+  assert.equal(normalizeAssignment({ note: 'keep me', enabled: true }).note, 'keep me');
+  // The input is never mutated.
+  const input = { enabled: false, model: 'nope' };
+  const snapshot = cloneJson(input);
+  normalizeAssignment(input);
+  assert.deepEqual(input, snapshot);
+});
+
+test('normalizeConfig repairs garbage into the canonical default', () => {
+  for (const raw of [undefined, null, 42, 'x', [], true]) {
+    assert.deepEqual(normalizeConfig(raw), defaultConfig());
+  }
+});
+
+test('normalizeConfig backfills missing specialist entries and repairs corrupted ones', () => {
+  const config = normalizeConfig({
+    schemes: [
+      {
+        id: 'x',
+        name: 'N',
+        specialists: {
+          explorer: { enabled: false },
+          // oracle missing entirely
+          designer: { model: { provider: 'p', model: 'm' } },
+          fixer: 'not-an-object',
+        },
+      },
+    ],
+    activeScheme: 'x',
+  });
+  assert.equal(config.schemes.length, 2); // factory re-created at the front
+  const x = config.schemes.find((scheme) => scheme.id === 'x');
+  assert.equal(x.specialists.explorer.enabled, false);
+  assert.equal(x.specialists.explorer.model, 'inherit');
+  assert.deepEqual(x.specialists.oracle, defaultAssignment());
+  assert.deepEqual(x.specialists.designer.model, { provider: 'p', model: 'm' });
+  assert.deepEqual(x.specialists.fixer, defaultAssignment());
+  assert.deepEqual(x.specialists.observer, defaultAssignment());
+});
+
+test('normalizeConfig keeps unknown fields, unknown specialists, and dedupes ids', () => {
+  const config = normalizeConfig({
+    schemes: [
+      { id: 'a', futureField: 'kept', specialists: { explorer: { enabled: false, extra: 1 }, mystery: { x: 1 }, junk: 3 } },
+      { id: 'a', name: 'duplicate dropped' },
+      { id: 'b', specialists: { notanagent: 'scalar-dropped', valid: { enabled: true } } },
+    ],
+    activeScheme: 'a',
+  });
+  // The factory scheme is ensured even when the user never mentions it,
+  // and a user scheme reusing the factory id merges into it (first one wins).
+  assert.deepEqual(config.schemes.map((scheme) => scheme.id), [FACTORY_SCHEME_ID, 'a', 'b']);
+  const a = config.schemes.find((scheme) => scheme.id === 'a');
+  const b = config.schemes.find((scheme) => scheme.id === 'b');
+  assert.equal(a.futureField, 'kept');
+  assert.equal(a.specialists.explorer.extra, 1);
+  assert.equal(a.specialists.mystery.x, 1);
+  assert.equal('junk' in a.specialists, false);
+  assert.equal(b.specialists.notanagent, undefined);
+  // Unknown specialists are preserved verbatim (unknown fields stay untouched).
+  assert.deepEqual(b.specialists.valid, { enabled: true });
+});
+
+test('normalizeConfig re-creates the factory scheme at the front when gone', () => {
+  const config = normalizeConfig({ schemes: [{ id: 'only' }], activeScheme: 'only' });
+  assert.deepEqual(config.schemes.map((scheme) => scheme.id), [FACTORY_SCHEME_ID, 'only']);
+  assert.equal(config.activeScheme, 'only');
+});
+
+test('normalizeConfig falls back to "default" when activeScheme dangles', () => {
+  const config = normalizeConfig({ schemes: [{ id: 'real' }], activeScheme: 'ghost' });
+  assert.equal(config.activeScheme, FACTORY_SCHEME_ID);
+  assert.equal(activeSchemeOf(config).id, FACTORY_SCHEME_ID);
+});
+
+test('normalizeConfig never mutates its input', () => {
+  const raw = { enabled: false, activeScheme: 'zz', schemes: [{ id: 'zz', specialists: { explorer: { enabled: false } } }] };
+  const snapshot = cloneJson(raw);
+  normalizeConfig(raw);
+  assert.deepEqual(raw, snapshot);
+});
+
+test('applyAction rejects invalid actions and never mutates the input config', () => {
+  const config = defaultConfig();
+  const snapshot = cloneJson(config);
+  assert.equal(applyAction(config, null), null);
+  assert.equal(applyAction(config, {}), null);
+  assert.equal(applyAction(config, { type: 'toggleMaster' }), null);
+  assert.equal(applyAction(config, { type: 'toggleMaster', value: 'off' }), null);
+  assert.equal(applyAction(config, { type: 'toggleSpecialist', agent: 'explorer' }), null);
+  assert.equal(applyAction(config, { type: 'toggleSpecialist', agent: 'chief', value: true }), null);
+  assert.equal(applyAction(config, { type: 'toggleSpecialist', agent: 'explorer', value: 1 }), null);
+  assert.equal(applyAction(config, { type: 'deleteScheme' }), null);
+  assert.deepEqual(config, snapshot);
+});
+
+test('applyAction toggleMaster flips only the master switch', () => {
+  const next = applyAction(defaultConfig(), { type: 'toggleMaster', value: false });
+  assert.equal(next.enabled, false);
+  // Everything else untouched: settings are kept while disabled.
+  assert.equal(next.activeScheme, FACTORY_SCHEME_ID);
+  assert.deepEqual(next.schemes, defaultConfig().schemes);
+  assert.equal(applyAction(next, { type: 'toggleMaster', value: true }).enabled, true);
+});
+
+test('applyAction toggleSpecialist flips one agent and repairs a corrupted assignment', () => {
+  const corrupted = {
+    enabled: true,
+    activeScheme: FACTORY_SCHEME_ID,
+    schemes: [{ id: FACTORY_SCHEME_ID, specialists: { explorer: { enabled: true, model: 'bogus', effort: null } } }],
+  };
+  const next = applyAction(corrupted, { type: 'toggleSpecialist', agent: 'explorer', value: false });
+  const explorer = activeSchemeOf(next).specialists.explorer;
+  assert.equal(explorer.enabled, false);
+  // The corrupted assignment was repaired so the written value is schema-valid.
+  assert.deepEqual(explorer, { ...defaultAssignment(), enabled: false });
+  assert.deepEqual(activeSchemeOf(next).specialists.oracle, defaultAssignment());
+});
+
+test('applyAction toggleSpecialist works on a non-factory scheme and keeps others', () => {
+  const config = normalizeConfig({
+    schemes: [{ id: 'cheap', specialists: { oracle: { enabled: false } } }],
+    activeScheme: 'cheap',
+  });
+  const next = applyAction(config, { type: 'toggleSpecialist', agent: 'oracle', value: true });
+  assert.equal(activeSchemeOf(next).specialists.oracle.enabled, true);
+  assert.equal(next.schemes.length, 2, 'factory scheme still present');
+});
+
+test('planWrite maps actions to whole-volatile-field writes with a version fence', () => {
+  const config = defaultConfig();
+
+  const master = planWrite(config, { type: 'toggleMaster', value: false });
+  assert.deepEqual(master, [{ op: 'set', path: ['enabled'], value: false }]);
+
+  const specialist = planWrite(config, { type: 'toggleSpecialist', agent: 'fixer', value: false });
+  assert.equal(specialist.length, 1);
+  assert.equal(specialist[0].op, 'set');
+  assert.deepEqual(specialist[0].path, ['schemes']);
+  const schemes = specialist[0].value;
+  assert.equal(schemes[0].specialists.fixer.enabled, false);
+
+  // Every invalid action plans nothing.
+  assert.equal(planWrite(config, { type: 'toggleSpecialist', agent: 'ghost', value: true }), null);
+});
+
+test('planned writes round-trip: apply them to a stored config, re-read stays stable', () => {
+  // Simulates the store: ops apply by path onto the stored value object.
+  let stored = defaultConfig();
+  const applyOps = (ops) => {
+    for (const { path, value } of ops) {
+      let target = stored;
+      for (const key of path.slice(0, -1)) target = target[key];
+      target[path[path.length - 1]] = cloneJson(value);
+    }
+  };
+
+  applyOps(planWrite(stored, { type: 'toggleSpecialist', agent: 'explorer', value: false }));
+  applyOps(planWrite(stored, { type: 'toggleMaster', value: false }));
+  applyOps(planWrite(stored, { type: 'toggleSpecialist', agent: 'designer', value: false }));
+
+  const reread = normalizeConfig(stored);
+  assert.equal(reread.enabled, false);
+  const scheme = activeSchemeOf(reread);
+  assert.equal(scheme.specialists.explorer.enabled, false);
+  assert.equal(scheme.specialists.designer.enabled, false);
+  assert.equal(scheme.specialists.oracle.enabled, true, 'untouched agent keeps its setting');
+});
+
+test('isModelRef accepts only { provider: string, model: string }', () => {
+  assert.equal(isModelRef({ provider: 'a', model: 'b' }), true);
+  assert.equal(isModelRef({ provider: 'a' }), false);
+  assert.equal(isModelRef({ provider: 1, model: 'b' }), false);
+  assert.equal(isModelRef('inherit'), false);
+  assert.equal(isModelRef(null), false);
+  assert.equal(isModelRef([]), false);
+});
+
+test('small pure helpers behave', () => {
+  assert.equal(isPlainObject({}), true);
+  assert.equal(isPlainObject([]), false);
+  assert.equal(isPlainObject(null), false);
+  assert.equal(isPlainObject('x'), false);
+  const value = { a: { b: [1] } };
+  const copy = cloneJson(value);
+  assert.deepEqual(copy, value);
+  assert.notEqual(copy, value);
+  assert.notEqual(copy.a, value.a);
+});
