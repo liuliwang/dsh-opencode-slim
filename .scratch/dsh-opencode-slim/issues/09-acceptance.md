@@ -4,7 +4,7 @@
 
 **Blocked by:** 其余全部 ticket（02–08）
 
-**Status:** claimed (lead → lead, 2026-12-09；等 code-review 完成后执行：安装 + 重启清单)
+**Status:** in acceptance (lead, 2026-12-09；v0.1.0 已装进当前 profile（junction → D:\BaiduSyncdisk\AI works\dsh-opencode-slim），restart-required；重启后的人工走查见 Comments 清单)
 
 - [ ] spec「User Stories」的 12 条在 Desktop 里逐条走通，每条写明操作步骤和结果，记录附在本 ticket 的评论里。
 - [ ] 中文和英文界面各完整看一遍设置页：文案齐全、没有漏翻、与宿主页面风格协调。
@@ -19,3 +19,18 @@
 - 这张 ticket 以整体验收为主。其中「在真实会话里委派」「看真实界面」需要用户一起看：实现者先把每条用户故事的操作步骤和预期结果列成清单，再请用户确认。
 - 需要用户点头的人工验收集中在这里做一次；各 ticket 自带的人工过目（见 spec「Testing Decisions」）仍按 ticket 进行。
 - 2026-12-09（fix-review）mid-session master-off 可行性核查结论：**宿主工具 DSL 支持在会话中途移除工具，无需等重启**。证据（只读探查当前安装 `app.asar\dsh`）：`@deepseek-ai/dsh-tools` `lib/index.js:431-444` 的 `register()` 契约明确返回「the exact disposer that unregisters the tool」，且按智能体自身作用域注册；`@deepseek-ai/dsh-scope` `lib/index.js:21-38` 的 `NamedEntries.insert` 撤销是幂等的 `data.delete(name)`，直接作用于活动作用域；`dsh-tools` `lib/index.js:480-497` 的工具解析逐次遍历 `layer.tools.entries()`（无会话启动快照），故移除从智能体下一轮对话生效。宿主已有同类事件面：`loader/volatile-update`（`index.js:174-177` 已订阅它刷新外部工具面板，设置字段为 `.volatile()`）。因此 `delegation.js` 现在订阅该事件做同步：master 关（或所有专家停用）即从存活的 lead 会话摘除 `slim_delegate`，重新打开则原作用域内恢复；不再保留旧的「已建会话保留工具、调用时报错」降级行为，`README` 用法一节已同步更新。
+- 2026-12-09（lead，发布）：code-review（双轴）→ 8 项发现全部修复（fix-review 波，253/253）；README 重写为 0.1.0 终稿；版本 0.1.0 + tag v0.1.0 @e3f04b1；remove_bundle（旧 02 worktree junction）→ install_bundle 自 D: 集成检出，`+ dsh-opencode-slim 0.1.0`，enabled，restart-required。免构建直装与运行时零依赖复核成立。全部实现 worktree 已清理（分支保留）。
+
+**重启后人工走查清单（12 条用户故事，每条步骤 → 预期）：**
+1. 每智能体选模型/强度：设置 → 智能体委派 → 侦察行模型下拉按供应商分组 → 预期：选具体模型后推理强度出现该模型档位。
+2. 默认跟随：全新装好不动设置 → 预期：五行模型均显示「跟随主会话」、强度锁定「跟随」。
+3. 多方案切换：方案行新建「省钱」（复制当前）→ 改侦察为便宜模型 → 切回「默认」→ 预期：设置互不影响、即时保存。
+4. 总开关即关即生效：关总开关 → 预期：当前主会话下一轮 `slim_delegate` 消失、路由说明清空；重开原会话恢复。
+5. 只读不可写：派侦察「把 X 文件删了」→ 预期：其工具里无写/执行类，任务无法完成破坏。
+6. 主智能体不受影响：未装插件的用法照常 → 预期：人设与工具不变。
+7. 不可用回退：给顾问选一个已下线模型并委派 → 预期：下拉标红+行下提示；委派成功但回执写明改用主会话模型。
+8. 工具选项自释：打开 slim_delegate 的 agent 枚举 → 预期：每个值一句英文职责，无需读手册。
+9. 界面语言：切换 DSH 中/英 → 预期：本分区文案全部跟随、无漏翻。
+10. MCP 服务取舍：顾问外部工具选「已选 1 个」→ 委派 → 预期：子代理只见该服务查询类工具。
+11. 无 MCP 时：全部断开 → 预期：只读三行按钮显示「未连接」且禁用。
+12. 停用保留设置：停用观察 → 预期：控件置灰、设置保留；重新启用原值还在。
