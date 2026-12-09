@@ -20,7 +20,7 @@
 - [x] 「（配置、语言）→ 页面状态」与「用户操作 → 配置改动」是纯函数，组件只负责渲染和转发操作。（derivePageState / applyAction / planWrite 为纯函数；parity 测试证明宿主半与界面半两份镜像产出逐字节一致的序列化文档）
 - [x] 所有界面文字走插件自己的语言表，跟随 DSH 界面语言；英文界面里智能体显示 Explorer / Oracle / Designer / Fixer / Observer，「跟随主会话」显示 "Follow main session"。（locale.register('opencode-slim', { zh, en })，section label 绑同一名空间）
 - [x] 测试：A 层覆盖配置默认值、归一化、校验、写回；B 层覆盖中英文标题与各行文案、总开关、单个启用开关、停用行置灰且设置保留、带版本号写回。`npm test` 全绿。（63/63：8 清单 + 7 宿主半 + 19 配置 + 5 parity + 24 界面）
-- [ ] 已装进当前 Desktop profile，人工看过真实效果（配色、布局、与宿主页面是否协调）。（代码已就绪；从本 worktree 安装 + 重启 DSH 需要在宿主侧执行，见 Comments）
+- [ ] 已装进当前 Desktop profile，人工看过真实效果（配色、布局、与宿主页面是否协调）。（已从本 worktree 安装成功并启用：junction 改指 `02-settings-section`，返回 restart-required；「重启 DSH → 设置里人工看效果」留给 lead / 用户）
 
 ## Comments
 
@@ -33,3 +33,4 @@
 - **实测：volatile 字段只能放顶层** — schemastery 的 volatile 修饰不允许出现在 volatile 字段嵌套结构内部，因此 `schemes` 数组里的指派对象是普通值：整包 `schemes` 标 volatile，方案内字段靠 config.js 归一化兜底。写回用一条 `set ['schemes']` 原子替换整个方案（`dsh-config-facts.md` 的 whole-dictionary replace 建议）。
 - **测试底座注记：** 界面半在 `node:vm` 经典脚本域里求值，其对象与 ESM 宿主域的 `Object.prototype` 不同源，`deepStrictEqual` 会拒绝结构相同的对象——跨域比较一律走 JSON 序列化（parity 与界面测试都用这个约定）。`for (var …)` 闭包陷阱被界面测试当场抓出（每行的 onToggle 都指向了循环最后一个智能体），已用每行独立作用域修复——这正是 B 层「点开关 → 断言动作参数」测试存在的意义。
 - **装机步骤（待 lead / 用户）：** profile 目前链接的是 01 worktree（NTFS junction）。要让本 ticket 的成果上桌面：`plugin_manager install_bundle --target "C:\Users\79937\dsh-slim-worktrees\02-settings-section"`（junction 会改指本目录，返回 restart-required），重启 DSH，然后到「设置 → 智能体委派」人工看配色、布局与宿主协调度。测试全绿（63/63）但实机渲染未经本代理验证。
+- **实测（impl-02, 2026-12-09）：装机已完成** — `remove_bundle dsh-opencode-slim`（摘掉指向 01 worktree 的 junction）→ `install_bundle "C:\Users\79937\dsh-slim-worktrees\02-settings-section"`，两步都成功。pnpm 记录 `+ dsh-opencode-slim 0.0.0 <- ..\..\..\dsh-slim-worktrees\02-settings-section`，只装生产依赖（清理 48 个无关包），启用成功，`application: restart-required`（package-moved）。同名包换目录安装必须先 remove 再 install（`already-installed` 不会自动改链）。剩余动作：重启 DSH → 人工验收设置页效果。

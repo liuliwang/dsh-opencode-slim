@@ -13,7 +13,7 @@ Canonical terminology lives in [GLOSSARY.md](./GLOSSARY.md). Upstream lineage an
 - Host half: declares the volatile `Config` and registers the settings presentation with `auto: false` — no auto-generated form page.
 - 63 tests green via `npm test` (8 manifest + 7 host-half + 19 config + 5 parity + 24 interface).
 
-Not yet on this machine's Desktop profile: the profile still links the ticket-01 worktree; switching the link to this worktree + a DSH restart is recorded in the ticket-02 issue comments.
+Install state on this machine: the profile's `node_modules\dsh-opencode-slim` junction now points at **this** worktree (installed from here, enabled, `restart-required` pending). After a DSH restart the section appears in 设置; the on-screen human review is tracked in the ticket-02 issue comments.
 
 **Ticket 01 — package skeleton (done).** The package installs as a DSH bundle:
 
