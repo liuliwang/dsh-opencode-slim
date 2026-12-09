@@ -4,7 +4,7 @@
 
 **Blocked by:** 04（智能体行：模型与推理强度）、06（委派：slim_delegate、委派说明与智能体提示词）
 
-**Status:** claimed (lead → implementer-07, 2026-12-09；07→08 串行，共改委派 spawn 路径)
+**Status:** done (implemented by implementer-07, merged to integration/slim @b2f8242, lead 2026-12-09；233 tests green (全仓)；预检可拦截项已记录于 Comments；双供应商实测延至 ticket 09)
 
 - [x] 指派为具体模型和档位时，子代理以该模型和推理强度运行（在 Desktop 里从子代理的模型显示确认）；指派为「跟随主会话」时不带模型选项，沿用主会话的模型。（A 层已验证 spawn spec 的 `agentOptions`；Desktop 显示确认归入 09）
 - [x] 档位为「默认」时只指定模型，不带推理强度。
