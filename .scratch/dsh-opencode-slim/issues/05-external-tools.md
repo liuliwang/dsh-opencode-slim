@@ -4,7 +4,7 @@
 
 **Blocked by:** 04（智能体行：模型与推理强度）
 
-**Status:** done (implementer-05, 2026-12-09; install deferred (wave) — see comment)
+**Status:** done (implementer-05, merged to integration/slim @8639daa, lead 2026-12-09; 未决项已裁决：界面半无法直订宿主 MCP 服务列表 → 插件自建接口（见 Comments）；install deferred — 09 集中验收)
 
 - [x] 侦察、顾问、观察三行有外部工具按钮，四种状态：取值为 `all` 时显示「全部」；取值为列表时显示「已选 N 个」（N 是列表里的服务数）；取值为空列表时显示「无」；当前没有任何已连接的服务时显示「未连接」且按钮禁用。
 - [x] 设计、修复两行固定显示「全部」，不可点。
