@@ -471,6 +471,22 @@ export function hasQueryTools(tools) {
 }
 
 /**
+ * Services whose ENTIRE toolset counts as query-class (spec F): none of their
+ * tool names carries a query prefix (e.g. Context7's `resolve-library-id`,
+ * sequential-thinking's `sequentialthinking`) yet every one of them is
+ * read-only. Case-insensitive service ids; extend the list here, not at the
+ * call sites.
+ */
+export const ALWAYS_QUERY_SERVICES = ['context7', 'sequential-thinking'];
+
+/** Is this MCP service id one of the always-query-class services? */
+export function isAlwaysQueryService(serviceId) {
+  if (typeof serviceId !== 'string' || serviceId === '') return false;
+  const lower = serviceId.toLowerCase();
+  return ALWAYS_QUERY_SERVICES.some((id) => id.toLowerCase() === lower);
+}
+
+/**
  * Harden the raw host snapshot into the canonical view. Drops malformed
  * entries, keeps snapshot order, keeps only non-empty string tool names.
  * Accepts anything; never throws.
@@ -506,8 +522,12 @@ export function usableServiceNames(snapshot) {
     .map((entry) => entry.id);
 }
 
-/** Repair a stored externalTools value: 'all' or a string[] copy, else 'all'. */
-function normalizeExternalTools(value) {
+/**
+ * Repair a stored externalTools value: 'all' or a string[] copy, else 'all'.
+ * Shared by ticket 05's button surface and ticket 08's read-only allow list —
+ * both must interpret the stored value identically.
+ */
+export function normalizeExternalTools(value) {
   if (value === 'all') return 'all';
   if (Array.isArray(value) && value.every((item) => typeof item === 'string')) return value.slice();
   return 'all';
