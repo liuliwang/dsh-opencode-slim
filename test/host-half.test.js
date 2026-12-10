@@ -109,8 +109,8 @@ test('apply declares the settings presentation once the settings service exists'
   const returned = plugin.apply(ctx, plugin.Config(undefined));
   assert.deepEqual(
     calls.inject,
-    [['settings'], ['subagents'], ['mcpManager', 'tools']],
-    'settings is injected as a per-child soft dependency, then the subagents service for delegation, then the external-tools face services (ticket 05)',
+    [['settings'], ['mcpManager', 'tools']],
+    'settings is injected as a per-child soft dependency, then the external-tools face services (ticket 05); delegation wires no root-level inject — the subagents service is session-scoped and resolves per agent (this fake has no on/effect, so delegation wiring stays inert)',
   );
   assert.deepEqual(
     calls.configure,
@@ -137,8 +137,8 @@ test('apply stays silent when the settings service is absent (soft dependency)',
     },
     plugin.Config(undefined),
   );
-  assert.equal(calls.inject, 3);
-  assert.deepEqual(calls.names, [['settings'], ['subagents'], ['mcpManager', 'tools']]);
+  assert.equal(calls.inject, 2);
+  assert.deepEqual(calls.names, [['settings'], ['mcpManager', 'tools']]);
 });
 
 test('client and host halves agree on the settings namespace (row id)', () => {

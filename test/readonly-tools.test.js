@@ -54,7 +54,8 @@ function configStub() {
 
 /**
  * Plugin-context fake: records injects, keeps named event handlers, and
- * provides a `subagents` inject child with the spawn provider present.
+ * offers a `subagents` inject child (wiring no longer injects anything —
+ * the service resolves per agent — but the fake keeps the shape).
  */
 function makePluginCtx() {
   const state = { injects: [], handlers: new Map() };
@@ -108,6 +109,9 @@ function makeMaskedAgent({ id = 'slim-test', parentless = false, names = [], res
     id,
     session: { header: parentless ? {} : { parentSession: 'parent-1', origin: 'subagent' } },
     ctx: {
+      // Session-leaf registry: delegation resolves its live check through
+      // the agent's own scope (see delegation.js subagentsFor).
+      subagents: { getProvider: (name) => (name === 'spawn' ? { name } : undefined) },
       tools,
       systemPrompt: {
         getSectionOrder: (name) => ({ TOOL_SUBAGENT: 2800, DEPLOYMENT_PERSONA_PREFIX: 0 })[name],

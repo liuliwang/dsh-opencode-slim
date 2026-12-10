@@ -57,7 +57,9 @@ function configStub({ master = true, enabledIds = [...AGENT_IDS], schemeExists =
 
 /**
  * Plugin-context fake: records injects, keeps named event handlers, and
- * provides a `subagents` inject child whose provider set is configurable.
+ * offers a `subagents` inject child (wiring no longer injects anything —
+ * the service resolves per agent — but the fake keeps the shape so the
+ * minimal-host contract stays observable).
  */
 function makePluginCtx({ providers = new Set(['spawn']) } = {}) {
   const state = { injects: [], handlers: new Map() };
@@ -88,12 +90,16 @@ function makePluginCtx({ providers = new Set(['spawn']) } = {}) {
 }
 
 /** Agent fake: records tool + section registrations on its own scope. */
-function makeAgent({ id = 'agent-main', parentless = true } = {}) {
+function makeAgent({ id = 'agent-main', parentless = true, providers = new Set(['spawn']) } = {}) {
   const attached = { tools: [], sections: [], unregistered: false };
   const agent = {
     id,
     session: { header: parentless ? {} : { parentSession: 'parent-1', origin: 'subagent' } },
     ctx: {
+      // Session-leaf registry: the real host provides `subagents` on every
+      // agent scope (loader patch row `subagent`), and delegation resolves
+      // its live check through exactly this path.
+      subagents: { getProvider: (name) => (providers.has(name) ? { name } : undefined) },
       tools: {
         register: (tool) => {
           attached.tools.push(tool);
@@ -282,35 +288,36 @@ test('wireDelegation: returns null when the context cannot support wiring', () =
   assert.equal(wireDelegation(ctx, undefined), null, 'no config');
 });
 
-test('wireDelegation: without on/effect the inject still happens, listening does not', () => {
+test('wireDelegation: without on/effect it returns null', () => {
   const injects = [];
   const ctx = {
     inject(names, callback) {
       injects.push([...names]);
-      return callback({ effect: (fn) => fn(), subagents: undefined });
+      return callback({ effect: (fn) => fn() });
     },
   };
-  const delegation = wireDelegation(ctx, configStub());
-  assert.notEqual(delegation, null, 'inject-only contexts still wire the inject branch');
-  assert.deepEqual(injects, [['subagents']]);
-  // The delegation bookkeeping stays usable for spawn (names/release), but no
-  // agent/created surface can ever register — there is no event API to use.
+  assert.equal(wireDelegation(ctx, configStub()), null, 'no event API, no wiring');
+  assert.deepEqual(injects, [], 'nothing is injected from the profile root');
 });
 
-test('wireDelegation: injects subagents and listens to agent/created when spawn is present', () => {
+test('wireDelegation: listens to agent/created immediately — the subagents service resolves per agent', () => {
+  // `subagents` is session-scoped on the real host (loader patch row
+  // `subagent`), so wiring must not gate on a root-level inject: the
+  // listener is up as soon as the plugin loads, and each agent/created event
+  // resolves the service from that agent's own context.
   const { ctx, state } = makePluginCtx();
   wireDelegation(ctx, configStub());
-  assert.deepEqual(state.injects, [['subagents']]);
+  assert.deepEqual(state.injects, [], 'no root-level subagents inject');
   assert.equal(state.handlers.has('agent/created'), true);
 });
 
-test('wireDelegation: without the spawn provider it waits for provider-added', () => {
-  const { ctx, state } = makePluginCtx({ providers: new Set() });
+test('wireDelegation: a session without the spawn provider attaches nothing', () => {
+  const { ctx } = makePluginCtx({ providers: new Set() });
   wireDelegation(ctx, configStub());
-  assert.equal(state.handlers.has('agent/created'), false, 'no listener before the backend appears');
-  assert.equal(state.handlers.has('subagent/provider-added'), true);
-  state.handlers.get('subagent/provider-added')({ name: 'spawn' });
-  assert.equal(state.handlers.has('agent/created'), true, 'listener starts once spawn registers');
+  const agent = makeAgent({ providers: new Set() });
+  ctx.emit('agent/created', { agent });
+  assert.equal(agent.attached.tools.length, 0, 'delegationLive is false without spawn');
+  assert.equal(agent.attached.sections.length, 0);
 });
 
 test('agent/created: a parent-less session gets slim_delegate plus the routing section', () => {

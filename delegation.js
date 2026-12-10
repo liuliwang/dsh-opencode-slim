@@ -661,27 +661,31 @@ export function restrictReadOnlyChild(agent, externalTools) {
 /**
  * Wire delegation onto a plugin context. Returns the delegation bookkeeping
  * object (also useful for tests), or null when the context cannot support
- * the subagents inject (missing services — keeps the minimal fake hosts of
- * the older tests working). Degrades per branch: without `on`/`effect` the
- * inject still happens but no listener is registered (the real host always
- * provides both). Safe to call once from apply(); everything registers under
- * effects and dies with the plugin scope.
+ * event listening (missing `on`/`effect` — keeps the minimal fake hosts of
+ * the older tests working). Safe to call once from apply(); everything
+ * registers under an effect and dies with the plugin scope.
+ *
+ * The `subagents` service is session-scoped on the real host (loader patch
+ * row `subagent`, session leaf), so the live check resolves it from each
+ * agent's own context at event time rather than through a root-level
+ * inject — a profile-root plugin never sees the service, and a root
+ * `ctx.inject(['subagents'])` would never fire.
  *
  * @param {object} ctx plugin (host extension) context
  * @param {object} config resolved volatile Config (index.js export)
  */
 export function wireDelegation(ctx, config) {
-  const usable = config !== undefined && typeof ctx?.inject === 'function';
-  if (!usable) return null;
-  // Listening needs the event API; the inject branch only needs inject.
+  // The real host always provides the event API and an effect lifetime;
+  // minimal fake hosts may not.
   const canListen = typeof ctx?.on === 'function' && typeof ctx?.effect === 'function';
+  if (config === undefined || !canListen) return null;
 
   const pendingChildren = new Map(); // childId -> { code, externalTools }
   const namesByParent = new Map(); // parent agent id -> Set<child name>
-  const parentSurfaces = new Map(); // parent agent id -> { removeTool, restoreTool }
-  // Last known live-state the surfaces were synced to; null until the first
-  // sync runs, so the first volatile-update always reconciles.
-  let surfacesLive = null;
+  // Parent agent id -> { agent, live, surface }. `agent` is kept so the
+  // mid-session sync can re-resolve that session's own subagents registry;
+  // the entry dies with the agent's scope through onGone.
+  const parentSurfaces = new Map();
   const delegation = {
     reserveChild(childId, code, externalTools) {
       pendingChildren.set(childId, { code, externalTools });
@@ -702,12 +706,26 @@ export function wireDelegation(ctx, config) {
     },
   };
 
-  let listening = false;
-  // The subagents service lives on the inject child (a scoped view); keep the
-  // reference so the listener and the live section text can read provider
-  // presence without reaching through unrelated contexts.
-  let subagents;
-  const liveNow = () => delegationLive(config, subagents);
+  // The `subagents` service is session-scoped on the real host: the dsh-base
+  // loader patch mounts it (row `subagent`) on the session leaf, together
+  // with the `spawn` provider (row `subagent-spawn-in-process`). A community
+  // plugin composes at the profile root, where the service never resolves —
+  // a root-level `ctx.inject(['subagents'])` would never fire, so the old
+  // wiring left the live check permanently false and no session ever got the
+  // tool. Resolve it from each agent's own context instead: agent.ctx is the
+  // session scope (the same path spawnSpecialist already uses for
+  // startActivation), so the live check sees exactly what that session can
+  // spawn with.
+  const subagentsFor = (agent) => {
+    try {
+      const agentCtx = agent?.ctx;
+      if (agentCtx?.subagents !== undefined) return agentCtx.subagents;
+      return typeof agentCtx?.get === 'function' ? agentCtx.get('subagents') : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const liveNowFor = (agent) => delegationLive(config, subagentsFor(agent));
   // The host `llm` service is resolved at execute time, not at attach time
   // (ticket 07): the preflight must see the registration the host has at the
   // moment of the delegation. A context without `get` yields undefined — the
@@ -720,82 +738,68 @@ export function wireDelegation(ctx, config) {
     }
   };
 
-  const startListening = () => {
-    if (!canListen || listening) return;
-    listening = true;
-    // Mid-session master-off (or every specialist disabled) removes the
-    // `slim_delegate` tool from sessions that already carry it: the loader
-    // fires `loader/volatile-update` on every volatile write (shipping
-    // precedent: index.js subscribes the same event for the external-tools
-    // face), and the tools DSL unregisters from live scopes (see
-    // attachParentSurface). Master-on restores the tool on the same sessions.
-    const syncParentSurfaces = () => {
+  // Mid-session master-off (or every specialist disabled) removes the
+  // `slim_delegate` tool from sessions that already carry it: the loader
+  // fires `loader/volatile-update` on every volatile write (shipping
+  // precedent: index.js subscribes the same event for the external-tools
+  // face), and the tools DSL unregisters from live scopes (see
+  // attachParentSurface). Master-on restores the tool on the same sessions.
+  // The live check is per agent — each session's own provider registry — so
+  // one session's resolution never flips another's surface.
+  const syncParentSurfaces = () => {
+    for (const entry of parentSurfaces.values()) {
       let live;
       try {
-        live = delegationLive(config, subagents);
+        live = liveNowFor(entry.agent);
       } catch {
-        return;
+        continue;
       }
-      if (live === surfacesLive) return;
-      surfacesLive = live;
-      for (const surface of parentSurfaces.values()) {
-        if (live) surface.restoreTool();
-        else surface.removeTool();
-      }
-    };
-    ctx.effect(() => {
-      const off = ctx.on('agent/created', ({ agent }) => {
-        // Plugin-spawned child: the specialist role prompt, and for read-only
-        // specialists an allow mask over the child's own tool scope.
-        const reserved = pendingChildren.get(agent.id);
-        if (reserved !== undefined) {
-          pendingChildren.delete(agent.id);
-          attachSpecialistSection(agent, reserved.code);
-          if (SPECIALISTS[reserved.code]?.readOnly === true) {
-            restrictReadOnlyChild(agent, reserved.externalTools);
-          }
-          return;
-        }
-        // Delegated child spawned by someone else: leave it untouched.
-        if (!isParentless(agent)) return;
-        // Main session: surface the tool + routing while delegation is live.
-        if (!liveNow()) return;
-        const surface = attachParentSurface(agent, config, delegation, liveNow, getLlm, () => {
-          parentSurfaces.delete(agent.id);
-        });
-        parentSurfaces.set(agent.id, surface);
-      });
-      // Volatile config writes reach the root context; listeners there fire
-      // regardless of which fiber did the emitting (ctx.root ?? ctx keeps the
-      // minimal fake hosts of the tests working).
-      const root = ctx.root ?? ctx;
-      const offUpdate =
-        typeof root?.on === 'function' ? root.on('loader/volatile-update', syncParentSurfaces) : undefined;
-      return () => {
-        listening = false;
-        off?.();
-        offUpdate?.();
-      };
-    });
+      if (live === entry.live) continue;
+      entry.live = live;
+      if (live) entry.surface.restoreTool();
+      else entry.surface.removeTool();
+    }
   };
 
-  ctx.inject(['subagents'], (child) => {
-    child.effect(() => {
-      subagents = child.subagents;
-      // The spawn backend may activate after this module: wire now when it is
-      // present, otherwise on its provider-added event (shipped precedent:
-      // dsh-tool-subagent mounts the same way).
-      if (typeof subagents?.getProvider === 'function') {
-        if (subagents.getProvider(SPAWN_PROVIDER) !== undefined) {
-          startListening();
+  ctx.effect(() => {
+    const off = ctx.on('agent/created', ({ agent }) => {
+      // Plugin-spawned child: the specialist role prompt, and for read-only
+      // specialists an allow mask over the child's own tool scope.
+      const reserved = pendingChildren.get(agent.id);
+      if (reserved !== undefined) {
+        pendingChildren.delete(agent.id);
+        attachSpecialistSection(agent, reserved.code);
+        if (SPECIALISTS[reserved.code]?.readOnly === true) {
+          restrictReadOnlyChild(agent, reserved.externalTools);
         }
-        const offAdded = ctx.on?.('subagent/provider-added', (provider) => {
-          if (provider?.name === SPAWN_PROVIDER) startListening();
-        });
-        return () => offAdded?.();
+        return;
       }
-      return undefined;
+      // Delegated child spawned by someone else: leave it untouched.
+      if (!isParentless(agent)) return;
+      // Main session: surface the tool + routing while delegation is live.
+      if (!liveNowFor(agent)) return;
+      const entry = { agent, live: true, surface: null };
+      entry.surface = attachParentSurface(agent, config, delegation, () => liveNowFor(agent), getLlm, () => {
+        parentSurfaces.delete(agent.id);
+      });
+      parentSurfaces.set(agent.id, entry);
     });
+    // Volatile config writes reach the root context; listeners there fire
+    // regardless of which fiber did the emitting (ctx.root ?? ctx keeps the
+    // minimal fake hosts of the tests working).
+    const root = ctx.root ?? ctx;
+    const offUpdate =
+      typeof root?.on === 'function' ? root.on('loader/volatile-update', syncParentSurfaces) : undefined;
+    // A provider (re)mount refreshes already-attached surfaces; NEW agents
+    // re-resolve at attach time, so this is only the mid-session catch-up
+    // path (scoped provider-added events that bubble to the root).
+    const offAdded =
+      typeof ctx.on === 'function' ? ctx.on('subagent/provider-added', () => syncParentSurfaces()) : undefined;
+    return () => {
+      off?.();
+      offUpdate?.();
+      offAdded?.();
+    };
   });
 
   return delegation;
