@@ -57,14 +57,24 @@ function configStub({ master = true, enabledIds = [...AGENT_IDS], schemeExists =
 
 /**
  * Plugin-context fake: records injects, keeps named event handlers, and
- * offers a `subagents` inject child (wiring no longer injects anything —
- * the service resolves per agent — but the fake keeps the shape so the
- * minimal-host contract stays observable).
+ * carries the plugin-level `subagents`/`llm` services the real host resolves
+ * onto the module context through the declared `inject` (index.js
+ * `inject = ['subagents', 'llm']`; agent-scoped reads are inject-guarded on
+ * the real host — probed live 2026-12-10). `state.specs` collects the spawn
+ * specs the captured registry takes.
  */
 function makePluginCtx({ providers = new Set(['spawn']) } = {}) {
-  const state = { injects: [], handlers: new Map() };
+  const state = { injects: [], handlers: new Map(), specs: [] };
   const ctx = {
     fiber: Symbol('fiber'),
+    subagents: {
+      getProvider: (name) => (providers.has(name) ? { name } : undefined),
+      async startActivation(spec) {
+        state.specs.push(spec);
+        return { childId: spec.childId, name: spec.name };
+      },
+    },
+    llm: undefined,
     on(name, handler) {
       state.handlers.set(name, handler);
       return () => state.handlers.delete(name);
@@ -96,11 +106,10 @@ function makeAgent({ id = 'agent-main', parentless = true, providers = new Set([
     id,
     session: { header: parentless ? {} : { parentSession: 'parent-1', origin: 'subagent' } },
     ctx: {
-      // Session-leaf registry: the real host provides `subagents` on every
-      // agent scope (loader patch row `subagent`) — one service object that
-      // both answers getProvider (the live check, resolved at attach time in
-      // the granted listener realm) and takes startActivation (the spawn,
-      // through the capture the wiring hands the tool's execute realm).
+      // Agent-scope services the surface attach itself reads. `subagents`
+      // stays present because REAL agents carry scope services, but the
+      // wiring never consults it: the live gate reads the plugin-level
+      // capture (declared inject; agent-scoped reads are inject-guarded).
       subagents: {
         getProvider: (name) => (providers.has(name) ? { name } : undefined),
         async startActivation(spec) {
@@ -317,14 +326,16 @@ test('wireDelegation: without on/effect it returns null', () => {
   assert.deepEqual(injects, [], 'nothing is injected from the profile root');
 });
 
-test('wireDelegation: listens to agent/created immediately — the subagents service resolves per agent', () => {
-  // `subagents` is session-scoped on the real host (loader patch row
-  // `subagent`), so wiring must not gate on a root-level inject: the
-  // listener is up as soon as the plugin loads, and each agent/created event
-  // resolves the service from that agent's own context.
+test('wireDelegation: the subagents service comes from the plugin context (declared inject)', () => {
+  // index.js declares `inject = ['subagents', 'llm']`, so cordis resolves
+  // both onto the module context before apply runs (the dsh-tool-subagent
+  // pattern). Reading the service off agent.ctx instead is rejected by the
+  // inject guard on the real host — probed live 2026-12-10: every
+  // agent/created hit the not-live early return and no session ever received
+  // the tool. The listener is still up as soon as the plugin loads.
   const { ctx, state } = makePluginCtx();
   wireDelegation(ctx, configStub());
-  assert.deepEqual(state.injects, [], 'no root-level subagents inject');
+  assert.deepEqual(state.injects, [], 'wireDelegation itself injects nothing');
   assert.equal(state.handlers.has('agent/created'), true);
 });
 
@@ -619,15 +630,17 @@ test('execute: parallel delegations do not block each other and never share a na
 });
 
 test('execute: the wiring capture survives the guarded execute realm (cordis inject guard)', async () => {
-  // Regression (2026-12-10): the first real-host run attached the tool fine
-  // but every delegation died with `cannot get property "subagents" without
-  // inject` — the tool re-read parent.ctx.subagents inside its execute realm,
-  // where cordis grants no service property access. The wiring must capture
-  // the session registry at attach time (granted listener realm) and close
-  // over it. This drives the full path: wiring → agent/created → attached
-  // tool → spawn, with the execute-realm agent facade refusing property
-  // access exactly like the real host.
-  const { ctx } = makePluginCtx();
+  // Regression (2026-12-10, two findings): the first real-host run attached
+  // the tool but every delegation died with `cannot get property "subagents"
+  // without inject` — the tool re-read parent.ctx.subagents inside its
+  // execute realm, where cordis grants no service property access. The fix
+  // (capture at wiring time) was then probed further: agent-scoped reads in
+  // the LISTENER realm are guarded too, so the capture must come from the
+  // plugin context (declared inject), not agent.ctx. This drives the full
+  // path: wiring → agent/created → attached tool → spawn, with the
+  // execute-realm agent facade refusing property access exactly like the
+  // real host.
+  const { ctx, state } = makePluginCtx();
   wireDelegation(ctx, configStub());
   const agent = makeAgent();
   ctx.emit('agent/created', { agent });
@@ -646,8 +659,8 @@ test('execute: the wiring capture survives the guarded execute realm (cordis inj
   const result = await tool.execute({ agent: 'explorer', task: 't' }, { agent: guarded });
   assert.equal(result.agent, 'explorer');
   assert.equal(result.subagent, 'explorer');
-  assert.equal(agent.attached.specs.length, 1, 'the captured session registry took the spawn');
-  assert.equal(agent.attached.specs[0].name, 'explorer');
+  assert.equal(state.specs.length, 1, 'the plugin-level registry took the spawn');
+  assert.equal(state.specs[0].name, 'explorer');
 });
 
 test('execute: degrades gracefully when delegation is disabled or the specialist is not enabled', async () => {

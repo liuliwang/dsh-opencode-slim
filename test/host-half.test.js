@@ -27,7 +27,11 @@ test('exports the loader contract: name matches the Loader row id, inject is an 
   const yaml = readFileSync(path.join(packageRoot, 'cordis.patch.yml'), 'utf8');
   assert.match(yaml, /^\s*- id:\s*opencode-slim\s*$/m, 'name must equal the row id (settings namespace)');
   assert.ok(Array.isArray(plugin.inject));
-  assert.equal(plugin.inject.length, 0, 'the settings service is soft: injected per-child inside apply()');
+  assert.deepEqual(
+    plugin.inject,
+    ['subagents', 'llm'],
+    'the subagents/llm services resolve onto the module context (agent-scoped reads are inject-guarded on the host)',
+  );
 });
 
 test('Config exists and declares exactly the three volatile top-level fields', () => {

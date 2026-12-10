@@ -55,7 +55,16 @@ export const Config = z.object({
 
 export const name = 'opencode-slim';
 
-export const inject = [];
+// Host services resolved onto THIS plugin's context (granted realm). Both are
+// read at wire time in delegation.js — capturing the instance once is safe
+// because both expose live registry methods (`getProvider`,
+// `resolveCallConfig`), so mid-session adapter/provider changes stay visible.
+// Reading the same services off `agent.ctx` does NOT work: the cordis inject
+// guard rejects cross-plugin property reads with
+// `cannot get property "subagents" without inject` (probed live on the real
+// desktop host, 2026-12-10 — the tool was silently skipped on every new
+// session until this declaration existed).
+export const inject = ['subagents', 'llm'];
 
 // ── external-tools face (ticket 05) ──────────────────────────────────────────
 // The 未决项 verdict (verified against the DSH source, see the ticket's

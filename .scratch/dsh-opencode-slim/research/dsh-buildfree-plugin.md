@@ -126,7 +126,7 @@ Post-activation behavior (delegation.js:746-767): `slim_delegate` attaches via `
 - `client.js`: `window.__ModuleLoader__.load({ id: 'dsh-opencode-slim', factory: (require) => { const { jsx } = require('react/jsx-runtime'); const React = require('react'); const css = \`…\`; /* style tag → document.head */ const NS = 'opencode-slim'; const inject = ['slots', 'locale']; function apply(ctx) { const t = ctx.locale.bind(NS); ctx.effect(() => ctx.locale.register(NS, { en, zh })); ctx.slots.inject('settings.section', () => ctx.slots.register({ name: 'settings.section', id: 'opencode-slim', order: 20, label: () => t('nav'), locale: NS }, Page)) } return { apply, inject } } })`.
 - Values written from the page go through `ctx.remote.settings.*` / `ctx.configForms` (`dsh-runtime.md` §3) or a plugin Remote that ends in `configEditor.edit`; never by rewriting `cordis.patch.yml`.
 
-## R7. Root cause of "settings show, tool never appears" (verified in source, 2026-12-10)
+## R7. Root cause of "settings show, tool never appears" (verified in source + probed LIVE on the desktop host, 2026-12-10; REVISED same day — read R7b for the final word)
 
 **The `subagents` service is session-scoped: it is mounted on the session leaf by the dsh-base loader patch (cordis.patch.yml row `subagent`, together with `subagent-spawn-in-process` → the `spawn` provider). A community plugin composes at the profile ROOT, where the service never resolves.** A root-level `ctx.inject(['subagents'], …)` therefore never fires — silently: no error, no warning. Any plugin gating on a root-injected session-scoped service stays permanently inert (our case: `delegationLive`'s third condition was always false, so the `agent/created` listener was never registered and no session ever got the tool).
 
@@ -134,15 +134,42 @@ Evidence chain (read from app.asar):
 1. `@deepseek-ai/dsh-base/cordis.patch.yml` L363-405: rows `subagent`, `subagent-spawn-in-process` (config `providerName: spawn`), `tool-subagent` (config `provider: spawn`) are session-leaf patch rows — no `scope` field means the patch layer itself is the session leaf.
 2. `@deepseek-ai/dsh-subagent-spawn-in-process/src/index.ts` L58: `ctx.subagents.registerProvider(new SpawnInProcessProvider(config.providerName))` — writes into the session-scoped `subagents` runtime.
 3. `@deepseek-ai/dsh-subagent/src/index.ts` L522: `registerProvider` emits `subagent/provider-added` (scoped event; it can bubble to root listeners).
-4. Our own spawn path already proved agent-scope access: `spawnSpecialist` calls `parent.ctx.subagents.startActivation` (delegation.js) — `agent.ctx` IS the session scope.
+4. ~~Our own spawn path already proved agent-scope access~~ — DISPROVEN, see R7b.
 
-Fix pattern (commit `55f2c00`): never cache a root view of a session-scoped service. Resolve it **per agent at event time**:
+The fix pattern below (commit `55f2c00`) **did not work on the real host** — it was superseded by R7b the same day.
+
+~~Fix pattern (commit `55f2c00`): never cache a root view of a session-scoped service. Resolve it **per agent at event time**:~~
 ```js
+// ⚠ SUPERSEDED — agent-scoped reads are inject-guarded on the real host:
 const subagentsFor = (agent) => agent?.ctx?.subagents ?? agent?.ctx?.get?.('subagents');
-const liveNowFor = (agent) => delegationLive(config, subagentsFor(agent));
-// agent/created handler: attach only while liveNowFor(agent); keep the agent
-// ref with each surface so a volatile-update sync re-resolves per session.
 ```
 Register the `agent/created` listener unconditionally at load (under `ctx.effect`); the live check happens per event, not at wiring time. Mid-session provider mounts are covered by a root `subagent/provider-added` → per-surface re-resolve.
 
-General rule for build-free plugins: **for every service you need, check the dsh-base cordis.patch.yml row that provides it — if that row is a session-leaf row (like `subagent`, `llm`'s call-scoped pieces, `session`), reach it through `agent.ctx` / the nearest scoped context, never through a root-level `inject`.** Root-level `inject` only works for root-scoped services (`settings`, `mcpManager`, `tools`).
+~~General rule for build-free plugins: for every service you need, check the dsh-base cordis.patch.yml row that provides it — if that row is a session-leaf row (like `subagent`, `llm`'s call-scoped pieces, `session`), reach it through `agent.ctx` / the nearest scoped context, never through a root-level `inject`.~~ Root-level `inject` only works for root-scoped services (`settings`, `mcpManager`, `tools`).
+
+## R7b. FINAL: the cordis inject guard — the only granted realm is the plugin's own declared-inject context (probed live, 2026-12-10)
+
+The R7 "per-agent resolution" fix passed 253/253 fake-host tests but **stayed inert on the real desktop**. A temporary file probe (append one line per gate inside `wireDelegation`; hot-remount via `set_plugin` false→true; auto-trigger a fresh session via `schedule_create target=new_once`) caught the exact break on the real host:
+
+```
+agent/created id=session-29f0651c… parentless=true        ← listener fires, scope logic ✓
+subagentsFor THREW: cannot get property "subagents" without inject
+cfgEnabled=true specialists=explorer,oracle,designer,fixer,observer
+live=false → skip: not live                               ← silent early return
+```
+
+**Facts established by the probe + cordis source (`@deepseek-ai/cordis` context/events):**
+
+1. The guard is thrown **synchronously by the context proxy handler**, not via the `internal/get` waterfall (no host-side listener for that event exists anywhere in the bundles). It rejects reads of plugin-provided services from any context whose proxy was not created for a plugin that **declares the service in its module-level `inject` array**.
+2. Guarded (throws) regardless of calling realm: `agent.ctx.subagents` from the `agent/created` listener, and the same read from a tool `execute` (the earlier live failure). **Scope services with accessor declarations on the agent context proxy (`tools`, `systemPrompt`) ARE readable from the listener realm** — only plugin-provided services are guarded.
+3. The granted realm: the **plugin's own context**, populated because the module declares `export const inject = ['subagents', 'llm']` (exactly the built-in dsh-tool-subagent pattern; its config rows sit on the same session-leaf layer, but the *instance* the built-in tool uses comes through its inject declaration — mount ORDER doesn't matter, cordis resolves inject before `apply` runs).
+4. One capture is safe: both services expose live registry methods (`getProvider`, `resolveCallConfig`), so mid-session provider/adapter changes stay visible through the same instance; the instance outlives any single session.
+
+**Final fix (shipping code):**
+- `index.js:58` — `export const inject = ['subagents', 'llm'];`
+- `delegation.js` — `const sharedSubagents = ctx?.subagents;` once at wiring; every surface shares it; `getLlm = () => ctx?.llm`. No per-agent resolution anywhere.
+- **Every attach inside the `agent/created` listener is wrapped in try/catch**: the serial dispatch rejects on listener failure, so an unguarded throw would abort the whole session creation. Degrade to "no surface", never break the host flow.
+
+**General rule for build-free plugins (supersedes the R7 rule):** for every host service you need, declare it in the module-level `inject` array and read it off the plugin context (`ctx.<service>`). NEVER read plugin-provided services off `agent.ctx` or any other context — the guard throws `cannot get property "<name>" without inject` and, worst case, silently gates your feature off (if the read sits inside a try/catch or optional chain, no error ever surfaces). `agent.ctx` remains valid ONLY for the scope services it declares (`tools.register`, `systemPrompt.section`, …).
+
+Probing recipe (reusable): instrument the gate → `plugin_manager set_plugin` toggle for hot reload → `schedule_create` one-shot `target=new_once` to spawn a real session with zero user involvement → read the probe file.

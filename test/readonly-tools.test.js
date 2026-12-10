@@ -54,13 +54,17 @@ function configStub() {
 
 /**
  * Plugin-context fake: records injects, keeps named event handlers, and
- * offers a `subagents` inject child (wiring no longer injects anything —
- * the service resolves per agent — but the fake keeps the shape).
+ * carries the plugin-level `subagents`/`llm` services the real host resolves
+ * onto the module context through the declared `inject` (cordis grants the
+ * read only there — agent-scoped reads are inject-guarded, probed live
+ * 2026-12-10).
  */
 function makePluginCtx() {
   const state = { injects: [], handlers: new Map() };
   const ctx = {
     fiber: Symbol('fiber'),
+    subagents: { getProvider: (name) => (name === 'spawn' ? { name } : undefined) },
+    llm: undefined,
     on(name, handler) {
       state.handlers.set(name, handler);
       return () => state.handlers.delete(name);
@@ -109,8 +113,8 @@ function makeMaskedAgent({ id = 'slim-test', parentless = false, names = [], res
     id,
     session: { header: parentless ? {} : { parentSession: 'parent-1', origin: 'subagent' } },
     ctx: {
-      // Session-leaf registry: delegation resolves its live check through
-      // the agent's own scope (see delegation.js subagentsFor).
+      // Scope services the surface attach itself reads (tools/systemPrompt);
+      // the `subagents` live gate now comes from the plugin context instead.
       subagents: { getProvider: (name) => (name === 'spawn' ? { name } : undefined) },
       tools,
       systemPrompt: {
