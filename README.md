@@ -39,6 +39,7 @@ The section sits between 「模型」 and 「内置插件」 and follows the DSH
   - **推理强度** — 「默认」 or one of the selected model's declared tiers; locked to 「跟随」 while the model is 「跟随主会话」.
   - **外部工具** (read-only rows only: 侦察/顾问/观察) — 「全部」 / 「已选 N 个」 / 「无」 / 「未连接」. The popover lists currently connected MCP services as checkboxes; a service without query-class tools is greyed with 「没有可用工具」. designer/fixer always show 「全部」 and are not clickable.
 - Changes save immediately with a revision fence; an external change surfaces 「设置已更新，已为你重新载入」.
+- **输入框模型菜单里的委派行** — the session input box's model menu (the `conversation.input.model.options` slot) gains a 「智能体委派」 summary row: the enabled count (「已启用 5/5 名专家」, or 「已停用」) plus a master switch you can flip without opening the settings page. The row is live — it re-renders with settings and disappears from menus when the host slot is unavailable.
 
 ## Using delegation
 
@@ -63,7 +64,7 @@ They can never see write/execute/browser/config/scheduling/messaging/delegation 
 
 ## Known limitations
 
-- Targets DSH **0.2.2-rc.5** internal interfaces: the settings-section API, the tools DSL, typert remote-service markers, and the subagent spawn options. A DSH upgrade can break the plugin until it is adjusted.
+- Targets DSH **0.2.2-rc.5** internal interfaces: the settings-section API, the model-menu options slot, the tools DSL, typert remote-service markers, and the subagent spawn options. A DSH upgrade can break the plugin until it is adjusted.
 - MCP tools register only after their service connects and unregister on disconnect, so the external-tools list and the read-only mask are always computed live per read/delegation.
 - The 「全部是查询类」 service list and the built-in read-only candidate list are maintained constants; widening them is a one-line change each.
 - The client half carries a verbatim copy of the host-half pure config layer (the two run in separate realms); `test/parity.test.js` keeps them byte-identical.
@@ -78,7 +79,7 @@ They can never see write/execute/browser/config/scheduling/messaging/delegation 
 
 ```sh
 npm install      # dev deps only (react, react-dom, happy-dom); runtime deps: none
-npm test         # node --test test/ — one command, all layers (253 tests)
+npm test         # node --test test/ — one command, all layers (259 tests)
 ```
 
 Test layers:

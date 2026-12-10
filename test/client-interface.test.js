@@ -260,6 +260,7 @@ test('dictionaries carry every rendered key, non-empty, in zh and en', () => {
     'modelColumn', 'effortColumn', 'toolsColumn',
     'followMain', 'follow', 'defaultEffort', 'allTools', 'noneTools', 'selectedCount',
     'footnote', 'reloaded', 'loading', 'unavailable',
+    'composerRowLabel', 'composerRowOff', 'composerRowCount',
     ...T.AGENT_IDS.flatMap((agent) => [`agent.${agent}.name`, `agent.${agent}.duty`]),
   ];
   for (const dict of [zhDict, enDict]) {
@@ -277,6 +278,9 @@ test('zh copy matches the ticket wording and the spec duty sentences', () => {
   assert.equal(zhDict.masterLabel, '启用智能体委派');
   assert.equal(zhDict.reloaded, '设置已更新，已为你重新载入');
   assert.equal(zhDict.schemeNameDefault, '默认');
+  assert.equal(zhDict.composerRowLabel, '智能体委派');
+  assert.equal(zhDict.composerRowOff, '已停用');
+  assert.equal(zhDict.composerRowCount, '已启用 {n}/{total} 名专家');
   assert.equal(zhDict.followMain, '跟随主会话');
   assert.equal(zhDict.follow, '跟随');
   assert.equal(zhDict.allTools, '全部');
@@ -297,6 +301,9 @@ test('en copy: section title, specialist names, and key phrases', () => {
   assert.equal(enDict.title, 'Agent delegation');
   assert.equal(enDict.schemeNameDefault, 'Default');
   assert.equal(enDict.followMain, 'Follow main session');
+  assert.equal(enDict.composerRowLabel, 'Agent delegation');
+  assert.equal(enDict.composerRowOff, 'Off');
+  assert.equal(enDict.composerRowCount, '{n}/{total} specialists on');
   same(
     T.AGENT_IDS.map((agent) => enDict[`agent.${agent}.name`]),
     ['Explorer', 'Oracle', 'Designer', 'Fixer', 'Observer'],
@@ -550,12 +557,12 @@ const zhT = makeT(zhDict);
 
 test('apply registers dictionaries, injects the section slot with order 12', async () => {
   const form = makeFakeForm({ status: 'loading' });
-  const { ctx, calls, face } = makeFakeCtx(form, zhT);
+  const { ctx, calls } = makeFakeCtx(form, zhT);
   const disposer = mod.apply(ctx);
 
   same(calls.localeRegister, [['opencode-slim', { zh: zhDict, en: enDict }]]);
-  assert.deepEqual(calls.slotInject, ['settings.section']);
-  assert.equal(calls.slotRegister.length, 1);
+  assert.deepEqual(calls.slotInject, ['settings.section', 'conversation.input.model.options']);
+  assert.equal(calls.slotRegister.length, 2);
   const { options, component } = calls.slotRegister[0];
   assert.equal(typeof component, 'function');
   assert.notEqual(component, T.DelegationSection, 'registered entry is the boundary wrapper');
@@ -564,6 +571,7 @@ test('apply registers dictionaries, injects the section slot with order 12', asy
   assert.equal(options.locale, 'opencode-slim');
   assert.equal(options.order, 12, 'between 模型 (10) and 内置插件 (15)');
   assert.equal(options.label(), zhDict.nav);
+  const face = () => calls.slotRegister[0].options.inject();
   const composed = face();
   assert.equal(composed.t('title'), zhDict.title);
   // The wrapper passes outlet props through to DelegationSection: mounting it
@@ -578,6 +586,129 @@ test('apply registers dictionaries, injects the section slot with order 12', asy
   assert.match(wrapped.container.textContent, new RegExp(zhDict.title));
   await wrapped.unmount();
   disposer();
+});
+
+test('apply injects the composer row into the model menu slot (order 20)', async () => {
+  const form = makeFakeForm({ status: 'loading' });
+  const { ctx, calls } = makeFakeCtx(form, zhT);
+  const disposer = mod.apply(ctx);
+
+  const composer = calls.slotRegister[1];
+  assert.ok(composer, 'a second slot entry is registered');
+  assert.equal(composer.options.name, 'conversation.input.model.options');
+  assert.equal(composer.options.id, 'opencode-slim');
+  assert.equal(composer.options.locale, 'opencode-slim');
+  assert.equal(composer.options.order, 20, 'after the Team 模式 entry, which registers no order');
+  assert.equal(composer.options.label(), zhDict.composerRowLabel);
+  assert.equal(composer.component, T.ComposerDelegationRow, 'the row component mounts directly');
+
+  // The composer face carries the same t / page store / actions as the section
+  // face, so the row mirrors live settings state.
+  const composerFace = () => calls.slotRegister[1].options.inject();
+  const face = composerFace();
+  assert.equal(face.t('composerRowLabel'), zhDict.composerRowLabel);
+  assert.equal(typeof face.hooks.page.getSnapshot, 'function');
+  assert.equal(typeof face.hooks.page.subscribe, 'function');
+  assert.equal(typeof face.actions.toggleMaster, 'function');
+
+  // Loading page: the row renders nothing inside the menu.
+  const loading = await mount(
+    jsx(composer.component, {
+      t: face.t,
+      hooks: { page: face.hooks.page },
+      actions: face.actions,
+    }),
+  );
+  assert.equal(loading.container.textContent, '');
+  await loading.unmount();
+
+  // Ready page: the row summarizes enabled specialists and mirrors the master
+  // switch; clicking it toggles delegation from inside the menu.
+  form.setReady(T.defaultConfig());
+  const toggles = [];
+  const row = await mount(
+    jsx(composer.component, {
+      t: face.t,
+      hooks: { page: face.hooks.page },
+      actions: Object.assign({}, face.actions, {
+        toggleMaster: function (next) { toggles.push(next); },
+      }),
+    }),
+  );
+  const rowSwitch = getByRole(row.container, 'switch');
+  assert.match(row.container.textContent, new RegExp(zhDict.composerRowLabel));
+  assert.match(row.container.textContent, /已启用 5\/5 名专家/);
+  assert.equal(rowSwitch.getAttribute('aria-checked'), 'true');
+  click(rowSwitch);
+  assert.deepEqual(toggles, [false]);
+  await row.unmount();
+  disposer();
+});
+
+// ── ComposerDelegationRow: the model-menu summary row ───────────────────────
+
+/** Recording actions for direct component calls (calls keyed per action). */
+function recordingComposerActions() {
+  const calls = { toggleMaster: [], toggleSpecialist: [] };
+  return {
+    calls,
+    toggleMaster: (value) => calls.toggleMaster.push([value]),
+    toggleSpecialist: (agent, value) => calls.toggleSpecialist.push([agent, value]),
+  };
+}
+
+/**
+ * The row is plain JSX (a div with text spans and one Switch), so the
+ * usePage branch (the settings-shell adaptation) is asserted structurally:
+ * call the component and walk the returned element tree. The production
+ * wiring (bare store → live re-render, real switch clicks) is covered by the
+ * apply-driven mounts above.
+ */
+function renderRow(page, dict, actions) {
+  const element = T.ComposerDelegationRow({ t: makeT(dict), usePage: () => page, actions });
+  const out = { text: '', switches: [] };
+  const walk = (node) => {
+    if (node === null || node === undefined || typeof node === 'boolean') return;
+    if (typeof node === 'string' || typeof node === 'number') { out.text += String(node); return; }
+    if (Array.isArray(node)) { for (const child of node) walk(child); return; }
+    if (typeof node.type === 'function') { out.switches.push(node); return; }
+    if (node.props) walk(node.props.children);
+  };
+  walk(element);
+  return out;
+}
+
+test('composer row renders the enabled count and mirrors the master switch', () => {
+  const actions = recordingComposerActions();
+  const row = renderRow(pageOf(T.defaultConfig(), zhDict), zhDict, actions);
+  assert.match(row.text, /智能体委派/);
+  assert.match(row.text, /已启用 5\/5 名专家/);
+  assert.equal(row.switches.length, 1);
+  assert.equal(row.switches[0].props.checked, true);
+  assert.equal(typeof row.switches[0].props.onToggle, 'function', 'the switch toggles delegation from inside the menu');
+  row.switches[0].props.onToggle(false);
+  assert.deepEqual(actions.calls.toggleMaster, [[false]]);
+});
+
+test('composer row says 已停用 when delegation is off', () => {
+  const actions = recordingComposerActions();
+  const off = T.applyAction(T.defaultConfig(), { type: 'toggleMaster', value: false });
+  const row = renderRow(pageOf(off, zhDict), zhDict, actions);
+  assert.match(row.text, /智能体委派/);
+  assert.match(row.text, /已停用/);
+  assert.equal(row.switches[0].props.checked, false);
+});
+
+test('composer row hides until the page is ready', () => {
+  const row = renderRow({ status: 'loading' }, zhDict, recordingComposerActions());
+  assert.equal(row.text, '');
+  assert.equal(row.switches.length, 0, 'no controls before the form is ready');
+});
+
+test('composer row renders the English summary copy', () => {
+  const row = renderRow(pageOf(T.defaultConfig(), enDict), enDict, recordingComposerActions());
+  assert.match(row.text, /Agent delegation/);
+  assert.match(row.text, /5\/5 specialists on/);
 });
 
 test('apply derives the page from the form and fences writes with the revision', async () => {

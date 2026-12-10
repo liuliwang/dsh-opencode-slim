@@ -62,6 +62,11 @@
       '.' + CSS_PREFIX + '-switch.is-on::after{transform:translateX(16px);background:var(--dsw-alias-label-primary-foreground,#fff)}',
       '.' + CSS_PREFIX + '-switch:disabled{opacity:.4;cursor:default}',
       '.' + CSS_PREFIX + '-switch:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}',
+      // ticket 10: composer model-menu row (compact menu-width layout).
+      '.' + CSS_PREFIX + '-composerrow{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:34px;padding:6px 12px;box-sizing:border-box;user-select:none}',
+      '.' + CSS_PREFIX + '-composerrowtext{display:flex;align-items:baseline;min-width:0}',
+      '.' + CSS_PREFIX + '-composerrowlabel{font-size:13px;line-height:18px;color:var(--dsw-alias-label-primary);white-space:nowrap}',
+      '.' + CSS_PREFIX + '-composerrowmeta{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,var(--dsw-alias-label-tertiary));margin-left:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
       '.' + CSS_PREFIX + '-select{height:28px;border-radius:8px;border:1px solid var(--dsw-alias-border-l3);background:transparent;color:inherit;padding:0 8px;font-size:12px;line-height:18px;cursor:pointer}',
       '.' + CSS_PREFIX + '-select:disabled{opacity:.4;cursor:default}',
       '.' + CSS_PREFIX + '-btn{height:28px;border:none;border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary);padding:0 10px;font-size:12px;line-height:18px;cursor:pointer}',
@@ -796,6 +801,9 @@
     reloaded: '设置已更新，已为你重新载入',
     loading: '正在加载设置…',
     unavailable: '设置暂时不可用。',
+    composerRowLabel: '智能体委派',
+    composerRowOff: '已停用',
+    composerRowCount: '已启用 {n}/{total} 名专家',
     'agent.explorer.name': '侦察',
     'agent.explorer.duty': '读代码、读文档、查资料，把问题找出来。不改文件。',
     'agent.oracle.name': '顾问',
@@ -851,6 +859,9 @@
     reloaded: 'Settings were updated elsewhere; reloaded for you.',
     loading: 'Loading settings…',
     unavailable: 'Settings are unavailable right now.',
+    composerRowLabel: 'Agent delegation',
+    composerRowOff: 'Off',
+    composerRowCount: '{n}/{total} specialists on',
     'agent.explorer.name': 'Explorer',
     'agent.explorer.duty': 'Read code, docs and references to locate the problem. Never changes files.',
     'agent.oracle.name': 'Oracle',
@@ -1100,6 +1111,78 @@
             ? function () { props.onToggle(!props.checked); }
             : undefined,
         });
+      }
+
+      // ── composer menu row (ticket 10) ─────────────────────────────────────
+      // A 智能体委派 row inside the composer's model/options menu — the same
+      // occupant list as the Team 模式 switch, so the composer finally shows
+      // where delegation lives. Label + live state on the left, the master
+      // switch on the right. Pure display of the shared pageStore (no
+      // optimistic update); the toggle goes through the same actions.
+      // toggleMaster the settings section uses, so both views stay in sync.
+
+      /**
+       * Face adaptation: the settings shell converts an injected
+       * hooks:{page} into a usePage(selector) prop; other slot hosts may pass
+       * the bare { getSnapshot, subscribe } store through verbatim. Support
+       * both contracts, and render nothing until the page is ready so the
+       * menu never flashes a loading row.
+       */
+      function ComposerDelegationRow(props) {
+        if (typeof props.usePage === 'function') {
+          return renderComposerRow(props.usePage(function (snapshot) { return snapshot; }), props);
+        }
+        if (props.hooks && props.hooks.page && typeof props.hooks.page.getSnapshot === 'function') {
+          return jsx.jsx(ComposerRowFromStore, Object.assign({}, props, { pageStore: props.hooks.page }));
+        }
+        return null;
+      }
+
+      /** Subscribe to the bare store manually (no useSyncExternalStore dependency). */
+      function ComposerRowFromStore(props) {
+        var store = props.pageStore;
+        var versionState = react.useState(0);
+        var version = versionState[0]; // read so each bump re-renders
+        var setVersion = versionState[1];
+        react.useEffect(function () {
+          if (typeof store.subscribe !== 'function') return undefined;
+          return store.subscribe(function () {
+            setVersion(function (v) { return v + 1; });
+          });
+        }, [store]);
+        return renderComposerRow(store.getSnapshot(), props, version);
+      }
+
+      /** Shared row markup; `page` is the derived page snapshot or null. */
+      function renderComposerRow(page, props) {
+        if (!page || page.status !== 'ready') return null;
+        var t = props.t;
+        var agents = Array.isArray(page.agents) ? page.agents : [];
+        var enabledCount = 0;
+        for (var i = 0; i < agents.length; i++) {
+          if (agents[i].enabled === true) enabledCount += 1;
+        }
+        var meta = page.masterEnabled === true
+          ? t('composerRowCount', { n: enabledCount, total: agents.length })
+          : t('composerRowOff');
+        return jsx.jsxs('div', {
+          className: CSS_PREFIX + '-composerrow',
+          // Keep menu semantics from swallowing the switch press (close-on-click).
+          onClick: function (event) { event.stopPropagation(); },
+          children: [
+            jsx.jsxs('span', { className: CSS_PREFIX + '-composerrowtext', children: [
+              jsx.jsx('span', { className: CSS_PREFIX + '-composerrowlabel', children: t('composerRowLabel') }, 'label'),
+              jsx.jsx('span', { className: CSS_PREFIX + '-composerrowmeta', children: meta }, 'meta'),
+            ] }, 'text'),
+            jsx.jsx(Switch, {
+              checked: page.masterEnabled === true,
+              label: t('masterLabel'),
+              onToggle: props.actions && typeof props.actions.toggleMaster === 'function'
+                ? props.actions.toggleMaster
+                : undefined,
+            }),
+          ],
+        }, 'root');
       }
 
       function AgentRow(props) {
@@ -2221,7 +2304,36 @@
             });
           });
 
+          // Composer menu row (ticket 10): the same occupant list as the Team
+          // 模式 switch (conversation.input.model.options); order 20 places it
+          // after that entry, which registers no order. The injected face is
+          // the same one the settings section gets, so the row mirrors live
+          // settings state. An older host without this slot throws on inject —
+          // keep the settings section alive and skip the row.
+          var disposeComposerSlot = null;
+          try {
+            disposeComposerSlot = ctx.slots.inject('conversation.input.model.options', function () {
+              return ctx.slots.register({
+                name: 'conversation.input.model.options',
+                id: NS,
+                order: 20,
+                label: function () { return t('composerRowLabel'); },
+                locale: NS,
+                inject: function () {
+                  return {
+                    t: t,
+                    hooks: { page: { getSnapshot: pageStore.getSnapshot, subscribe: pageStore.subscribe } },
+                    actions: actions,
+                  };
+                },
+              }, ComposerDelegationRow);
+            });
+          } catch (error) {
+            try { console.warn('[dsh-opencode-slim] composer menu row unavailable in this host', error); } catch (_) {}
+          }
+
           return function () {
+            if (disposeComposerSlot !== null) disposeComposerSlot();
             disposeSlot();
             disposeForm();
             disposeLocale();
@@ -2245,6 +2357,7 @@
           clientCss: clientCssText(),
           Probe: Probe,
           DelegationSection: DelegationSection,
+          ComposerDelegationRow: ComposerDelegationRow,
           Switch: Switch,
           AgentRow: AgentRow,
           SchemeDropdown: SchemeDropdown,
