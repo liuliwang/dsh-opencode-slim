@@ -253,13 +253,23 @@ function firstLine(text, cap = 60) {
  * only the task — the role prompt arrives through the child's prompt section,
  * attached by the `agent/created` listener before the first request.
  *
+ * `subagents` is the parent session's own registry, captured at attach time by
+ * the wiring and closed over by the tool. It must NOT be re-read here: on the
+ * real host the cordis guard rejects service property access from realms that
+ * hold no inject grant for it — `parent.ctx.subagents` inside a tool execute
+ * throws `cannot get property "subagents" without inject` (the attach-time
+ * listener realm is granted, which is why the capture there works and this
+ * call site must reuse it). This mirrors the built-in dsh-tool-subagent,
+ * whose execute closure also uses the module context resolved by its own
+ * `inject` declaration instead of `exec.agent.ctx`.
+ *
  * `agentOptions` (ticket 07) is the resolved model assignment or undefined:
  * the field name matches the host seam (`SubagentStartRequest.agentOptions`,
  * dsh-subagent types.ts:172-177), which the spawn backend merges over the
  * parent's route (child-agent.ts:98-119). Omitting it is the documented
  * inherit path — no route fields reach the child at all.
  */
-async function spawnSpecialist({ delegation, parent, signal, specialist, task, cwd, childId, agentOptions }) {
+async function spawnSpecialist({ delegation, parent, subagents, signal, specialist, task, cwd, childId, agentOptions }) {
   const label = `${specialist.name} · ${firstLine(task)}`;
   const taken = delegation.takenNames(parent.id);
   let attempt = 1;
@@ -273,7 +283,7 @@ async function spawnSpecialist({ delegation, parent, signal, specialist, task, c
       continue;
     }
     try {
-      const started = await parent.ctx.subagents.startActivation({
+      const started = await subagents.startActivation({
         provider: SPAWN_PROVIDER,
         label,
         name,
@@ -314,7 +324,7 @@ async function spawnSpecialist({ delegation, parent, signal, specialist, task, c
  * value its own description. A single enabled specialist compiles to a flat
  * one-entry `enum` carrying the duty in the property description.
  */
-export function createDelegateTool({ config, delegation, liveNow, getLlm }) {
+export function createDelegateTool({ config, delegation, liveNow, getLlm, subagents }) {
   const enabled = enabledSpecialists(config);
   const agentProperty =
     enabled.length === 1
@@ -439,6 +449,7 @@ export function createDelegateTool({ config, delegation, liveNow, getLlm }) {
         const started = await spawnSpecialist({
           delegation,
           parent: exec.agent,
+          subagents,
           signal: exec.signal,
           specialist,
           task: args.task,
@@ -480,8 +491,8 @@ export function createDelegateTool({ config, delegation, liveNow, getLlm }) {
  * `onGone` fires once from the scope-death cleanup so the caller can drop the
  * surface from its ledger.
  */
-function attachParentSurface(agent, config, delegation, liveNow, getLlm, onGone) {
-  const tool = createDelegateTool({ config, delegation, liveNow, getLlm });
+function attachParentSurface(agent, config, delegation, subagents, liveNow, getLlm, onGone) {
+  const tool = createDelegateTool({ config, delegation, liveNow, getLlm, subagents });
   // Sections register through the agent scope's own SystemPrompt service
   // (scoped registration; the service resolves orders centrally).
   const systemPrompt = agent.ctx.systemPrompt;
@@ -712,10 +723,21 @@ export function wireDelegation(ctx, config) {
   // plugin composes at the profile root, where the service never resolves —
   // a root-level `ctx.inject(['subagents'])` would never fire, so the old
   // wiring left the live check permanently false and no session ever got the
-  // tool. Resolve it from each agent's own context instead: agent.ctx is the
-  // session scope (the same path spawnSpecialist already uses for
-  // startActivation), so the live check sees exactly what that session can
-  // spawn with.
+  // tool. Resolve it from each agent's own context — agent.ctx is the session
+  // scope, and this listener runs in a realm where the read is granted (the
+  // same realm that already resolves agent.ctx.tools / agent.ctx.systemPrompt
+  // in attachParentSurface).
+  //
+  // The resolved registry is then CAPTURED into the surface entry and closed
+  // over by the tool: re-reading `parent.ctx.subagents` inside the tool's
+  // execute realm hits the cordis inject guard — `cannot get property
+  // "subagents" without inject` (observed live: the tool attached fine but
+  // every delegation attempt died at spawn). This mirrors the built-in
+  // dsh-tool-subagent, whose execute closure uses the module context granted
+  // by its own `inject = ['tools', 'subagents', ...]` declaration rather than
+  // `exec.agent.ctx`. The instance is stable for the session's lifetime, so
+  // the capture stays valid; mid-session provider changes are visible through
+  // the same registry object (`getProvider` reads live state).
   const subagentsFor = (agent) => {
     try {
       const agentCtx = agent?.ctx;
@@ -725,7 +747,7 @@ export function wireDelegation(ctx, config) {
       return undefined;
     }
   };
-  const liveNowFor = (agent) => delegationLive(config, subagentsFor(agent));
+  const liveNowFor = (subagents) => delegationLive(config, subagents);
   // The host `llm` service is resolved at execute time, not at attach time
   // (ticket 07): the preflight must see the registration the host has at the
   // moment of the delegation. A context without `get` yields undefined — the
@@ -750,7 +772,7 @@ export function wireDelegation(ctx, config) {
     for (const entry of parentSurfaces.values()) {
       let live;
       try {
-        live = liveNowFor(entry.agent);
+        live = liveNowFor(entry.subagents);
       } catch {
         continue;
       }
@@ -777,9 +799,13 @@ export function wireDelegation(ctx, config) {
       // Delegated child spawned by someone else: leave it untouched.
       if (!isParentless(agent)) return;
       // Main session: surface the tool + routing while delegation is live.
-      if (!liveNowFor(agent)) return;
-      const entry = { agent, live: true, surface: null };
-      entry.surface = attachParentSurface(agent, config, delegation, () => liveNowFor(agent), getLlm, () => {
+      // The session's registry is resolved once here (granted realm) and
+      // captured into the entry — the tool's execute realm must reuse the
+      // capture instead of re-reading agent.ctx (cordis inject guard).
+      const subagents = subagentsFor(agent);
+      if (!liveNowFor(subagents)) return;
+      const entry = { agent, subagents, live: true, surface: null };
+      entry.surface = attachParentSurface(agent, config, delegation, subagents, () => liveNowFor(subagents), getLlm, () => {
         parentSurfaces.delete(agent.id);
       });
       parentSurfaces.set(agent.id, entry);

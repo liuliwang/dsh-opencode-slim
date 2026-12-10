@@ -91,15 +91,23 @@ function makePluginCtx({ providers = new Set(['spawn']) } = {}) {
 
 /** Agent fake: records tool + section registrations on its own scope. */
 function makeAgent({ id = 'agent-main', parentless = true, providers = new Set(['spawn']) } = {}) {
-  const attached = { tools: [], sections: [], unregistered: false };
+  const attached = { tools: [], sections: [], unregistered: false, specs: [] };
   const agent = {
     id,
     session: { header: parentless ? {} : { parentSession: 'parent-1', origin: 'subagent' } },
     ctx: {
       // Session-leaf registry: the real host provides `subagents` on every
-      // agent scope (loader patch row `subagent`), and delegation resolves
-      // its live check through exactly this path.
-      subagents: { getProvider: (name) => (providers.has(name) ? { name } : undefined) },
+      // agent scope (loader patch row `subagent`) — one service object that
+      // both answers getProvider (the live check, resolved at attach time in
+      // the granted listener realm) and takes startActivation (the spawn,
+      // through the capture the wiring hands the tool's execute realm).
+      subagents: {
+        getProvider: (name) => (providers.has(name) ? { name } : undefined),
+        async startActivation(spec) {
+          attached.specs.push(spec);
+          return { childId: spec.childId, name: spec.name };
+        },
+      },
       tools: {
         register: (tool) => {
           attached.tools.push(tool);
@@ -121,32 +129,41 @@ function makeAgent({ id = 'agent-main', parentless = true, providers = new Set([
 }
 
 /**
- * Parent-agent fake whose `startActivation` emulates the host's sibling-name
- * reservation: a name already used by this parent rejects with the host's
- * DUPLICATE_AGENT_NAME error code before anything is reserved.
+ * Parent-agent fake emulating the real host's execute realm: cordis rejects
+ * service property access from realms that hold no inject grant, so reading
+ * `parent.ctx.subagents` inside a tool execute throws `cannot get property
+ * "subagents" without inject` (observed live, 2026-12-10 — the first host run
+ * attached the tool fine but every delegation died at spawn). The registry the
+ * wiring captured at attach time comes back separately as `registry`; any code
+ * path that re-reads parent.ctx fails right here instead of only on the host.
+ * `startActivation` emulates the host's sibling-name reservation: a name
+ * already used by this parent rejects with DUPLICATE_AGENT_NAME.
  */
 function makeParent() {
   const used = new Set();
   const specs = [];
+  const registry = {
+    async startActivation(spec) {
+      specs.push(spec);
+      if (used.has(spec.name)) {
+        throw Object.assign(new Error(`agent name "${spec.name}" is already used`), {
+          code: 'DUPLICATE_AGENT_NAME',
+        });
+      }
+      used.add(spec.name);
+      return { childId: spec.childId, name: spec.name };
+    },
+  };
   const agent = {
     id: 'main-1',
     session: { header: {} },
     ctx: {
-      subagents: {
-        async startActivation(spec) {
-          specs.push(spec);
-          if (used.has(spec.name)) {
-            throw Object.assign(new Error(`agent name "${spec.name}" is already used`), {
-              code: 'DUPLICATE_AGENT_NAME',
-            });
-          }
-          used.add(spec.name);
-          return { childId: spec.childId, name: spec.name };
-        },
+      get subagents() {
+        throw new Error('cannot get property "subagents" without inject');
       },
     },
   };
-  return { agent, specs };
+  return { agent, specs, registry };
 }
 
 /** Standalone delegation bookkeeping for tool-level tests. */
@@ -529,9 +546,9 @@ test('tool schema: a single enabled specialist compiles to a flat one-entry enum
 });
 
 test('execute: spawns a fresh-context child and returns the delegation receipt', async () => {
-  const { agent, specs } = makeParent();
+  const { agent, specs, registry } = makeParent();
   const delegation = stubDelegation();
-  const tool = createDelegateTool({ config: configStub(), delegation, liveNow: () => true });
+  const tool = createDelegateTool({ config: configStub(), delegation, liveNow: () => true, subagents: registry });
   const signal = Symbol('signal');
 
   const result = await tool.execute(
@@ -562,17 +579,17 @@ test('execute: spawns a fresh-context child and returns the delegation receipt',
 });
 
 test('execute: an empty cwd stays undefined', async () => {
-  const { agent, specs } = makeParent();
-  const tool = createDelegateTool({ config: configStub(), delegation: stubDelegation(), liveNow: () => true });
+  const { agent, specs, registry } = makeParent();
+  const tool = createDelegateTool({ config: configStub(), delegation: stubDelegation(), liveNow: () => true, subagents: registry });
   await tool.execute({ agent: 'oracle', task: 't' }, { agent });
   assert.equal(specs[0].cwd, undefined);
 });
 
 test('execute: retries with -2 on the host duplicate-name error and on ledger hits', async () => {
-  const { agent, specs } = makeParent();
+  const { agent, specs, registry } = makeParent();
   const delegation = stubDelegation();
   delegation.rememberName(agent.id, 'explorer'); // ledger says the base name is taken
-  const tool = createDelegateTool({ config: configStub(), delegation, liveNow: () => true });
+  const tool = createDelegateTool({ config: configStub(), delegation, liveNow: () => true, subagents: registry });
 
   const result = await tool.execute({ agent: 'explorer', task: 't' }, { agent });
   assert.equal(result.subagent, 'explorer-2');
@@ -581,24 +598,56 @@ test('execute: retries with -2 on the host duplicate-name error and on ledger hi
   // And the live host path: a fresh ledger, the fake parent rejects the first
   // name with DUPLICATE_AGENT_NAME.
   const fresh = makeParent();
-  const freshTool = createDelegateTool({ config: configStub(), delegation: stubDelegation(), liveNow: () => true });
+  const freshTool = createDelegateTool({ config: configStub(), delegation: stubDelegation(), liveNow: () => true, subagents: fresh.registry });
   const retry = await freshTool.execute({ agent: 'fixer', task: 't' }, { agent: fresh.agent });
   assert.equal(retry.subagent, 'fixer');
-  const taken = fresh.agent.ctx.subagents;
+  const taken = fresh.registry;
   await taken.startActivation({ name: 'fixer' }).catch(() => {}); // pre-occupy 'fixer' at the host
   const second = await freshTool.execute({ agent: 'fixer', task: 't' }, { agent: fresh.agent });
   assert.equal(second.subagent, 'fixer-2');
 });
 
 test('execute: parallel delegations do not block each other and never share a name', async () => {
-  const { agent } = makeParent();
-  const tool = createDelegateTool({ config: configStub(), delegation: stubDelegation(), liveNow: () => true });
+  const { agent, registry } = makeParent();
+  const tool = createDelegateTool({ config: configStub(), delegation: stubDelegation(), liveNow: () => true, subagents: registry });
   const [first, second] = await Promise.all([
     tool.execute({ agent: 'explorer', task: 'a' }, { agent }),
     tool.execute({ agent: 'explorer', task: 'b' }, { agent }),
   ]);
   assert.notEqual(first.subagent, second.subagent);
   assert.deepEqual([first.subagent, second.subagent].sort(), ['explorer', 'explorer-2']);
+});
+
+test('execute: the wiring capture survives the guarded execute realm (cordis inject guard)', async () => {
+  // Regression (2026-12-10): the first real-host run attached the tool fine
+  // but every delegation died with `cannot get property "subagents" without
+  // inject` — the tool re-read parent.ctx.subagents inside its execute realm,
+  // where cordis grants no service property access. The wiring must capture
+  // the session registry at attach time (granted listener realm) and close
+  // over it. This drives the full path: wiring → agent/created → attached
+  // tool → spawn, with the execute-realm agent facade refusing property
+  // access exactly like the real host.
+  const { ctx } = makePluginCtx();
+  wireDelegation(ctx, configStub());
+  const agent = makeAgent();
+  ctx.emit('agent/created', { agent });
+  const tool = agent.attached.tools[0];
+  assert.equal(tool.name, DELEGATE_TOOL_NAME);
+
+  const guarded = {
+    id: agent.id,
+    session: agent.session,
+    ctx: {
+      get subagents() {
+        throw new Error('cannot get property "subagents" without inject');
+      },
+    },
+  };
+  const result = await tool.execute({ agent: 'explorer', task: 't' }, { agent: guarded });
+  assert.equal(result.agent, 'explorer');
+  assert.equal(result.subagent, 'explorer');
+  assert.equal(agent.attached.specs.length, 1, 'the captured session registry took the spawn');
+  assert.equal(agent.attached.specs[0].name, 'explorer');
 });
 
 test('execute: degrades gracefully when delegation is disabled or the specialist is not enabled', async () => {
@@ -683,10 +732,10 @@ function assignmentStub() {
 const assign = (model, effort = 'default') => ({ enabled: true, model, effort, externalTools: 'all' });
 
 test('ticket 07: inherit spawns with no agentOptions and never preflights', async () => {
-  const { agent, specs } = makeParent();
+  const { agent, specs, registry } = makeParent();
   const llm = makeLlm();
   const { config } = assignmentStub();
-  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm });
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
   const result = await tool.execute({ agent: 'oracle', task: 't' }, { agent });
   assert.equal('agentOptions' in specs[0], false, 'inherit sends no model option at all');
   assert.equal(result.model, '跟随主会话');
@@ -695,11 +744,11 @@ test('ticket 07: inherit spawns with no agentOptions and never preflights', asyn
 });
 
 test('ticket 07: a concrete model preflights and spawns assigned; 默认 effort sends model only', async () => {
-  const { agent, specs } = makeParent();
+  const { agent, specs, registry } = makeParent();
   const llm = makeLlm();
   const { config, specialists } = assignmentStub();
   specialists.explorer = assign({ provider: 'pi-ai', model: 'assigned-model' });
-  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm });
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
   const result = await tool.execute({ agent: 'explorer', task: 't' }, { agent });
   assert.deepEqual(specs[0].agentOptions, { provider: 'pi-ai', model: 'assigned-model' }, 'model without effort field');
   assert.equal('reasoningEffort' in specs[0].agentOptions, false);
@@ -708,11 +757,11 @@ test('ticket 07: a concrete model preflights and spawns assigned; 默认 effort 
 });
 
 test('ticket 07: a non-default effort rides along and is described in the result', async () => {
-  const { agent, specs } = makeParent();
+  const { agent, specs, registry } = makeParent();
   const llm = makeLlm();
   const { config, specialists } = assignmentStub();
   specialists.designer = assign({ provider: 'acme', model: 'm-1' }, 'minimal');
-  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm });
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
   const result = await tool.execute({ agent: 'designer', task: 't' }, { agent });
   assert.deepEqual(specs[0].agentOptions, { provider: 'acme', model: 'm-1', reasoningEffort: 'minimal' });
   assert.equal(result.model, 'acme/m-1 (effort minimal)');
@@ -720,11 +769,11 @@ test('ticket 07: a non-default effort rides along and is described in the result
 });
 
 test('ticket 07: the assignment is re-read per call, so a settings change applies to the next delegation', async () => {
-  const { agent, specs } = makeParent();
+  const { agent, specs, registry } = makeParent();
   const llm = makeLlm();
   const { config, specialists } = assignmentStub();
   specialists.observer = assign({ provider: 'pi-ai', model: 'first-model' });
-  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm });
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
   await tool.execute({ agent: 'observer', task: 'a' }, { agent });
   assert.equal(specs[0].agentOptions.model, 'first-model');
   // Mutate the live scheme exactly like a settings-page write would (the
@@ -737,7 +786,7 @@ test('ticket 07: the assignment is re-read per call, so a settings change applie
 });
 
 test('ticket 07: a failed preflight still spawns on the parent route and carries the reason', async () => {
-  const { agent, specs } = makeParent();
+  const { agent, specs, registry } = makeParent();
   const llm = {
     resolveCallConfig: async () => {
       throw Object.assign(new Error('no adapter registered for provider "gone"'), { code: 'NO_ADAPTER' });
@@ -745,7 +794,7 @@ test('ticket 07: a failed preflight still spawns on the parent route and carries
   };
   const { config, specialists } = assignmentStub();
   specialists.explorer = assign({ provider: 'gone', model: 'x' }, 'high');
-  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm });
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
   const result = await tool.execute({ agent: 'explorer', task: 't' }, { agent });
   assert.equal(specs.length, 1, 'the child still spawns');
   assert.equal('agentOptions' in specs[0], false, 'on the parent route, not the unusable one');
@@ -756,10 +805,10 @@ test('ticket 07: a failed preflight still spawns on the parent route and carries
 });
 
 test('ticket 07: a missing llm service is a preflight failure, not a crash', async () => {
-  const { agent, specs } = makeParent();
+  const { agent, specs, registry } = makeParent();
   const { config, specialists } = assignmentStub();
   specialists.observer = assign({ provider: 'pi-ai', model: 'm' });
-  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => undefined });
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => undefined, subagents: registry });
   const result = await tool.execute({ agent: 'observer', task: 't' }, { agent });
   assert.equal('agentOptions' in specs[0], false);
   assert.equal(result.model, '跟随主会话');
@@ -771,17 +820,20 @@ test('ticket 07: configured assignments never consult the Session model whitelis
   // + the Session policy gate (model-selection.ts:100-128); per spec B this
   // tool must not: the assignment flows straight to preflight + spawn. These
   // probes throw if any whitelist surface is ever touched.
-  const { agent, specs } = makeParent();
-  agent.ctx.subagents.assertAllowedModelSelection = () => {
+  const { agent, specs, registry } = makeParent();
+  // The whitelist probes hang off the captured registry: the execute realm's
+  // parent.ctx is guarded (see makeParent), and the Session policy surfaces —
+  // if ever consulted — would live on the subagents service.
+  registry.assertAllowedModelSelection = () => {
     throw new Error('whitelist consulted');
   };
-  agent.ctx.subagents.getModelSelectionPolicy = () => {
+  registry.getModelSelectionPolicy = () => {
     throw new Error('whitelist consulted');
   };
   const llm = makeLlm();
   const { config, specialists } = assignmentStub();
   specialists.observer = assign({ provider: 'p', model: 'm' });
-  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm });
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
   const result = await tool.execute({ agent: 'observer', task: 't' }, { agent });
   assert.equal(result.model, 'p/m');
   assert.equal(specs[0].agentOptions.model, 'm');
