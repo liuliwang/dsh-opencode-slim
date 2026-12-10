@@ -1656,7 +1656,12 @@
       function DelegationSection(props) {
         var t = props.t;
         var usePageMissing = typeof props.usePage !== 'function';
-        var page = usePageMissing ? { status: 'unavailable' } : props.usePage();
+        // The renderer's converted hook is usePage(selector): it applies the
+        // selector to the snapshot, so pass an identity projection of the whole
+        // page object (snapshots are stable references between updates).
+        var page = usePageMissing
+          ? { status: 'unavailable' }
+          : props.usePage(function (snapshot) { return snapshot; });
         // Open scheme popover, if any: { kind: null | 'create' | 'rename' |
         // 'delete', nonce, schemeId?, initialName? }. The nonce keys the popover
         // component so every open remounts it fresh (focus reset included).
