@@ -4,7 +4,7 @@
 
 **Blocked by:** 其余全部 ticket（02–08）
 
-**Status:** in acceptance (lead, 2026-12-09；v0.1.0 已装进当前 profile（junction → D:\BaiduSyncdisk\AI works\dsh-opencode-slim），restart-required；重启后的人工走查见 Comments 清单)
+**Status:** in acceptance (lead, 2026-12-10；v0.1.0 已装进当前 profile（junction → D:\BaiduSyncdisk\AI works\dsh-opencode-slim）；**2026-12-10 修复 link 安装的 peerDependencies 缺陷后插件已激活（fiberPhase: active）**。剩余项为用户侧 GUI 走查，见 Comments 清单)
 
 - [ ] spec「User Stories」的 12 条在 Desktop 里逐条走通，每条写明操作步骤和结果，记录附在本 ticket 的评论里。
 - [ ] 中文和英文界面各完整看一遍设置页：文案齐全、没有漏翻、与宿主页面风格协调。
@@ -20,6 +20,7 @@
 - 需要用户点头的人工验收集中在这里做一次；各 ticket 自带的人工过目（见 spec「Testing Decisions」）仍按 ticket 进行。
 - 2026-12-09（fix-review）mid-session master-off 可行性核查结论：**宿主工具 DSL 支持在会话中途移除工具，无需等重启**。证据（只读探查当前安装 `app.asar\dsh`）：`@deepseek-ai/dsh-tools` `lib/index.js:431-444` 的 `register()` 契约明确返回「the exact disposer that unregisters the tool」，且按智能体自身作用域注册；`@deepseek-ai/dsh-scope` `lib/index.js:21-38` 的 `NamedEntries.insert` 撤销是幂等的 `data.delete(name)`，直接作用于活动作用域；`dsh-tools` `lib/index.js:480-497` 的工具解析逐次遍历 `layer.tools.entries()`（无会话启动快照），故移除从智能体下一轮对话生效。宿主已有同类事件面：`loader/volatile-update`（`index.js:174-177` 已订阅它刷新外部工具面板，设置字段为 `.volatile()`）。因此 `delegation.js` 现在订阅该事件做同步：master 关（或所有专家停用）即从存活的 lead 会话摘除 `slim_delegate`，重新打开则原作用域内恢复；不再保留旧的「已建会话保留工具、调用时报错」降级行为，`README` 用法一节已同步更新。
 - 2026-12-09（lead，发布）：code-review（双轴）→ 8 项发现全部修复（fix-review 波，253/253）；README 重写为 0.1.0 终稿；版本 0.1.0 + tag v0.1.0 @e3f04b1；remove_bundle（旧 02 worktree junction）→ install_bundle 自 D: 集成检出，`+ dsh-opencode-slim 0.1.0`，enabled，restart-required。免构建直装与运行时零依赖复核成立。全部实现 worktree 已清理（分支保留）。
+- 2026-12-10（lead，验收排障）：用户报告「设置里没有智能体委派部分」。诊断结论：**link:/junction 安装出 profiles 树的 bundle 必须在 `package.json` 声明 `peerDependencies`**，否则 `@deepseek-ai/cordis` 的 linked-layer resolver（`resolver.ts:649` `routeLinked`）不拦截裸 `@deepseek-ai/*` 导入，native 解析在 D:\ 失败（`ERR_MODULE_NOT_FOUND`），条目永远 `fiberPhase: null`——不报错、设置分区与所有工具静默缺失。修复：`peerDependencies: schemastery / dsh-typert-protocol / dsh-tools`（三个裸导入，index.js:27-28 + delegation.js:62），再 `plugin_manager set_plugin include:opencode-slim false→true` 热重挂载（失败的 ESM import 不缓存，无需重启桌面），fiberPhase 翻绿（active）。修复提交 `2a5410b`；根因已写入 `.scratch/dsh-opencode-slim/research/dsh-buildfree-plugin.md` R6 节。`npm test` 253/253。**设置分区在 GUI 下次页面加载时出现**（客户端 inject 列表随每次 web boot 重新构建）；`slim_delegate` 只出现在插件激活后**新建**的会话（`agent/created` 挂载，delegation.js:746-767），本会话创建于激活前、属预期。
 
 **重启后人工走查清单（12 条用户故事，每条步骤 → 预期）：**
 1. 每智能体选模型/强度：设置 → 智能体委派 → 侦察行模型下拉按供应商分组 → 预期：选具体模型后推理强度出现该模型档位。
