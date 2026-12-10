@@ -98,6 +98,28 @@ Scope: only facts not already in `dsh-runtime.md`, `dsh-wiring.md`, `dsh-ui-patt
 - MCP tool names on the client need a plugin-provided Remote (no shipped exposure); server→tool mapping is prefix-based only; client access to `remote.mcpManager` for a third-party package: UNVERIFIED.
 - `zod` for a dependency-less package: UNVERIFIED (prefer schemastery).
 
+## R6. Root cause of the silent activation failure (verified in source, 2026-12-10)
+
+**A bundle installed via `link:` (or junction) whose realpath escapes the profiles tree MUST declare `peerDependencies` for every `@deepseek-ai/*` package it imports with a bare specifier.** Without them the module import throws and the entry stays `fiberPhase: null` — no error surfaces in the GUI or plugin list; every feature (settings section, tools, system-prompt sections) silently never appears.
+
+Chain (DSH 0.2.x `@deepseek-ai/cordis` resolver, read from app.asar):
+1. `linkedProfileRoots` (`dsh-app-boot/src/profile.ts:262-290`) scans profile `node_modules` for links whose `realModuleDirectory` (junction-realpath, `legacy-links.ts:22-24`) leaves the profiles tree → our `link:D:/...` row becomes a linked root.
+2. `findInterceptionLayer` (`resolver.ts:233-242`) classifies parent modules under that realpath as the `linked` layer.
+3. `routeLinked` (`resolver.ts:638-677`) intercepts a bare `@deepseek-ai/*` import **only if** `readPeerNames(dirname(ancestorNodeModules)).has(name)` (line 649) — i.e. the owning package.json declares it in `peerDependencies`. Otherwise it returns `{ route: { kind: 'native' } }`, and native resolution walks the real disk ancestor chain (D:\…), which has no `@deepseek-ai/*` → `ERR_MODULE_NOT_FOUND`.
+4. Contrast: bundles that are real directories inside the profile tree go through `routeScoped`, which routes to the installation unconditionally (`resolver.ts:629-632`) — no peer declaration needed. That is why shipped profile-local plugins never show this failure.
+
+Fix that worked (no DSH restart needed): add to `package.json`
+```json
+"peerDependencies": {
+  "@deepseek-ai/schemastery": "*",
+  "@deepseek-ai/dsh-typert-protocol": "*",
+  "@deepseek-ai/dsh-tools": "*"
+}
+```
+then `plugin_manager set_plugin target: "include:opencode-slim", enabled: false → true`. The failed ESM import is not cached, so the remount re-imports through the interception route and `fiberPhase` flips to `active`.
+
+Post-activation behavior (delegation.js:746-767): `slim_delegate` attaches via `ctx.on('agent/created')` — only to sessions created after activation; pre-existing sessions never see the tool. `enabled` defaults to `true` (`index.js:51`), so delegation is live by default once the spawn provider exists. The settings section arrives with the next GUI page load (client inject list is baked into the web boot bundle per page load).
+
 **Recommended shapes (compact):**
 - `package.json`: `{ "name": "dsh-opencode-slim", "version": "0.1.0", "private": true, "type": "module", "main": "index.js", "exports": { ".": "./index.js", "./client": "./client.js", "./locale/*.json": "./locale/*.json" }, "dsh": { "bundle": { "patch": "./cordis.patch.yml" }, "client": { "platform": "web", "inject": ["@deepseek-ai/dsh-client-locale", "@deepseek-ai/dsh-client-ui-settings"] } } }`; files `index.js`, `client.js`, `cordis.patch.yml`, `locale/en.json`, `locale/zh.json`.
 - `index.js`: `export const name = 'opencode-slim'; export const inject = ['tools']; export const Config = z.object({ enabled: z.boolean().default(false).volatile(), endpoint: z.string().default('').volatile() }); export async function apply(ctx, config) { ctx.inject(['settings'], c => { c.effect(() => c.settings.configure({ auto: false }, ctx.fiber)) }); ctx.on('agent/created', async ({ agent }) => { const { endpoint } = { endpoint: config.endpoint.get() } }); ctx.tools.register(defineTool({ … })) }`.

@@ -39,6 +39,11 @@
       ]
     }
   },
+  "peerDependencies": {
+    "@deepseek-ai/schemastery": "*",
+    "@deepseek-ai/dsh-typert-protocol": "*",
+    "@deepseek-ai/dsh-tools": "*"
+  },
   "devDependencies": {
     "happy-dom": "^21.0.4",
     "react": "^18.3.1",
