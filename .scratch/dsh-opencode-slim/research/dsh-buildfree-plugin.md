@@ -125,3 +125,24 @@ Post-activation behavior (delegation.js:746-767): `slim_delegate` attaches via `
 - `index.js`: `export const name = 'opencode-slim'; export const inject = ['tools']; export const Config = z.object({ enabled: z.boolean().default(false).volatile(), endpoint: z.string().default('').volatile() }); export async function apply(ctx, config) { ctx.inject(['settings'], c => { c.effect(() => c.settings.configure({ auto: false }, ctx.fiber)) }); ctx.on('agent/created', async ({ agent }) => { const { endpoint } = { endpoint: config.endpoint.get() } }); ctx.tools.register(defineTool({ … })) }`.
 - `client.js`: `window.__ModuleLoader__.load({ id: 'dsh-opencode-slim', factory: (require) => { const { jsx } = require('react/jsx-runtime'); const React = require('react'); const css = \`…\`; /* style tag → document.head */ const NS = 'opencode-slim'; const inject = ['slots', 'locale']; function apply(ctx) { const t = ctx.locale.bind(NS); ctx.effect(() => ctx.locale.register(NS, { en, zh })); ctx.slots.inject('settings.section', () => ctx.slots.register({ name: 'settings.section', id: 'opencode-slim', order: 20, label: () => t('nav'), locale: NS }, Page)) } return { apply, inject } } })`.
 - Values written from the page go through `ctx.remote.settings.*` / `ctx.configForms` (`dsh-runtime.md` §3) or a plugin Remote that ends in `configEditor.edit`; never by rewriting `cordis.patch.yml`.
+
+## R7. Root cause of "settings show, tool never appears" (verified in source, 2026-12-10)
+
+**The `subagents` service is session-scoped: it is mounted on the session leaf by the dsh-base loader patch (cordis.patch.yml row `subagent`, together with `subagent-spawn-in-process` → the `spawn` provider). A community plugin composes at the profile ROOT, where the service never resolves.** A root-level `ctx.inject(['subagents'], …)` therefore never fires — silently: no error, no warning. Any plugin gating on a root-injected session-scoped service stays permanently inert (our case: `delegationLive`'s third condition was always false, so the `agent/created` listener was never registered and no session ever got the tool).
+
+Evidence chain (read from app.asar):
+1. `@deepseek-ai/dsh-base/cordis.patch.yml` L363-405: rows `subagent`, `subagent-spawn-in-process` (config `providerName: spawn`), `tool-subagent` (config `provider: spawn`) are session-leaf patch rows — no `scope` field means the patch layer itself is the session leaf.
+2. `@deepseek-ai/dsh-subagent-spawn-in-process/src/index.ts` L58: `ctx.subagents.registerProvider(new SpawnInProcessProvider(config.providerName))` — writes into the session-scoped `subagents` runtime.
+3. `@deepseek-ai/dsh-subagent/src/index.ts` L522: `registerProvider` emits `subagent/provider-added` (scoped event; it can bubble to root listeners).
+4. Our own spawn path already proved agent-scope access: `spawnSpecialist` calls `parent.ctx.subagents.startActivation` (delegation.js) — `agent.ctx` IS the session scope.
+
+Fix pattern (commit `55f2c00`): never cache a root view of a session-scoped service. Resolve it **per agent at event time**:
+```js
+const subagentsFor = (agent) => agent?.ctx?.subagents ?? agent?.ctx?.get?.('subagents');
+const liveNowFor = (agent) => delegationLive(config, subagentsFor(agent));
+// agent/created handler: attach only while liveNowFor(agent); keep the agent
+// ref with each surface so a volatile-update sync re-resolves per session.
+```
+Register the `agent/created` listener unconditionally at load (under `ctx.effect`); the live check happens per event, not at wiring time. Mid-session provider mounts are covered by a root `subagent/provider-added` → per-surface re-resolve.
+
+General rule for build-free plugins: **for every service you need, check the dsh-base cordis.patch.yml row that provides it — if that row is a session-leaf row (like `subagent`, `llm`'s call-scoped pieces, `session`), reach it through `agent.ctx` / the nearest scoped context, never through a root-level `inject`.** Root-level `inject` only works for root-scoped services (`settings`, `mcpManager`, `tools`).
