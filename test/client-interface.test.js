@@ -548,7 +548,7 @@ test('loading and unavailable states render the status copy', async () => {
 
 const zhT = makeT(zhDict);
 
-test('apply registers dictionaries, injects the section slot with order 12', () => {
+test('apply registers dictionaries, injects the section slot with order 12', async () => {
   const form = makeFakeForm({ status: 'loading' });
   const { ctx, calls, face } = makeFakeCtx(form, zhT);
   const disposer = mod.apply(ctx);
@@ -557,13 +557,26 @@ test('apply registers dictionaries, injects the section slot with order 12', () 
   assert.deepEqual(calls.slotInject, ['settings.section']);
   assert.equal(calls.slotRegister.length, 1);
   const { options, component } = calls.slotRegister[0];
-  assert.equal(component, T.DelegationSection);
+  assert.equal(typeof component, 'function');
+  assert.notEqual(component, T.DelegationSection, 'registered entry is the boundary wrapper');
   assert.equal(options.name, 'settings.section');
   assert.equal(options.id, 'opencode-slim', 'the section id is the settings namespace');
   assert.equal(options.locale, 'opencode-slim');
   assert.equal(options.order, 12, 'between 模型 (10) and 内置插件 (15)');
   assert.equal(options.label(), zhDict.nav);
-  assert.equal(face().t('title'), zhDict.title);
+  const composed = face();
+  assert.equal(composed.t('title'), zhDict.title);
+  // The wrapper passes outlet props through to DelegationSection: mounting it
+  // with the composed face renders the section body (loading branch here).
+  const wrapped = await mount(
+    jsx(component, {
+      t: composed.t,
+      usePage: () => composed.hooks.page.getSnapshot(),
+      actions: composed.actions,
+    }),
+  );
+  assert.match(wrapped.container.textContent, new RegExp(zhDict.title));
+  await wrapped.unmount();
   disposer();
 });
 

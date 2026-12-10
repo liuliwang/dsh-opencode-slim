@@ -44,6 +44,7 @@
       '.' + CSS_PREFIX + '-title{margin:0;font-size:16px;line-height:24px;font-weight:500}',
       '.' + CSS_PREFIX + '-intro{margin:0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}',
       '.' + CSS_PREFIX + '-notice{margin:0;background:var(--dsw-alias-bg-module-platform);border-radius:16px;padding:10px 14px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}',
+      '.' + CSS_PREFIX + '-error{margin:0;color:var(--dsw-alias-label-critical, #d0342c);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:18px;white-space:pre-wrap;word-break:break-all}',
       '.' + CSS_PREFIX + '-card{display:flex;align-items:center;gap:12px;background:var(--dsw-alias-bg-module-platform);border-radius:16px;padding:14px 16px}',
       '.' + CSS_PREFIX + '-rowmain{flex:1;min-width:0}',
       '.' + CSS_PREFIX + '-rowtitle{margin:0}',
@@ -1626,9 +1627,36 @@
        * 02); face props: { t, usePage, actions: { toggleMaster, toggleSpecialist,
        * selectScheme, createScheme, renameScheme, deleteScheme } }.
        */
+      // Paints any render error inside the section as visible text so a blank
+      // panel is never silent; diagnostic scaffolding for acceptance (ticket 09).
+      class DelegationBoundary extends react.Component {
+        constructor(props) {
+          super(props);
+          this.state = { error: null };
+        }
+        static getDerivedStateFromError(error) {
+          return { error: error };
+        }
+        componentDidCatch(error, info) {
+          try { console.error('[dsh-opencode-slim] section render error', error, info); } catch (_) {}
+        }
+        render() {
+          if (this.state.error !== null) {
+            var message = String((this.state.error && this.state.error.message) || this.state.error);
+            return jsx.jsxs('div', { className: CSS_PREFIX + '-settings', children: [
+              jsx.jsx('h3', { className: CSS_PREFIX + '-title', children: '智能体委派' }, 'title'),
+              jsx.jsx('p', { className: CSS_PREFIX + '-intro', children: '渲染出错（诊断信息）：' }, 'diag-lead'),
+              jsx.jsx('pre', { className: CSS_PREFIX + '-error', children: message }, 'diag'),
+            ] }, 'boundary');
+          }
+          return this.props.children;
+        }
+      }
+
       function DelegationSection(props) {
         var t = props.t;
-        var page = props.usePage();
+        var usePageMissing = typeof props.usePage !== 'function';
+        var page = usePageMissing ? { status: 'unavailable' } : props.usePage();
         // Open scheme popover, if any: { kind: null | 'create' | 'rename' |
         // 'delete', nonce, schemeId?, initialName? }. The nonce keys the popover
         // component so every open remounts it fresh (focus reset included).
@@ -1654,6 +1682,12 @@
 
         if (page.status !== 'ready') {
           children.push(jsx.jsx('h3', { className: CSS_PREFIX + '-title', children: t('title') }, 'title'));
+          if (usePageMissing) {
+            children.push(jsx.jsx('p', {
+              className: CSS_PREFIX + '-error',
+              children: 'usePage 缺失：hooks face 未被渲染器转换（诊断）',
+            }, 'diag-usepage'));
+          }
           children.push(jsx.jsx('p', {
             className: CSS_PREFIX + '-intro',
             children: page.status === 'unavailable' ? t('unavailable') : t('loading'),
@@ -2170,11 +2204,16 @@
               inject: function () {
                 return {
                   t: t,
-                  hooks: { page: pageStore },
+                  // Bare { getSnapshot, subscribe } per the slots contract — the
+                  // writer (update) stays on pageStore, unbound methods close over
+                  // closure state so the extracted pair remains functional.
+                  hooks: { page: { getSnapshot: pageStore.getSnapshot, subscribe: pageStore.subscribe } },
                   actions: actions,
                 };
               },
-            }, DelegationSection);
+            }, function SectionBoundary(props) {
+              return jsx.jsx(DelegationBoundary, { children: jsx.jsx(DelegationSection, props) });
+            });
           });
 
           return function () {
