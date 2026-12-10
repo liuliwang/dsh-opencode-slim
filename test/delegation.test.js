@@ -17,6 +17,7 @@ import './helpers/host-module-hook.js';
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { makePluginCtx } from './helpers/plugin-ctx.js';
 
 const { Config } = await import('../index.js');
 const { AGENT_IDS } = await import('../config.js');
@@ -55,49 +56,9 @@ function configStub({ master = true, enabledIds = [...AGENT_IDS], schemeExists =
   };
 }
 
-/**
- * Plugin-context fake: records injects, keeps named event handlers, and
- * carries the plugin-level `subagents`/`llm` services the real host resolves
- * onto the module context through the declared `inject` (index.js
- * `inject = ['subagents', 'llm']`; agent-scoped reads are inject-guarded on
- * the real host — probed live 2026-12-10). `state.specs` collects the spawn
- * specs the captured registry takes.
- */
-function makePluginCtx({ providers = new Set(['spawn']) } = {}) {
-  const state = { injects: [], handlers: new Map(), specs: [] };
-  const ctx = {
-    fiber: Symbol('fiber'),
-    subagents: {
-      getProvider: (name) => (providers.has(name) ? { name } : undefined),
-      async startActivation(spec) {
-        state.specs.push(spec);
-        return { childId: spec.childId, name: spec.name };
-      },
-    },
-    llm: undefined,
-    on(name, handler) {
-      state.handlers.set(name, handler);
-      return () => state.handlers.delete(name);
-    },
-    effect(fn) {
-      return fn();
-    },
-    inject(names, callback) {
-      state.injects.push([...names]);
-      const child = {
-        subagents: { getProvider: (name) => (providers.has(name) ? { name } : undefined) },
-        effect: (fn) => fn(),
-      };
-      return callback(child);
-    },
-    emit(name, payload) {
-      const handler = state.handlers.get(name);
-      assert.ok(handler, `no handler registered for ${name}`);
-      return handler(payload);
-    },
-  };
-  return { ctx, state };
-}
+// makePluginCtx lives in test/helpers/plugin-ctx.js: declaration-driven fake
+// plugin context — it provides ONLY the services index.js declares in
+// `inject`, mirroring the real host's inject guard (retro 2026-12-10).
 
 /** Agent fake: records tool + section registrations on its own scope. */
 function makeAgent({ id = 'agent-main', parentless = true, providers = new Set(['spawn']) } = {}) {

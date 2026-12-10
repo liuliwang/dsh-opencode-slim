@@ -15,6 +15,7 @@ import './helpers/host-module-hook.js';
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { makePluginCtx } from './helpers/plugin-ctx.js';
 
 const { AGENT_IDS, ALWAYS_QUERY_SERVICES, isAlwaysQueryService, isQueryToolName, normalizeExternalTools } =
   await import('../config.js');
@@ -52,42 +53,9 @@ function configStub() {
   };
 }
 
-/**
- * Plugin-context fake: records injects, keeps named event handlers, and
- * carries the plugin-level `subagents`/`llm` services the real host resolves
- * onto the module context through the declared `inject` (cordis grants the
- * read only there — agent-scoped reads are inject-guarded, probed live
- * 2026-12-10).
- */
-function makePluginCtx() {
-  const state = { injects: [], handlers: new Map() };
-  const ctx = {
-    fiber: Symbol('fiber'),
-    subagents: { getProvider: (name) => (name === 'spawn' ? { name } : undefined) },
-    llm: undefined,
-    on(name, handler) {
-      state.handlers.set(name, handler);
-      return () => state.handlers.delete(name);
-    },
-    effect(fn) {
-      return fn();
-    },
-    inject(names, callback) {
-      state.injects.push([...names]);
-      const child = {
-        subagents: { getProvider: (name) => (name === 'spawn' ? { name } : undefined) },
-        effect: (fn) => fn(),
-      };
-      return callback(child);
-    },
-    emit(name, payload) {
-      const handler = state.handlers.get(name);
-      assert.ok(handler, `no handler registered for ${name}`);
-      return handler(payload);
-    },
-  };
-  return { ctx, state };
-}
+// makePluginCtx lives in test/helpers/plugin-ctx.js: declaration-driven fake
+// plugin context — it provides ONLY the services index.js declares in
+// `inject`, mirroring the real host's inject guard (retro 2026-12-10).
 
 /**
  * Agent fake whose tools service is backed by a fixed global registry of

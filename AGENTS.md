@@ -1,5 +1,9 @@
 ## Agent skills
 
+### Coding standards
+
+Review 与改代码前读 repo 根目录 `CODING_STANDARDS.md`（宿主监听器不抛错、插件服务只经声明域流动）。
+
 ### Issue tracker
 
 Issues 以本地 markdown 文件形式存放在 `.scratch/<feature-slug>/` 下。See `docs/agents/issue-tracker.md`.

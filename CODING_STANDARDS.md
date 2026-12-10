@@ -1,0 +1,27 @@
+# CODING_STANDARDS.md
+
+Review 时必读。规则按可判定性分两类：机械规则已由测试固化，review 只核对测试存在；判断规则写在这里，review 时逐条对照。
+
+## 判断规则
+
+### 1. 宿主生命周期监听器不得抛错
+
+`ctx.on('agent/created', …)` 等宿主生命周期事件的监听器体内，任何未捕获异常都会让**整个会话创建失败**（宿主串行执行监听，一个 reject 全体中断）——影响远超本插件自身。
+
+- 所有 attach 类工作（工具注册、section 注入、 restrict 应用）必须逐项 try/catch 降级：单项失败只影响该项，其他功能照常挂载。
+- 失败路径只降级、不重抛；记录用 `ctx.logger`，不要依赖控制台。
+- 依据与实证：R7b（`agent/created` 监听域抛错中断会话创建，2026-12-10 实机探针验证）；实现样例 `delegation.js` attachSurface 的逐项 try/catch。
+
+### 2. 插件服务只经声明域流动
+
+跨域读取插件服务（`agent.ctx.X`、`child.X`、任意监听域的 `ctx.X`）会被 cordis inject 守卫静默拒绝（返回 undefined 或抛 `cannot get property … without inject`），且**fake host 测不出来**——曾经 253/253 绿测与宿主静默失效共存。
+
+- 声明 `export const inject = ['…']` 后，只在插件自身上下文（apply/wireDelegation 收到的 `ctx`）读取这些服务。
+- 机械强制：`test/inject-realm.test.js`（声明覆盖源码扫描 + agent 域白名单）。
+- fake host 的对齐纪律：`test/helpers/plugin-ctx.js` 只提供声明过的服务；给 fake 增加任何未声明服务都是倒退。
+- 原理与实证：R7 / R7b（`research/dsh-buildfree-plugin.md`），实机探针 2026-12-10。
+
+## 机械规则
+
+- `npm test` 全绿（零依赖 node:test，一条命令跑完）。
+- 宿主半测试遵守导入纪律：先静态导入 `test/helpers/host-module-hook.js`，宿主模块一律动态 `await import`（静态导入在 link 期解析、绕过 hook）。

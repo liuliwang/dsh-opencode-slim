@@ -1,2 +1,11 @@
 node_modules/
 npm-debug.log*
+
+# 解包产物（primary-source 研究缓存，体积大、可再生）；
+# 只保留 asar 提取/检索工具（见 research doc「read from app.asar」配方）
+.scratch/dsh-opencode-slim/tmp-fe/*
+!.scratch/dsh-opencode-slim/tmp-fe/asar-extract.cjs
+!.scratch/dsh-opencode-slim/tmp-fe/asar-file.cjs
+!.scratch/dsh-opencode-slim/tmp-fe/asar-grep.cjs
+!.scratch/dsh-opencode-slim/tmp-fe/inspect-renderer.cjs
+
