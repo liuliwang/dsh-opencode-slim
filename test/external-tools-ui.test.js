@@ -316,6 +316,13 @@ test('guidance: with nothing connected the page shows the generic guidance card 
   // Fatal (ticket 13-B) hides the card: the label already says 连接异常.
   const fatal = pageOf(config, zhDict, { status: 'error', fatal: true });
   assert.equal(fatal.externalGuidance, false);
+  // 13-C narrowed the card to the honest empty state: any error round —
+  // fatal or transient — must not advertise 「去配置服务」, and neither
+  // must the loading state.
+  const transient = pageOf(config, zhDict, { status: 'error' });
+  assert.equal(transient.externalGuidance, false, 'failed round: no guidance card');
+  const loading = pageOf(config, zhDict, { status: 'loading' });
+  assert.equal(loading.externalGuidance, false, 'loading: no guidance card');
 
   const { view } = await mountSection(offline, zhDict);
   const text = view.container.textContent;

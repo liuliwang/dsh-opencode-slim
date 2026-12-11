@@ -1175,18 +1175,13 @@
     // card shows only while the face is healthy but honestly empty.
     var servicesFatal = services !== undefined && services !== null
       && services.status === 'error' && services.fatal === true;
-    // Ticket 12: the guidance card shows only while the face is healthy but
-    // honestly empty — a ready snapshot with zero connected services, or a
-    // (non-fatal) snapshot failure. Loading stays cardless; fatal already
-    // says 连接异常 instead of pretending nothing is configured.
-    var externalGuidance = false;
-    if (!servicesFatal) {
-      if (servicesReady) {
-        externalGuidance = Array.isArray(services.value.connected) && services.value.connected.length === 0;
-      } else {
-        externalGuidance = services !== undefined && services !== null && services.status === 'error';
-      }
-    }
+    // Ticket 12: the guidance card is for the honest empty state only — a
+    // ready snapshot with zero connected services. Loading shows nothing
+    // (the answer is not known yet); failures must not advertise 「去配置
+    // 服务」 while configured services may simply be unreachable.
+    var externalGuidance = servicesReady
+      && Array.isArray(services.value.connected)
+      && services.value.connected.length === 0;
     var visionReady = vision !== undefined && vision !== null
       && vision.status === 'ready' && isPlainObject(vision.value);
     // The merged view stamps every catalog model with its vision flag
@@ -2590,6 +2585,10 @@
           var serviceFailures = 0;
           var serviceStreamAlive = false;
           var serviceFocusListener = null;
+          // Ticket 13-C: a healthy boot settles well inside these bounds.
+          var serviceBootTimer = null;
+          var SERVICE_BOOT_TIMEOUT = 15000;
+          var SERVICE_RPC_TIMEOUT = 20000;
 
           function applyServiceSnapshot(value) {
             serviceStore.update({ status: 'ready', value: normalizeServiceSnapshot(value) });
@@ -2614,15 +2613,46 @@
           }
 
           /** Retry the whole face after a stream end or a failed round. One
-           * timer at a time; a newer generation supersedes retried work. */
+           * timer at a time; a newer generation supersedes retried work.
+           * Ticket 13-C: when the remote face itself never became available
+           * (mount rejected / inject pending), the retry re-runs the whole
+           * mount chain instead of no-oping behind the null guard. */
           function scheduleServiceRetry() {
-            if (serviceReconnectTimer !== null || remoteFace === null) return;
+            if (serviceReconnectTimer !== null) return;
             serviceReconnectTimer = setTimeout(function () {
               serviceReconnectTimer = null;
-              if (remoteFace === null) return;
+              if (remoteFace === null) { mountExternalToolsRemote(); return; }
               loadServices();
               if (!serviceStreamAlive) startServicesWatch();
             }, 30000);
+          }
+
+          /** Ticket 13-C: the boot chain has three silent gaps — a rejected
+           * $mount, an inject that never resolves, and a snapshot/watch
+           * promise that hangs. None of them reached noteServiceFailure, so
+           * the page could sit on plain 未连接 forever with no retry and a
+           * dead manual refresh. The watchdog turns "boot did not settle in
+           * time" into a counted failure and lets the retry loop re-mount. */
+          function armServiceBootWatchdog() {
+            if (serviceBootTimer !== null) clearTimeout(serviceBootTimer);
+            serviceBootTimer = setTimeout(function () {
+              serviceBootTimer = null;
+              if (remoteFace !== null && serviceStore.getSnapshot().status === 'ready') return;
+              noteServiceFailure();
+              scheduleServiceRetry();
+            }, SERVICE_BOOT_TIMEOUT);
+          }
+
+          /** Ticket 13-C: an RPC that never settles must still count as a
+           * failure — race it against a timeout so the strike path fires.
+           * A late resolution is dropped by the caller's generation guard. */
+          function withRpcTimeout(promise) {
+            return Promise.race([
+              promise,
+              new Promise(function (_, reject) {
+                setTimeout(function () { reject(new Error('service rpc timeout')); }, SERVICE_RPC_TIMEOUT);
+              }),
+            ]);
           }
 
           /** Immediate recovery pass (page became visible again): the focus
@@ -2630,7 +2660,7 @@
            * stream reopens without waiting out the 30s timer. */
           function recoverServices() {
             serviceFailures = 0;
-            if (remoteFace === null) return;
+            if (remoteFace === null) { mountExternalToolsRemote(); return; } // ticket 13-C
             loadServices();
             if (!serviceStreamAlive) startServicesWatch();
           }
@@ -2638,7 +2668,7 @@
           function loadServices() {
             if (remoteFace === null) return;
             var generation = ++serviceGeneration;
-            Promise.resolve().then(function () { return remoteFace.snapshot(); }).then(function (response) {
+            Promise.resolve().then(function () { return withRpcTimeout(remoteFace.snapshot()); }).then(function (response) {
               if (generation !== serviceGeneration) return;
               if (response && response.ok === true && isPlainObject(response.value)) {
                 noteServiceSnapshot(response.value);
@@ -2656,7 +2686,7 @@
           function startServicesWatch() {
             if (remoteFace === null) return;
             var generation = ++serviceGeneration;
-            Promise.resolve().then(function () { return remoteFace.watch(); }).then(function (handle) {
+            Promise.resolve().then(function () { return withRpcTimeout(remoteFace.watch()); }).then(function (handle) {
               if (generation !== serviceGeneration) return;
               var iterate = typeof handle[Symbol.asyncIterator] === 'function'
                 ? handle[Symbol.asyncIterator]()
@@ -2701,12 +2731,16 @@
             serviceStreamAlive = false;
             serviceStore.update({ status: 'idle' });
             recompute();
+            // Ticket 13-C: a refresh with no remote face re-runs the whole
+            // mount chain — the null guard used to swallow it silently.
+            if (remoteFace === null) { mountExternalToolsRemote(); return; }
             loadServices();
             startServicesWatch();
           }
 
           function mountExternalToolsRemote() {
             if (ctx.remote == null || typeof ctx.remote.$mount !== 'function') return;
+            armServiceBootWatchdog();
             Promise.resolve().then(function () { return ctx.remote.$mount(externalToolsInfo); }).then(function (dispose) {
               disposeExternalToolsRemote = typeof dispose === 'function' ? dispose : null;
               // The mounted namespace is a dynamic `remote.<namespace>` service:
@@ -2723,7 +2757,12 @@
                 startServicesWatch();
                 return function () { remoteFace = null; };
               });
-            }, function () { /* gateway remote unavailable — stay 未连接 */ });
+            }, function () {
+              // Gateway remote unavailable — no longer silent (ticket 13-C):
+              // count the failure and let the retry loop re-mount.
+              noteServiceFailure();
+              scheduleServiceRetry();
+            });
           }
 
           function perform(action) {
@@ -2915,6 +2954,10 @@
             if (serviceReconnectTimer !== null) {
               clearTimeout(serviceReconnectTimer);
               serviceReconnectTimer = null;
+            }
+            if (serviceBootTimer !== null) {
+              clearTimeout(serviceBootTimer);
+              serviceBootTimer = null;
             }
             if (serviceFocusListener !== null && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
               document.removeEventListener('visibilitychange', serviceFocusListener);

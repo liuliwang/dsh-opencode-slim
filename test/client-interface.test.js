@@ -818,27 +818,25 @@ test('ticket 13-B wiring: strikes accumulate over timed retries, fatal at three,
   const label = () => face().hooks.page.getSnapshot().agents[0].externalLabel;
   const settle = async () => { for (let i = 0; i < 6; i += 1) await tick(); };
 
-  // The boot round costs two strikes (snapshot + watch open) — still transient.
-  // The client realm (vm sandbox) has no timer globals of its own: hand it the
-  // faked ones so scheduleServiceRetry can arm.
+  // The boot round costs ONE strike: the snapshot rejection is retired by the
+  // generation guard once the watch half re-armed, so the watch rejection is
+  // the counted one — still transient. The client realm (vm sandbox) has no
+  // timer globals of its own: hand it the faked ones so scheduleServiceRetry
+  // and the 13-C boot watchdog can arm.
   mock.timers.enable({ apis: ['setTimeout'] });
   clientHalf.exposePageGlobals({ setTimeout, clearTimeout });
   try {
     const disposer = mod.apply(ctx);
     try {
       await settle();
-      assert.equal(label(), zhDict.notConnected, 'two strikes: plain 未连接 (transient)');
+      assert.equal(label(), zhDict.notConnected, 'one boot strike: plain 未连接 (transient)');
 
-      // The 30s retry is the only path that accumulates without healing. Each
-      // round counts ONE strike (the generation guard retires the snapshot
-      // half once the watch half re-armed — a round is the failure unit), so
-      // fatal lands on the third round: boot + two timed retries.
+      // The 30s retry is the failure unit, and the 13-C boot watchdog (15s)
+      // fires inside the first tick window: watchdog strike two, then the
+      // timed retry strike three — fatal lands after ONE tick now.
       mock.timers.tick(30000);
       await settle();
-      assert.equal(label(), zhDict.notConnected, 'second strike: still plain 未连接 (transient)');
-      mock.timers.tick(30000);
-      await settle();
-      assert.equal(label(), zhDict.notConnectedError, 'third strike: 连接异常 (fatal)');
+      assert.equal(label(), zhDict.notConnectedError, 'watchdog + retry: 连接异常 (fatal)');
 
       // Recovery: the page becomes visible, one healthy round resets everything.
       // The healed stream delivers one payload and then ends (strike one, kept
@@ -865,6 +863,86 @@ test('ticket 13-B wiring: strikes accumulate over timed retries, fatal at three,
       dom.document.dispatchEvent(new dom.window.Event('visibilitychange'));
       await settle();
       assert.equal(label(), zhDict.notConnected, 'hidden page: the visibility probe is a no-op');
+    } finally {
+      disposer();
+    }
+  } finally {
+    Object.defineProperty(dom.document, 'visibilityState', { value: 'visible', configurable: true });
+    mock.timers.reset();
+  }
+});
+
+test('ticket 13-C wiring: a boot that never settles is counted, re-mounted, then heals', async () => {
+  const form = makeFakeForm({ status: 'ready', value: T.normalizeConfig() });
+  const { ctx, face } = makeFakeCtx(form, zhT);
+  const noUsable = { connected: [], failures: [] };
+  // The silent-boot regression: ctx.inject never calls back, so remoteFace
+  // stays null forever. The old client sat on plain 未连接 with no strikes,
+  // no retry, and a dead manual refresh; the watchdog must now re-mount.
+  let injectCb = null;
+  let mountCalls = 0;
+  const snapshotImpl = () => Promise.resolve({ ok: true, value: noUsable });
+  // The healed stream delivers one payload and then ends: the snapshot half
+  // of the heal round is retired by the watch's generation bump, so the
+  // payload (not the snapshot) is what resets the fatal state — and the
+  // trailing stream end stays a single transient strike.
+  let healedPayload = true;
+  const watchImpl = () => Promise.resolve({
+    [Symbol.asyncIterator]() { return this; },
+    async next() {
+      if (healedPayload) { healedPayload = false; return { done: false, value: noUsable }; }
+      return { done: true, value: undefined };
+    },
+  });
+  ctx.remote = { $mount: async () => { mountCalls += 1; return () => {}; } };
+  ctx.inject = (deps, cb) => { injectCb = cb; return { dispose: () => {} }; };
+  Object.defineProperty(dom.document, 'visibilityState', { value: 'visible', configurable: true });
+
+  const label = () => face().hooks.page.getSnapshot().agents[0].externalLabel;
+  const settle = async () => { for (let i = 0; i < 6; i += 1) await tick(); };
+
+  mock.timers.enable({ apis: ['setTimeout'] });
+  clientHalf.exposePageGlobals({ setTimeout, clearTimeout });
+  try {
+    const disposer = mod.apply(ctx);
+    try {
+      await settle();
+      assert.equal(mountCalls, 1, 'one mount attempt, inject still pending');
+      assert.equal(label(), zhDict.notConnected, 'silent boot: plain 未连接, nothing recorded yet');
+
+      // t=30s: the 15s boot watchdog fires — strike one, retry armed for 45s.
+      mock.timers.tick(30000);
+      await settle();
+      assert.equal(label(), zhDict.notConnected, 'watchdog strike: still transient');
+      assert.equal(mountCalls, 1, 'retry not due yet');
+
+      // t=60s: the retry re-runs the whole mount chain (the old null guard
+      // made this a silent no-op); its watchdog fires at 75s.
+      mock.timers.tick(30000);
+      await settle();
+      assert.equal(mountCalls, 2, 'retry re-mounted the face');
+      assert.equal(label(), zhDict.notConnected, 'one counted strike so far: still transient');
+
+      // t=90s: the round-two watchdog strikes two, retry armed for 120s.
+      mock.timers.tick(30000);
+      await settle();
+      assert.equal(label(), zhDict.notConnected, 'second strike: still transient');
+
+      // t=120s: retry re-mounts again; its watchdog fires at 135s — strike
+      // three, fatal.
+      mock.timers.tick(30000);
+      await settle();
+      assert.equal(mountCalls, 3, 'second retry re-mounted again');
+
+      mock.timers.tick(15000);
+      await settle();
+      assert.equal(label(), zhDict.notConnectedError, 'third strike: 连接异常 (fatal)');
+
+      // The inject finally settles with a healthy face: the pending callback
+      // still wires up, one successful round resets the fatal state.
+      injectCb({ remote: { opencodeSlim: { snapshot: () => snapshotImpl(), watch: () => watchImpl() } } });
+      await settle();
+      assert.equal(label(), zhDict.notConnected, 'late inject heals back to a healthy empty snapshot');
     } finally {
       disposer();
     }
