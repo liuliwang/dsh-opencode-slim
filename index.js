@@ -49,6 +49,11 @@ const SchemeSchema = z.object({
 
 export const Config = z.object({
   enabled: z.boolean().default(true).volatile(),
+  // 专家委派优先 (default on): main sessions keep only the specialist path —
+  // the generic `subagent` tool is masked off, while `subagent_fork` and
+  // `workflow` stay available (they have no specialist equivalent). Plugin
+  // children never spawn further agents. Off restores the built-in surface.
+  specialistsFirst: z.boolean().default(true).volatile(),
   activeScheme: z.string().default(FACTORY_SCHEME_ID).volatile(),
   schemes: z.array(SchemeSchema).default([factoryScheme()]).volatile(),
   // Per-service read-only confirmations set from the external-tools picker.

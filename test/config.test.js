@@ -52,6 +52,7 @@ test('defaultConfig: master on, factory scheme selected, exactly one scheme', ()
   const config = defaultConfig();
   assert.deepEqual(config, {
     enabled: true,
+    specialistsFirst: true,
     activeScheme: FACTORY_SCHEME_ID,
     schemes: [factoryScheme()],
     externalToolPolicies: {},
@@ -165,6 +166,8 @@ test('applyAction rejects invalid actions and never mutates the input config', (
   assert.equal(applyAction(config, {}), null);
   assert.equal(applyAction(config, { type: 'toggleMaster' }), null);
   assert.equal(applyAction(config, { type: 'toggleMaster', value: 'off' }), null);
+  assert.equal(applyAction(config, { type: 'toggleSpecialistsFirst' }), null);
+  assert.equal(applyAction(config, { type: 'toggleSpecialistsFirst', value: 'yes' }), null);
   assert.equal(applyAction(config, { type: 'toggleSpecialist', agent: 'explorer' }), null);
   assert.equal(applyAction(config, { type: 'toggleSpecialist', agent: 'chief', value: true }), null);
   assert.equal(applyAction(config, { type: 'toggleSpecialist', agent: 'explorer', value: 1 }), null);
@@ -179,6 +182,16 @@ test('applyAction toggleMaster flips only the master switch', () => {
   assert.equal(next.activeScheme, FACTORY_SCHEME_ID);
   assert.deepEqual(next.schemes, defaultConfig().schemes);
   assert.equal(applyAction(next, { type: 'toggleMaster', value: true }).enabled, true);
+});
+
+test('applyAction toggleSpecialistsFirst flips only that switch', () => {
+  const next = applyAction(defaultConfig(), { type: 'toggleSpecialistsFirst', value: false });
+  assert.equal(next.specialistsFirst, false);
+  // Everything else untouched.
+  assert.equal(next.enabled, true);
+  assert.equal(next.activeScheme, FACTORY_SCHEME_ID);
+  assert.deepEqual(next.schemes, defaultConfig().schemes);
+  assert.equal(applyAction(next, { type: 'toggleSpecialistsFirst', value: true }).specialistsFirst, true);
 });
 
 test('applyAction toggleSpecialist flips one agent and repairs a corrupted assignment', () => {
@@ -211,6 +224,9 @@ test('planWrite maps actions to whole-volatile-field writes with a version fence
   const master = planWrite(config, { type: 'toggleMaster', value: false });
   assert.deepEqual(master, [{ op: 'set', path: ['enabled'], value: false }]);
 
+  const specialistsFirst = planWrite(config, { type: 'toggleSpecialistsFirst', value: false });
+  assert.deepEqual(specialistsFirst, [{ op: 'set', path: ['specialistsFirst'], value: false }]);
+
   const specialist = planWrite(config, { type: 'toggleSpecialist', agent: 'fixer', value: false });
   assert.equal(specialist.length, 1);
   assert.equal(specialist[0].op, 'set');
@@ -235,10 +251,12 @@ test('planned writes round-trip: apply them to a stored config, re-read stays st
 
   applyOps(planWrite(stored, { type: 'toggleSpecialist', agent: 'explorer', value: false }));
   applyOps(planWrite(stored, { type: 'toggleMaster', value: false }));
+  applyOps(planWrite(stored, { type: 'toggleSpecialistsFirst', value: false }));
   applyOps(planWrite(stored, { type: 'toggleSpecialist', agent: 'designer', value: false }));
 
   const reread = normalizeConfig(stored);
   assert.equal(reread.enabled, false);
+  assert.equal(reread.specialistsFirst, false);
   const scheme = activeSchemeOf(reread);
   assert.equal(scheme.specialists.explorer.enabled, false);
   assert.equal(scheme.specialists.designer.enabled, false);

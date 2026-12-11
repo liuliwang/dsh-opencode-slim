@@ -32,9 +32,10 @@ const { SPECIALISTS } = await import('../specialists.js');
 // Fake hosts
 
 /** Live-config stub with the same `.get()` accessors the volatile Config has. */
-function configStub() {
+function configStub({ specialistsFirst = true } = {}) {
   return {
     enabled: { get: () => true },
+    specialistsFirst: { get: () => specialistsFirst },
     activeScheme: { get: () => 'default' },
     schemes: {
       get: () => [
@@ -306,11 +307,12 @@ test('agent/created: an explorer child gets the role section AND the allow mask'
   });
   ctx.emit('agent/created', { agent });
   assert.equal(calls.sections, 1, 'role section attached');
-  assert.equal(calls.restrict.length, 1, 'allow mask applied');
+  assert.equal(calls.restrict.length, 2, 'allow mask + spawn deny mask');
   assert.deepEqual(sorted(calls.restrict[0].allow), sorted(['read', 'mcp__github__get_file_contents']));
+  assert.deepEqual(calls.restrict[1].deny, ['subagent', 'subagent_fork', 'workflow']);
 });
 
-test('agent/created: designer/fixer children get the section but NO restriction', () => {
+test('agent/created: designer/fixer children get the section and ONLY the spawn deny mask', () => {
   for (const code of ['designer', 'fixer']) {
     assert.notEqual(SPECIALISTS[code]?.readOnly, true, `${code} is not read-only`);
     const { ctx } = makePluginCtx();
@@ -319,7 +321,8 @@ test('agent/created: designer/fixer children get the section but NO restriction'
     const { agent, calls } = makeMaskedAgent({ id: 'slim-abc', names: MIXED_REGISTRY });
     ctx.emit('agent/created', { agent });
     assert.equal(calls.sections, 1, `${code}: role section attached`);
-    assert.equal(calls.restrict.length, 0, `${code}: no restriction`);
+    assert.equal(calls.restrict.length, 1, `${code}: only the leaf mask`);
+    assert.deepEqual(calls.restrict[0].deny, ['subagent', 'subagent_fork', 'workflow']);
   }
 });
 
@@ -330,7 +333,7 @@ test('agent/created: an oracle child with "all" keeps query-class tools of every
   delegation.reserveChild('slim-abc', 'oracle', 'all');
   const { agent, calls } = makeMaskedAgent({ id: 'slim-abc', names: MIXED_REGISTRY });
   ctx.emit('agent/created', { agent });
-  assert.equal(calls.restrict.length, 1);
+  assert.equal(calls.restrict.length, 2, 'allow mask + spawn deny mask');
   assert.deepEqual(sorted(calls.restrict[0].allow), sorted([
     'read',
     'read_image',
@@ -339,6 +342,7 @@ test('agent/created: an oracle child with "all" keeps query-class tools of every
     'mcp__web-archive__search_pages',
     'mcp__context7__resolve-library-id',
   ]));
+  assert.deepEqual(calls.restrict[1].deny, ['subagent', 'subagent_fork', 'workflow']);
 });
 
 test('agent/created: children with only the legacy register-only tools fake stay untouched', () => {
@@ -376,15 +380,27 @@ test('agent/created: non-plugin children are never restricted', () => {
     assert.equal(calls.restrict.length, 0);
     assert.equal(calls.registered.length, 0);
   }
-  // A main session (parent-less, not ours): gets the parent surface but still
-  // no restriction — masks are for plugin-spawned read-only children only.
+  // A main session (parent-less, not ours): gets the parent surface plus the
+  // 专家委派优先 spawn mask — `subagent` hidden, the fork/workflow escape
+  // hatches kept.
   {
     const { ctx } = makePluginCtx();
     wireDelegation(ctx, configStub());
     const { agent, calls } = makeMaskedAgent({ id: 'agent-main', parentless: true, names: MIXED_REGISTRY });
     ctx.emit('agent/created', { agent });
     assert.equal(calls.sections > 0, true, 'parent surface sections attached');
-    assert.equal(calls.restrict.length, 0, 'no mask on the main session');
+    assert.equal(calls.restrict.length, 1, 'only the spawn mask');
+    assert.deepEqual(calls.restrict[0].deny, ['subagent']);
     assert.equal(calls.registered.includes(DELEGATE_TOOL_NAME), true, 'slim_delegate registered');
+  }
+
+  // 专家委派优先 off: the main session keeps the generic `subagent` tool.
+  {
+    const { ctx } = makePluginCtx();
+    wireDelegation(ctx, configStub({ specialistsFirst: false }));
+    const { agent, calls } = makeMaskedAgent({ id: 'agent-main', parentless: true, names: MIXED_REGISTRY });
+    ctx.emit('agent/created', { agent });
+    assert.equal(calls.restrict.length, 0, 'no spawn mask when specialists-first is off');
+    assert.equal(calls.registered.includes(DELEGATE_TOOL_NAME), true);
   }
 });

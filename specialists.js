@@ -226,7 +226,7 @@ You're capable of extraordinary creative work. Commit fully to distinctive visio
  * @returns {string} section text ('' when nothing is enabled — callers keep
  *          the section registered but it then contributes nothing)
  */
-export function buildRoutingText(enabled) {
+export function buildRoutingText(enabled, specialistsFirst = false) {
   if (!Array.isArray(enabled) || enabled.length === 0) return '';
   const lines = enabled.map(
     (s) => `- \`${s.code}\`${s.readOnly ? ' (read-only)' : ' (may change files)'}: ${s.duty}`,
@@ -255,5 +255,14 @@ export function buildRoutingText(enabled) {
     '',
     'Results arrive later as a completion notice. End your turn or continue other work after delegating; do not poll.',
   );
+  // 专家委派优先: `subagent` is masked off, so point at the two escape
+  // hatches that stay available. Their names are the host's, not the
+  // plugin's — keep them literal.
+  if (specialistsFirst === true) {
+    lines2.push(
+      '',
+      'The generic `subagent` tool is turned off here by design. To continue this conversation in a fresh agent use `subagent_fork`; to fan work out across many independent pieces use `workflow`.',
+    );
+  }
   return lines2.join('\n');
 }

@@ -259,7 +259,7 @@ test('dictionaries carry every rendered key, non-empty, in zh and en', () => {
     'schemeCreateTitle', 'schemeRenameTitle', 'schemeDeleteTitle', 'schemeDeleteMessage',
     'schemeNamePlaceholder', 'schemeConfirm', 'schemeCancel',
     'schemeNameHintEmpty', 'schemeNameHintLong', 'schemeNameHintDuplicate', 'schemeMenuTrigger',
-    'masterLabel', 'masterDescription',
+    'masterLabel', 'masterDescription', 'specialistsFirstLabel', 'specialistsFirstDescription',
     'modelColumn', 'effortColumn', 'toolsColumn',
     'followMain', 'follow', 'defaultEffort', 'allTools', 'noneTools', 'selectedCount',
     'notConnected', 'notConnectedError', 'noUsableTools', 'notConnectedGuide', 'notConnectedHostNote',
@@ -280,6 +280,7 @@ test('zh copy matches the ticket wording and the spec duty sentences', () => {
   assert.equal(zhDict.nav, '智能体委派');
   assert.equal(zhDict.intro, '给每个智能体指定用什么模型。改完自动保存，马上生效。');
   assert.equal(zhDict.masterLabel, '启用智能体委派');
+  assert.equal(zhDict.specialistsFirstLabel, '专家委派优先');
   assert.equal(zhDict.reloaded, '设置已更新，已为你重新载入');
   assert.equal(zhDict.schemeNameDefault, '默认');
   assert.equal(zhDict.composerRowLabel, '智能体委派');
@@ -430,11 +431,13 @@ test('zh page renders every row of ticket 02 in order with live switches', async
       ...['侦察', '顾问', '设计', '修复', '观察'].flatMap(() => ['模型', '推理强度', '外部工具'])],
   );
 
-  // Switches: master first, then the five specialists in the fixed directory order.
+  // Switches: master first, then 专家委派优先, then the five specialists in the
+  // fixed directory order.
+  assert.ok(text.includes(zhDict.specialistsFirstDescription), 'the specialists-first card carries its description');
   const switches = getAllByRole(view.container, 'switch');
   assert.deepEqual(
     switches.map((el) => el.getAttribute('aria-label')),
-    [zhDict.masterLabel, '侦察', '顾问', '设计', '修复', '观察'],
+    [zhDict.masterLabel, zhDict.specialistsFirstLabel, '侦察', '顾问', '设计', '修复', '观察'],
   );
   for (const el of switches) {
     assert.equal(el.tagName, 'BUTTON', 'switches are native buttons so the keyboard operates them');
@@ -481,7 +484,7 @@ test('en page renders the same structure with English copy', async () => {
   assert.equal(getByRole(view.container, 'button', { name: 'Delete' }).disabled, true, 'delete is disabled on Default');
   assert.deepEqual(
     getAllByRole(view.container, 'switch').map((el) => el.getAttribute('aria-label')),
-    [enDict.masterLabel, 'Explorer', 'Oracle', 'Designer', 'Fixer', 'Observer'],
+    [enDict.masterLabel, enDict.specialistsFirstLabel, 'Explorer', 'Oracle', 'Designer', 'Fixer', 'Observer'],
   );
   await view.unmount();
 });
@@ -493,9 +496,9 @@ test('master off: every other control greys out but every setting stays visible'
   assert.equal(master.getAttribute('aria-checked'), 'false');
 
   const switches = getAllByRole(view.container, 'switch');
-  assert.equal(switches.length, 6);
+  assert.equal(switches.length, 7);
   for (const el of switches.slice(1)) {
-    assert.equal(el.disabled, true, 'specialist switches are disabled while the master is off');
+    assert.equal(el.disabled, true, 'every dependent switch is disabled while the master is off');
     assert.equal(el.getAttribute('aria-checked'), 'true', 'each switch still reports its stored value');
   }
   // Greyed rows keep their content (设置保留): cells still show their values.

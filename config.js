@@ -70,7 +70,13 @@ export function factoryScheme() {
 }
 
 export function defaultConfig() {
-  return { enabled: true, activeScheme: FACTORY_SCHEME_ID, schemes: [factoryScheme()], externalToolPolicies: {} };
+  return {
+    enabled: true,
+    specialistsFirst: true,
+    activeScheme: FACTORY_SCHEME_ID,
+    schemes: [factoryScheme()],
+    externalToolPolicies: {},
+  };
 }
 
 /** One scheme entry: repaired in place (never mutating the input). */
@@ -122,7 +128,17 @@ export function normalizeConfig(raw) {
   let activeScheme = typeof base.activeScheme === 'string' ? base.activeScheme : FACTORY_SCHEME_ID;
   if (!schemes.some((scheme) => scheme.id === activeScheme)) activeScheme = FACTORY_SCHEME_ID;
 
-  return { enabled, activeScheme, schemes, externalToolPolicies: normalizeExternalToolPolicies(base.externalToolPolicies) };
+  // 专家委派优先: default ON (ticket 14). Off restores the host's generic
+  // subagent family untouched — the setting never changes stored schemes.
+  const specialistsFirst = typeof base.specialistsFirst === 'boolean' ? base.specialistsFirst : true;
+
+  return {
+    enabled,
+    specialistsFirst,
+    activeScheme,
+    schemes,
+    externalToolPolicies: normalizeExternalToolPolicies(base.externalToolPolicies),
+  };
 }
 
 /** The active scheme object of a normalized config (always exists post-normalization). */
@@ -195,6 +211,11 @@ export function applyAction(config, action) {
   if (action.type === 'toggleMaster') {
     if (typeof action.value !== 'boolean') return null;
     next.enabled = action.value;
+    return next;
+  }
+  if (action.type === 'toggleSpecialistsFirst') {
+    if (typeof action.value !== 'boolean') return null;
+    next.specialistsFirst = action.value;
     return next;
   }
   if (action.type === 'toggleSpecialist') {
@@ -308,6 +329,9 @@ export function planWrite(config, action) {
   if (next === null) return null;
   if (action.type === 'toggleMaster') {
     return [{ op: 'set', path: ['enabled'], value: next.enabled }];
+  }
+  if (action.type === 'toggleSpecialistsFirst') {
+    return [{ op: 'set', path: ['specialistsFirst'], value: next.specialistsFirst }];
   }
   if (action.type === 'selectScheme') {
     return [{ op: 'set', path: ['activeScheme'], value: next.activeScheme }];

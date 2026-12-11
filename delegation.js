@@ -526,9 +526,42 @@ function attachParentSurface(agent, config, delegation, subagents, liveNow, getL
       /* degrade: a dying scope cannot take registrations; the next sync no-ops */
     }
   };
+  // 专家委派优先: while on, the generic `subagent` tool is masked off this
+  // session's own tool view. `subagent_fork` and `workflow` stay available —
+  // they cover cases the five specialists cannot (inherit this conversation,
+  // script-level fan-out), so hiding the whole family would remove real
+  // capability without a specialist equivalent. The mask is scope-local
+  // (agent.ctx), applies from the next tool assembly, and is lifted live when
+  // the user flips the setting.
+  let liftSpawnMask = null;
+  const syncSpawnMask = () => {
+    let wanted = false;
+    try {
+      wanted = liveNow() && config.specialistsFirst?.get?.() === true;
+    } catch {
+      wanted = false;
+    }
+    if (wanted === (liftSpawnMask !== null)) return;
+    if (wanted) {
+      try {
+        liftSpawnMask = agent.ctx.tools.restrict({ deny: ['subagent'] });
+      } catch {
+        // Older host without the built-in tool: nothing to mask.
+        liftSpawnMask = null;
+      }
+      return;
+    }
+    try {
+      liftSpawnMask();
+    } catch {
+      /* degrade: the scope may be tearing down; the mask dies with it anyway */
+    }
+    liftSpawnMask = null;
+  };
   agent.ctx.effect(() => {
     removed = false;
     unregisterTool = agent.ctx.tools.register(tool);
+    syncSpawnMask();
     const unregisterSection =
       typeof systemPrompt?.section === 'function'
         ? systemPrompt.section({
@@ -537,7 +570,7 @@ function attachParentSurface(agent, config, delegation, subagents, liveNow, getL
             interpolate: false,
             text: () => {
               try {
-                return liveNow() ? buildRoutingText(enabledSpecialists(config)) : '';
+                return liveNow() ? buildRoutingText(enabledSpecialists(config), config.specialistsFirst?.get?.() === true) : '';
               } catch {
                 return '';
               }
@@ -547,10 +580,16 @@ function attachParentSurface(agent, config, delegation, subagents, liveNow, getL
     return () => {
       unregisterSection?.();
       removeTool();
+      try {
+        liftSpawnMask?.();
+      } catch {
+        /* degrade: the scope teardown lifts scope-local restrictions anyway */
+      }
+      liftSpawnMask = null;
       onGone?.();
     };
   });
-  return { removeTool, restoreTool };
+  return { removeTool, restoreTool, syncSpawnMask };
 }
 
 /**
@@ -781,10 +820,18 @@ export function wireDelegation(ctx, config) {
       } catch {
         continue;
       }
-      if (live === entry.live) continue;
-      entry.live = live;
-      if (live) entry.surface.restoreTool();
-      else entry.surface.removeTool();
+      if (live !== entry.live) {
+        entry.live = live;
+        if (live) entry.surface.restoreTool();
+        else entry.surface.removeTool();
+      }
+      // The 专家委派优先 mask follows the same live config; resync on every
+      // volatile write so a flip applies without reopening the session.
+      try {
+        entry.surface.syncSpawnMask();
+      } catch {
+        /* degrade: a dying scope ignores the mask */
+      }
     }
   };
 
@@ -805,6 +852,15 @@ export function wireDelegation(ctx, config) {
           }
         } catch {
           /* degrade: no specialist surface rather than a failed creation */
+        }
+        // 专家委派优先: every plugin-spawned child is a leaf for spawn tools.
+        // It keeps messaging and may be continued by its parent, but it never
+        // starts agents of its own. Separate try so an older host missing one
+        // of the names cannot swallow the specialist surface above.
+        try {
+          agent.ctx.tools.restrict({ deny: ['subagent', 'subagent_fork', 'workflow'] });
+        } catch {
+          /* degrade: older host without one of the spawn tools */
         }
         return;
       }

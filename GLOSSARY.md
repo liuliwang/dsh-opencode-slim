@@ -10,7 +10,10 @@
 | 侦察 / 顾问 / 设计 / 修复 / 观察 | `explorer` / `oracle` / `designer` / `fixer` / `observer` | 智能体的代号，沿用参考项目 |
 | 只读智能体 | read-only specialist | 侦察、顾问、观察。不能改文件 |
 | 读写智能体 | read-write specialist | 设计、修复。工具与主智能体相同 |
-| 智能体委派 | delegation | 主智能体通过 `slim_delegate` 工具把一个任务交给某个智能体 |
+| 智能体委派 | delegation | 主智能体把任务交给子智能体的行为；分专家委派与通用委派两种，插件默认只提供前者 |
+| 专家委派 | specialist delegation | 通过 `slim_delegate` 把任务交给五类智能体之一；插件管辖的唯一委派出口 |
+| 通用委派 | general delegation | 通过宿主的 `subagent` / `subagent_fork` / `workflow` 起子代理；插件不接管，「专家委派优先」开启时隐藏 `subagent` |
+| 专家委派优先 | specialists-first | 默认开的设置开关：委派说明偏向专家委派，并隐藏 `subagent`；`subagent_fork` 与 `workflow` 保留 |
 | 委派说明 | routing section | 主会话系统提示词里的一段短文字，告诉主智能体什么时候委派给谁 |
 | 指派 | assignment | 某一个智能体的设置：是否启用、模型、推理强度、外部工具 |
 | 多智能体方案（简称「方案」） | scheme | 一套起过名字、保存下来的「每个智能体用什么」的搭配 |

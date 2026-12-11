@@ -188,7 +188,7 @@
   }
 
   function defaultConfig() {
-    return { enabled: true, activeScheme: FACTORY_SCHEME_ID, schemes: [factoryScheme()], externalToolPolicies: {} };
+    return { enabled: true, specialistsFirst: true, activeScheme: FACTORY_SCHEME_ID, schemes: [factoryScheme()], externalToolPolicies: {} };
   }
 
   function isModelRef(value) {
@@ -263,7 +263,13 @@
     }
     if (!known) activeScheme = FACTORY_SCHEME_ID;
 
-    return { enabled: enabled, activeScheme: activeScheme, schemes: schemes, externalToolPolicies: normalizeExternalToolPolicies(base.externalToolPolicies) };
+    return {
+      enabled: enabled,
+      specialistsFirst: typeof base.specialistsFirst === 'boolean' ? base.specialistsFirst : true,
+      activeScheme: activeScheme,
+      schemes: schemes,
+      externalToolPolicies: normalizeExternalToolPolicies(base.externalToolPolicies),
+    };
   }
 
   /** The active scheme object of a normalized config (always exists post-normalization). */
@@ -344,6 +350,11 @@
     if (action.type === 'toggleMaster') {
       if (typeof action.value !== 'boolean') return null;
       next.enabled = action.value;
+      return next;
+    }
+    if (action.type === 'toggleSpecialistsFirst') {
+      if (typeof action.value !== 'boolean') return null;
+      next.specialistsFirst = action.value;
       return next;
     }
     if (action.type === 'toggleSpecialist') {
@@ -480,6 +491,9 @@
     if (next === null) return null;
     if (action.type === 'toggleMaster') {
       return [{ op: 'set', path: ['enabled'], value: next.enabled }];
+    }
+    if (action.type === 'toggleSpecialistsFirst') {
+      return [{ op: 'set', path: ['specialistsFirst'], value: next.specialistsFirst }];
     }
     if (action.type === 'selectScheme') {
       return [{ op: 'set', path: ['activeScheme'], value: next.activeScheme }];
@@ -1031,6 +1045,8 @@
     schemeMenuTrigger: '选择方案',
     masterLabel: '启用智能体委派',
     masterDescription: '打开后，主会话可以把任务派给这些智能体。关掉后全部停用，设置会保留。',
+    specialistsFirstLabel: '专家委派优先',
+    specialistsFirstDescription: '默认只走专家委派：通用「子智能体」工具不再可用。需要继承当前会话上下文用 fork，大规模并行扇出用 workflow。关掉后恢复原样子智能体工具。',
     modelColumn: '模型',
     effortColumn: '推理强度',
     toolsColumn: '外部工具',
@@ -1105,6 +1121,8 @@
     schemeMenuTrigger: 'Choose a scheme',
     masterLabel: 'Enable agent delegation',
     masterDescription: 'When on, the main session can hand tasks to these specialists. Turning it off disables all of them; settings are kept.',
+    specialistsFirstLabel: 'Prefer specialists',
+    specialistsFirstDescription: 'Only specialist delegation by default: the generic subagent tool is unavailable. Use fork to continue this conversation in a fresh agent, or workflow to fan out at scale. Turning this off restores the original subagent tools.',
     modelColumn: 'Model',
     effortColumn: 'Effort',
     toolsColumn: 'External tools',
@@ -1393,6 +1411,7 @@
     return {
       status: 'ready',
       masterEnabled: normalized.enabled === true,
+      specialistsFirst: normalized.specialistsFirst === true,
       catalogStatus: catalogStatus,
       schemeId: scheme.id,
       schemeName: scheme.id === FACTORY_SCHEME_ID ? copy.schemeDefault : scheme.name,
@@ -2314,6 +2333,22 @@
           }, 'switch'),
         ] }, 'master'));
 
+        // 专家委派优先: the second switch sits right under the master. It is
+        // ignored (and greyed) while delegation is off — the effective state
+        // is `masterEnabled && specialistsFirst`.
+        children.push(jsx.jsxs('div', { className: CSS_PREFIX + '-card' + (page.masterEnabled === false ? ' ' + CSS_PREFIX + '-muted' : ''), children: [
+          jsx.jsxs('div', { className: CSS_PREFIX + '-rowmain', children: [
+            jsx.jsx('p', { className: CSS_PREFIX + '-rowtitle', children: t('specialistsFirstLabel') }, 'label'),
+            jsx.jsx('p', { className: CSS_PREFIX + '-rowdesc', children: t('specialistsFirstDescription') }, 'desc'),
+          ] }, 'main'),
+          jsx.jsx(Switch, {
+            checked: page.specialistsFirst,
+            label: t('specialistsFirstLabel'),
+            disabled: page.masterEnabled === false,
+            onToggle: props.actions.toggleSpecialistsFirst,
+          }, 'switch'),
+        ] }, 'specialistsfirst'));
+
         // Ticket 12: generic "how to connect" guidance while nothing is
         // connected. Section-level (above the rows) because it explains the
         // shared 服务下拉 state, and never mentions a specific integrator.
@@ -2856,6 +2891,9 @@
           var actions = {
             toggleMaster: function (next) {
               perform({ type: 'toggleMaster', value: !!next });
+            },
+            toggleSpecialistsFirst: function (next) {
+              perform({ type: 'toggleSpecialistsFirst', value: !!next });
             },
             toggleSpecialist: function (agent, next) {
               perform({ type: 'toggleSpecialist', agent: agent, value: !!next });

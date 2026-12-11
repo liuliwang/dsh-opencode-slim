@@ -1,6 +1,6 @@
 # dsh-opencode-slim
 
-A DeepSeek Harness (DSH) plugin that brings OpenCode-style agent delegation to DSH sessions: a lead agent hands bounded tasks to five specialist agents (`explorer` 侦察 / `oracle` 顾问 / `designer` 设计 / `fixer` 修复 / `observer` 观察), runs each on its own model and reasoning effort, and gates what read-only specialists may touch — all configured from one settings section. Port of the OpenCode plugin [oh-my-opencode-slim](https://github.com/alvinunreal/oh-my-opencode-slim).
+A DeepSeek Harness (DSH) plugin that brings OpenCode-style agent delegation to DSH sessions: a lead agent hands bounded tasks to five specialist agents (`explorer` 侦察 / `oracle` 顾问 / `designer` 设计 / `fixer` 修复 / `observer` 观察), runs each on its own model and reasoning effort, and gates what read-only specialists may touch — all configured from one settings section. Port of the OpenCode plugin [oh-my-opencode-slim](https://github.com/alvinunreal/oh-my-opencode-slim). By default it also hides the host's generic `subagent` tool, so ordinary delegation goes through the specialists (`subagent_fork` and `workflow` stay available).
 
 Canonical terminology lives in [GLOSSARY.md](./GLOSSARY.md). Upstream lineage and license obligations are recorded in [NOTICE](./NOTICE).
 
@@ -32,6 +32,7 @@ Updates afterwards: ordinary edits in the source directory followed by a **DSH r
 The section sits between 「模型」 and 「内置插件」 and follows the DSH interface language (中文 / English).
 
 - **总开关** — turns the whole feature off. Off means: new sessions get neither the `slim_delegate` tool nor the routing section, and live lead sessions lose the tool on the next settings write (it is restored in the same session when switched back on — no restart).
+- **专家委派优先** — on by default, only meaningful while 总开关 is on. While on, the lead session's own `subagent` tool is masked off (invisible from the next tool assembly) and the routing section steers delegation to `slim_delegate`; `subagent_fork` (continue this conversation in a fresh agent) and `workflow` (script-level fan-out) stay available because no specialist covers those cases. Off restores `subagent`. Flipping applies to open lead sessions live.
 - **方案行** — scheme dropdown (the factory scheme 「默认」 is pinned first and cannot be renamed or deleted, but its contents are editable), plus 新建 / 重命名 / 删除. 新建 copies the current scheme and switches to it; names must be 1–40 characters and unique case-insensitively; deleting the current scheme falls back to 「默认」; deleting any other scheme leaves the selection where it is.
 - **每个智能体一行**：
   - **启用** switch — a disabled agent keeps its settings but cannot be delegated to and its controls grey out.
@@ -51,6 +52,8 @@ A lead session receives:
 - **`slim_delegate` tool** — `agent` (enum of enabled specialists, each described by its duty sentence), `task` (self-contained: goal, scope, paths, expected return; pass full file paths when the child must read images/PDFs), optional `cwd`. The child spawns in a **fresh context** with the specialist's system prompt, named after the specialist (`-2` suffix on collision), labelled 「智能体名 · 任务首行」. The tool returns a receipt immediately; the child's final answer arrives as a completion notice. Several delegations can run concurrently.
 - **Model assignment** — an explicitly assigned provider/model+effort is passed to the spawn; `inherit` passes nothing; 「默认」 effort passes the model without an effort. A pre-spawn route check mirrors the built-in `subagent` tool: if the assigned model cannot start, the child still spawns on the main session's model and the receipt says why. A model that fails only at runtime surfaces as an error notice to the main session — no retry, no duplicate child. Assignment bypasses the host's per-session model whitelist.
 - **Vision awareness** (ticket 10) — the settings page asks the host's llm service which models accept image input and marks them 「视觉」 in the model dropdown. The observer row shows a muted note when its assigned model (or the default it follows) is known to reject images; when an observer delegation falls back to the main session's model, the receipt warns that `read_image` may be unavailable in the child. Adapters that don't report `inputModalities` read as unknown — no tag, no note, everything still works. Fallback path: on a non-vision main session with no vision-capable model configured, the `modlens_read_image` tool still works (it returns a text transcription instead of native vision and depends on the user's modlens plugin installation).
+All plugin-spawned children are leaves: they may report back and message other agents, but they cannot spawn agents of their own (`subagent`, `subagent_fork`, and `workflow` are masked in every child — whether 专家委派优先 is on or off). The surface never appears in a child of a lead session.
+
 - **Mid-session changes** — assignments and the enabled set are re-read on every delegation; MCP connect/disconnect affects the next delegation.
 
 ## What read-only specialists may do
@@ -81,7 +84,7 @@ They can never see write/execute/browser/config/scheduling/messaging/delegation 
 
 ```sh
 npm install      # dev deps only (react, react-dom, happy-dom); runtime deps: none
-npm test         # node --test test/ — one command, all layers (290 tests)
+npm test         # node --test test/ — one command, all layers (316 tests)
 ```
 
 Test layers:
