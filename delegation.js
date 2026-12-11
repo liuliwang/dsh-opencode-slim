@@ -809,10 +809,52 @@ export function wireDelegation(ctx, config) {
   // precedent: index.js subscribes the same event for the external-tools
   // face), and the tools DSL unregisters from live scopes (see
   // attachParentSurface). Master-on restores the tool on the same sessions.
+  // 专家委派优先: a main session that appears while delegation is off gets
+  // no surface at creation, so the mask would never reach it if the user
+  // switches the feature on later. Remember parent-less agents (bounded —
+  // older sessions are evicted, they simply stay unmasked) and mount their
+  // surface on the next sync once delegation is live.
+  const MAX_PENDING_PARENTS = 50;
+  const pendingParents = new Map();
+  const rememberPendingParent = (agent) => {
+    if (pendingParents.has(agent.id)) return;
+    pendingParents.set(agent.id, agent);
+    if (pendingParents.size > MAX_PENDING_PARENTS) {
+      pendingParents.delete(pendingParents.keys().next().value);
+    }
+  };
+  const mountMainSurface = (agent, subagents) => {
+    let surface;
+    try {
+      surface = attachParentSurface(agent, config, delegation, subagents, () => liveNowFor(subagents), getLlm, () => {
+        parentSurfaces.delete(agent.id);
+      });
+    } catch {
+      // A guard rejection here must degrade to "no surface", never fail the
+      // session creation (the serial dispatch rejects on listener throws).
+      return false;
+    }
+    parentSurfaces.set(agent.id, { agent, subagents, live: true, surface });
+    return true;
+  };
+
   // Every entry shares the plugin-level `subagents` capture; the live check
   // reads provider state through it, so a provider (un)mount flips all
   // surfaces together.
   const syncParentSurfaces = () => {
+    // A session created while delegation was off: now that it is live, mount
+    // it so the tool, routing section and spawn mask reach it without a
+    // restart.
+    try {
+      if (liveNowFor(sharedSubagents) && pendingParents.size > 0) {
+        for (const [id, agent] of Array.from(pendingParents)) {
+          pendingParents.delete(id);
+          mountMainSurface(agent, sharedSubagents);
+        }
+      }
+    } catch {
+      /* degrade: keep the pending agents for the next sync */
+    }
     for (const entry of parentSurfaces.values()) {
       let live;
       try {
@@ -870,19 +912,13 @@ export function wireDelegation(ctx, config) {
       // The registry comes from the plugin's own granted realm (captured
       // once above); every surface shares it and reads provider state live.
       const subagents = sharedSubagents;
-      if (!liveNowFor(subagents)) return;
-      // The attach touches the agent scope's own tools/systemPrompt services;
-      // a guard rejection here must degrade to "no surface", never fail the
-      // session creation (the serial dispatch rejects on listener throws).
-      let surface;
-      try {
-        surface = attachParentSurface(agent, config, delegation, subagents, () => liveNowFor(subagents), getLlm, () => {
-          parentSurfaces.delete(agent.id);
-        });
-      } catch {
+      if (!liveNowFor(subagents)) {
+        // Created while off: keep it for the next sync (switch-on without a
+        // restart mounts the surface, and the mask with it).
+        rememberPendingParent(agent);
         return;
       }
-      parentSurfaces.set(agent.id, { agent, subagents, live: true, surface });
+      mountMainSurface(agent, subagents);
     });
     // Volatile config writes reach the root context; listeners there fire
     // regardless of which fiber did the emitting (ctx.root ?? ctx keeps the

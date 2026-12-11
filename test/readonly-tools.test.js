@@ -32,10 +32,15 @@ const { SPECIALISTS } = await import('../specialists.js');
 // Fake hosts
 
 /** Live-config stub with the same `.get()` accessors the volatile Config has. */
-function configStub({ specialistsFirst = true } = {}) {
+function configStub({ specialistsFirst = true, enabled = true } = {}) {
+  return configAccessors({ enabled, specialistsFirst });
+}
+
+/** Accessor bundle shared by the fixed and the mutable stubs. */
+function configAccessors(state) {
   return {
-    enabled: { get: () => true },
-    specialistsFirst: { get: () => specialistsFirst },
+    enabled: { get: () => state.enabled },
+    specialistsFirst: { get: () => state.specialistsFirst },
     activeScheme: { get: () => 'default' },
     schemes: {
       get: () => [
@@ -54,6 +59,12 @@ function configStub({ specialistsFirst = true } = {}) {
   };
 }
 
+/** Mutable accessor stub: tests flip `state` and emit `loader/volatile-update`. */
+function mutableConfig(initial = {}) {
+  const state = { enabled: true, specialistsFirst: true, ...initial };
+  return { state, stub: configAccessors(state) };
+}
+
 // makePluginCtx lives in test/helpers/plugin-ctx.js: declaration-driven fake
 // plugin context — it provides ONLY the services index.js declares in
 // `inject`, mirroring the real host's inject guard (retro 2026-12-10).
@@ -64,7 +75,7 @@ function configStub({ specialistsFirst = true } = {}) {
  * every restrict call. `restrictImpl` overrides restrict for retry tests.
  */
 function makeMaskedAgent({ id = 'slim-test', parentless = false, names = [], restrictImpl } = {}) {
-  const calls = { restrict: [], sections: 0, registered: [] };
+  const calls = { restrict: [], lifted: [], sections: 0, registered: [] };
   const tools = {
     register(tool) {
       calls.registered.push(tool?.name);
@@ -76,6 +87,9 @@ function makeMaskedAgent({ id = 'slim-test', parentless = false, names = [], res
     restrict(filter) {
       if (restrictImpl !== undefined) return restrictImpl(filter, calls);
       calls.restrict.push(filter);
+      // The real host returns a disposable; record the lift so live-flip
+      // tests can assert the mask is actually removed.
+      return () => calls.lifted.push(filter);
     },
   };
   const agent = {
@@ -403,4 +417,45 @@ test('agent/created: non-plugin children are never restricted', () => {
     assert.equal(calls.restrict.length, 0, 'no spawn mask when specialists-first is off');
     assert.equal(calls.registered.includes(DELEGATE_TOOL_NAME), true);
   }
+});
+// 专家委派优先: a main session created while delegation is off must be
+// mounted when the feature is switched on (no plugin re-registration).
+test('delegation off at creation: switch-on mounts the session and its spawn mask live', () => {
+  const { ctx } = makePluginCtx();
+  const { state, stub } = mutableConfig({ enabled: false, specialistsFirst: true });
+  wireDelegation(ctx, stub);
+  const { agent, calls } = makeMaskedAgent({ id: 'agent-main', parentless: true, names: MIXED_REGISTRY });
+  ctx.emit('agent/created', { agent });
+  assert.equal(calls.registered.length, 0, 'nothing registered while delegation is off');
+  assert.equal(calls.restrict.length, 0, 'no spawn mask while delegation is off');
+
+  state.enabled = true;
+  ctx.emit('loader/volatile-update', {});
+  assert.equal(calls.registered.includes(DELEGATE_TOOL_NAME), true, 'surface mounted on switch-on');
+  assert.equal(calls.restrict.length, 1, 'spawn mask applied with the surface');
+  assert.deepEqual(calls.restrict[0].deny, ['subagent'], 'only the generic subagent is denied');
+
+  state.specialistsFirst = false;
+  ctx.emit('loader/volatile-update', {});
+  assert.equal(calls.lifted.length, 1, 'mask lifted when specialists-first flips off');
+  state.specialistsFirst = true;
+  ctx.emit('loader/volatile-update', {});
+  assert.equal(calls.restrict.length, 2, 'mask re-applied when specialists-first flips on');
+});
+
+test('master switch off lifts the spawn mask live and back on re-applies it', () => {
+  const { ctx } = makePluginCtx();
+  const { state, stub } = mutableConfig({ enabled: true, specialistsFirst: true });
+  wireDelegation(ctx, stub);
+  const { agent, calls } = makeMaskedAgent({ id: 'agent-main', parentless: true, names: MIXED_REGISTRY });
+  ctx.emit('agent/created', { agent });
+  assert.equal(calls.restrict.length, 1);
+
+  state.enabled = false;
+  ctx.emit('loader/volatile-update', {});
+  assert.equal(calls.lifted.length, 1, 'master off lifts the mask live');
+
+  state.enabled = true;
+  ctx.emit('loader/volatile-update', {});
+  assert.equal(calls.restrict.length, 2, 'master back on re-applies the mask');
 });

@@ -32,7 +32,7 @@ Updates afterwards: ordinary edits in the source directory followed by a **DSH r
 The section sits between 「模型」 and 「内置插件」 and follows the DSH interface language (中文 / English).
 
 - **总开关** — turns the whole feature off. Off means: new sessions get neither the `slim_delegate` tool nor the routing section, and live lead sessions lose the tool on the next settings write (it is restored in the same session when switched back on — no restart).
-- **专家委派优先** — on by default, only meaningful while 总开关 is on. While on, the lead session's own `subagent` tool is masked off (invisible from the next tool assembly) and the routing section steers delegation to `slim_delegate`; `subagent_fork` (continue this conversation in a fresh agent) and `workflow` (script-level fan-out) stay available because no specialist covers those cases. Off restores `subagent`. Flipping applies to open lead sessions live.
+- **专家委派优先** — on by default, only meaningful while 总开关 is on. While on, the lead session's own `subagent` tool is masked off (invisible from the next tool assembly) and the routing section steers delegation to `slim_delegate`; `subagent_fork` (continue this conversation in a fresh agent) and `workflow` (script-level fan-out) stay available because no specialist covers those cases. Off restores `subagent`. Flipping applies to open lead sessions live, and a lead session created while delegation was off is mounted — tool, routing section and mask — the moment it is switched back on.
 - **方案行** — scheme dropdown (the factory scheme 「默认」 is pinned first and cannot be renamed or deleted, but its contents are editable), plus 新建 / 重命名 / 删除. 新建 copies the current scheme and switches to it; names must be 1–40 characters and unique case-insensitively; deleting the current scheme falls back to 「默认」; deleting any other scheme leaves the selection where it is.
 - **每个智能体一行**：
   - **启用** switch — a disabled agent keeps its settings but cannot be delegated to and its controls grey out.
@@ -84,7 +84,7 @@ They can never see write/execute/browser/config/scheduling/messaging/delegation 
 
 ```sh
 npm install      # dev deps only (react, react-dom, happy-dom); runtime deps: none
-npm test         # node --test test/ — one command, all layers (316 tests)
+npm test         # node --test test/ — one command, all layers (318 tests)
 ```
 
 Test layers:
