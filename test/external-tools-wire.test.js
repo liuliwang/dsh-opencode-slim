@@ -1,8 +1,8 @@
 // Wire-contract regression test for the CLIENT half (the side that failed live):
-// the descriptor handed to `ctx.remote.$mount` must survive the host registry's
-// own registration validation — the exact step that rejected `mode: 'json'`
-// with "strict codec has no create() factory" and left every 外部工具 button
-// stuck on 未连接.
+// the descriptor handed to `ctx.remote.$mount` must survive BOTH host validations
+// — the gateway's `requireStrictCodec` ("has no strict codec") and the typert
+// registry's strict-codec `create()` factory check — the two rejections that
+// left every 外部工具 button stuck on 未连接.
 //
 // Runs the host's real RemoteStore.register (`@deepseek-ai/dsh-typert-registry`),
 // so a codec regression fails here instead of on the user's screen.
@@ -42,17 +42,24 @@ test('the client descriptor passes the host registry registration', () => {
   assert.equal(ctx.typert.remotes.get('opencodeSlim/snapshot'), undefined);
 });
 
-test('the client descriptor keeps JSON pass-through codecs', () => {
-  // `src-json` is what the registry validates without a create() factory; the
-  // host side owns the strict schema (typert.js). If this ever becomes
-  // `mode: 'json'` again, registration above fails with the live error.
+test('the client descriptor keeps strict parameter codecs', () => {
+  // The gateway only strict-validates business INPUTS (`requireStrictInputs`);
+  // results may stay src-json (they carry no decode). Each input carries the
+  // canonical pair: `codec` for the host registry decode and `strictCodec` for
+  // the page-side zod input — both need a `create()` factory and a jsonSchema.
+  const assertCodec = (codec) => {
+    assert.equal(codec.mode, 'strict');
+    assert.equal(typeof codec.create, 'function', 'strict codec must carry create()');
+    assert.ok(codec.jsonSchema, 'strict codec must carry a jsonSchema');
+  };
   for (const descriptor of T.externalToolsInfo.descriptors) {
     assert.equal(descriptor.result.mode, 'src-json', descriptor.id);
     if (descriptor.id.endsWith('opencodeSlim/vision')) {
       assert.equal(descriptor.parameters.length, 1, descriptor.id);
       assert.equal(descriptor.parameters[0].name, 'providers', descriptor.id);
       assert.equal(descriptor.parameters[0].source, 'json', descriptor.id);
-      assert.equal(descriptor.parameters[0].codec.mode, 'src-json', descriptor.id);
+      assertCodec(descriptor.parameters[0].codec);
+      assertCodec(descriptor.parameters[0].strictCodec);
     } else {
       assert.equal(descriptor.parameters.length, 0, descriptor.id);
     }

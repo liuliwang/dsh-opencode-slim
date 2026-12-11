@@ -1450,6 +1450,16 @@
       var react = require('react');
       var jsx = require('react/jsx-runtime');
 
+      // Strict-codec factory for the `opencodeSlim/vision` wire parameter.
+      // `zod` is a shared client module (the typert registry itself bundles
+      // against it); require lazily so factories on hosts without it stay
+      // inert — the page validates that `create` is a function, never calls
+      // it (the Host validates arguments against its own typert artifact).
+      function visionProvidersCodecCreate() {
+        var zod = require('zod');
+        return zod.z.array(zod.z.string());
+      }
+
       // ── components ───────────────────────────────────────────────────────
       // jsx() takes a single child; jsxs() takes an array (the Babel split).
 
@@ -2396,10 +2406,11 @@
       }
 
       // The client-side wire declaration for the host face (index.js/typert.js):
-      // two zero-argument endpoints plus the vision query (ticket 10), whose
-      // one business parameter rides through the registry-valid `src-json`
-      // pass-through codec (a strict result codec would need a create()
-      // factory here).
+      // two zero-argument endpoints plus the vision query (ticket 10). The
+      // gateway's $mount validates every business parameter against a STRICT
+      // codec (requireStrictInputs) — a src-json pass-through is rejected and
+      // the whole contribution never mounts. Results may stay src-json (the
+      // client only decodes results whose codec carries a `decode`).
       var externalToolsInfo = createTypertRemoteInfo({
         package: 'dsh-opencode-slim',
         methods: {
@@ -2423,7 +2434,29 @@
             service: 'opencodeSlim',
             implementation: 'vision',
             invocation: { kind: 'direct' },
-            parameters: [{ name: 'providers', source: 'json', codec: { mode: 'src-json' } }],
+            parameters: [
+              {
+                name: 'providers',
+                source: 'json',
+                wire: 'providers',
+                // The gateway client validates inputs through `strictCodec`
+                // (zod schema for the page side) and hands `codec` to the host
+                // registry for boundary decode — the canonical descriptor
+                // carries both, each with its own create() factory.
+                codec: {
+                  mode: 'strict',
+                  typeSymbol: 'dsh-opencode-slim#opencodeSlim/vision:providers',
+                  create: visionProvidersCodecCreate,
+                  jsonSchema: { type: 'array', items: { type: 'string' } },
+                },
+                strictCodec: {
+                  mode: 'strict',
+                  typeSymbol: 'dsh-opencode-slim#opencodeSlim/vision:providers',
+                  create: visionProvidersCodecCreate,
+                  jsonSchema: { type: 'array', items: { type: 'string' } },
+                },
+              },
+            ],
             result: { mode: 'src-json' },
           },
         },
@@ -2765,9 +2798,13 @@
           }
 
           function mountExternalToolsRemote() {
-            if (ctx.remote == null || typeof ctx.remote.$mount !== 'function') return;
+            // Reading ctx.remote from a disposed context (page teardown / HMR)
+            // throws "cannot get required service ... in inactive context".
+            var remote;
+            try { remote = ctx.remote; } catch (error) { return; }
+            if (remote == null || typeof remote.$mount !== 'function') return;
             armServiceBootWatchdog();
-            Promise.resolve().then(function () { return ctx.remote.$mount(externalToolsInfo); }).then(function (dispose) {
+            Promise.resolve().then(function () { return remote.$mount(externalToolsInfo); }).then(function (dispose) {
               disposeExternalToolsRemote = typeof dispose === 'function' ? dispose : null;
               // The mounted namespace is a dynamic `remote.<namespace>` service:
               // reading it straight off `ctx.remote` trips the Cordis inject
@@ -2783,7 +2820,7 @@
                 startServicesWatch();
                 return function () { remoteFace = null; };
               });
-            }, function () {
+            }, function (error) {
               // Gateway remote unavailable — no longer silent (ticket 13-C):
               // count the failure and let the retry loop re-mount.
               noteServiceFailure('mount');
