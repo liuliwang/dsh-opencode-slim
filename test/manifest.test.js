@@ -15,11 +15,13 @@ const read = (rel) => readFileSync(path.join(packageRoot, rel), 'utf8');
 const readJson = (rel) => JSON.parse(read(rel));
 const manifest = readJson('package.json');
 
-test('package identity: dsh-opencode-slim, private, ESM, zero runtime dependencies', () => {
+test('package identity: dsh-opencode-slim, private, ESM, minimal runtime dependencies', () => {
   assert.equal(manifest.name, 'dsh-opencode-slim');
   assert.equal(manifest.type, 'module', 'host half is native ESM');
   assert.equal(manifest.private, true);
-  assert.equal(manifest.dependencies, undefined, 'runtime must have zero dependencies');
+  // zod is the strict result codec of the typert face (typert.js) — the one
+  // deliberate runtime dependency; nothing else may sneak in.
+  assert.deepEqual(manifest.dependencies, { zod: '^4.6.6' });
 });
 
 test('exports provide "." and "./client", both pointing at existing files', () => {

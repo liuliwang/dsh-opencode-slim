@@ -34,7 +34,7 @@ function readyServices() {
       connected: [
         { id: 'github', tools: ['mcp__github__list_issues', 'mcp__github__create_issue'] },
         { id: 'fetch', tools: ['mcp__fetch__fetch_url'] },
-        { id: 'internal', tools: ['mcp__internal__deploy_site'] },
+        { id: 'internal', tools: [{ name: 'mcp__internal__deploy_site', readOnly: false }] },
         { id: 'docs', tools: [] },
       ],
       failures: [],
@@ -173,7 +173,7 @@ test('an off specialist greys its tools trigger like every other live control', 
 
 // ── the popover: rows, gray-out, checked state ──────────────────────────────
 
-test('popover lists every connected service; no-query-tool services gray out with 没有可用工具', async () => {
+test('popover lists every connected service with a classification badge', async () => {
   const { view } = await mountSection(pageOf(T.defaultConfig(), zhDict), zhDict);
   const group = await openPopover(view, 'explorer');
   const boxes = getAllByRole(group, 'checkbox');
@@ -184,7 +184,9 @@ test('popover lists every connected service; no-query-tool services gray out wit
   assert.ok(labels.includes('github') && labels.includes('fetch') && labels.includes('internal') && labels.includes('docs'));
   const muted = Array.from(group.querySelectorAll(`[class*="-svc-is-muted"], [class*="is-muted"]`));
   assert.equal(muted.length, 2, 'internal + docs carry the muted class');
-  assert.ok(group.textContent.includes(zhDict.noUsableTools), 'grayed rows show 没有可用工具');
+  assert.ok(group.textContent.includes(zhDict.writeBadge), 'the write-capable service is tagged 含写操作');
+  assert.ok(group.textContent.includes(zhDict.unknownBadge), 'the undecided service is tagged 未判定');
+  assert.ok(group.textContent.includes(zhDict.readOnlyBadge), 'query-class services are tagged 只读');
 
   // Usable rows enabled + checked (all mode); gray rows disabled + unchecked.
   assert.equal(boxes[0].checked, true);

@@ -70,7 +70,7 @@ export function factoryScheme() {
 }
 
 export function defaultConfig() {
-  return { enabled: true, activeScheme: FACTORY_SCHEME_ID, schemes: [factoryScheme()] };
+  return { enabled: true, activeScheme: FACTORY_SCHEME_ID, schemes: [factoryScheme()], externalToolPolicies: {} };
 }
 
 /** One scheme entry: repaired in place (never mutating the input). */
@@ -122,7 +122,7 @@ export function normalizeConfig(raw) {
   let activeScheme = typeof base.activeScheme === 'string' ? base.activeScheme : FACTORY_SCHEME_ID;
   if (!schemes.some((scheme) => scheme.id === activeScheme)) activeScheme = FACTORY_SCHEME_ID;
 
-  return { enabled, activeScheme, schemes };
+  return { enabled, activeScheme, schemes, externalToolPolicies: normalizeExternalToolPolicies(base.externalToolPolicies) };
 }
 
 /** The active scheme object of a normalized config (always exists post-normalization). */
@@ -269,6 +269,17 @@ export function applyAction(config, action) {
     // lists survive services coming and going (spec B: plain stored values).
     return withSpecialistField(next, action.agent, 'externalTools', value === 'all' ? 'all' : value.slice());
   }
+  if (action.type === 'setExternalPolicy') {
+    // Service-level read-only confirmation. 'read-only' unlocks a service whose
+    // readOnly status could not be determined; 'auto' withdraws it.
+    if (typeof action.id !== 'string' || action.id === '') return null;
+    if (action.mode !== 'read-only' && action.mode !== 'auto') return null;
+    const policies = normalizeExternalToolPolicies(next.externalToolPolicies);
+    if (action.mode === 'read-only') policies[action.id] = 'read-only';
+    else delete policies[action.id];
+    next.externalToolPolicies = policies;
+    return next;
+  }
   return null;
 }
 
@@ -309,6 +320,9 @@ export function planWrite(config, action) {
       { op: 'set', path: ['schemes'], value: next.schemes },
       { op: 'set', path: ['activeScheme'], value: next.activeScheme },
     ];
+  }
+  if (action.type === 'setExternalPolicy') {
+    return [{ op: 'set', path: ['externalToolPolicies'], value: next.externalToolPolicies }];
   }
   // toggleSpecialist, renameScheme, selectModel, selectEffort and
   // selectExternalTools only touch the schemes subtree.
@@ -457,9 +471,33 @@ export function isQueryToolName(name) {
   return QUERY_TOOL_PREFIXES.some((prefix) => lower.startsWith(prefix));
 }
 
+/**
+ * Canonical tool entry `{ name, readOnly }`. The host sends objects carrying
+ * MCP's readOnlyHint when the server declares one; a bare string (older
+ * snapshots, tests, hand-written fixtures) means "no metadata" → readOnly
+ * null. Accepts anything; malformed entries become null.
+ */
+export function normalizeToolEntry(tool) {
+  if (typeof tool === 'string') return tool === '' ? null : { name: tool, readOnly: null };
+  if (!isPlainObject(tool) || typeof tool.name !== 'string' || tool.name === '') return null;
+  const readOnly = typeof tool.readOnly === 'boolean' ? tool.readOnly : null;
+  return { name: tool.name, readOnly };
+}
+
+/** Tool names of a canonical service entry (drops malformed entries). */
+export function toolNamesOf(tools) {
+  if (!Array.isArray(tools)) return [];
+  const names = [];
+  for (const tool of tools) {
+    const entry = typeof tool === 'string' ? normalizeToolEntry(tool) : tool;
+    if (entry !== null && typeof entry?.name === 'string' && entry.name !== '') names.push(entry.name);
+  }
+  return names;
+}
+
 /** Does this service's tool list contain at least one query-class tool? */
 export function hasQueryTools(tools) {
-  return Array.isArray(tools) && tools.some((tool) => isQueryToolName(tool));
+  return toolNamesOf(tools).some((name) => isQueryToolName(name));
 }
 
 /**
@@ -479,8 +517,9 @@ export function isAlwaysQueryService(serviceId) {
 }
 
 /**
- * Harden the raw host snapshot into the canonical view. Drops malformed
- * entries, keeps snapshot order, keeps only non-empty string tool names.
+ * Harden the raw host snapshot into the canonical view: `connected[]` entries
+ * carry `{ id, tools: [{ name, readOnly }] }`, `failures[]` carries
+ * `{ id, message }`. Accepts bare tool-name strings for older snapshots.
  * Accepts anything; never throws.
  */
 export function normalizeServiceSnapshot(raw) {
@@ -492,7 +531,8 @@ export function normalizeServiceSnapshot(raw) {
       const tools = [];
       if (Array.isArray(entry.tools)) {
         for (const tool of entry.tools) {
-          if (typeof tool === 'string' && tool !== '') tools.push(tool);
+          const normalized = normalizeToolEntry(tool);
+          if (normalized !== null) tools.push(normalized);
         }
       }
       out.connected.push({ id: entry.id, tools });
@@ -507,10 +547,51 @@ export function normalizeServiceSnapshot(raw) {
   return out;
 }
 
-/** Service ids that currently have at least one query-class tool (snapshot order). */
-export function usableServiceNames(snapshot) {
+/**
+ * Repair stored per-service policies: `{ [serviceId]: 'read-only' }` only.
+ * Anything else is dropped (unknown modes never unlock a service). Returns a
+ * new object; never throws.
+ */
+export function normalizeExternalToolPolicies(raw) {
+  const out = {};
+  if (!isPlainObject(raw)) return out;
+  for (const [id, mode] of Object.entries(raw)) {
+    if (typeof id === 'string' && id !== '' && mode === 'read-only') out[id] = 'read-only';
+  }
+  return out;
+}
+
+/**
+ * Classify one connected service for the read-only picker and the runtime
+ * gate. Order matters:
+ *   1. any tool explicitly flagged `readOnly: false` → 'write' (never usable,
+ *      no confirmation can unlock it);
+ *   2. always-query services (context7 / sequential-thinking) → 'read-only';
+ *   3. a user-confirmed `read-only` policy → 'read-only';
+ *   4. a query-named tool present → 'read-only';
+ *   5. every tool explicitly flagged `readOnly: true` → 'read-only';
+ *   6. otherwise → 'unknown' (needs explicit confirmation).
+ * Returns { status, source } where source is 'write' | 'always' | 'policy' |
+ * 'heuristic' | 'metadata' | null.
+ */
+export function serviceReadOnlyness(entry, policies) {
+  if (!isPlainObject(entry) || typeof entry.id !== 'string') return { status: 'unknown', source: null };
+  const tools = Array.isArray(entry.tools) ? entry.tools : [];
+  if (tools.some((tool) => tool?.readOnly === false)) return { status: 'write', source: 'write' };
+  if (isAlwaysQueryService(entry.id)) return { status: 'read-only', source: 'always' };
+  const confirmed = normalizeExternalToolPolicies(policies);
+  if (confirmed[entry.id] === 'read-only') return { status: 'read-only', source: 'policy' };
+  if (hasQueryTools(tools)) return { status: 'read-only', source: 'heuristic' };
+  if (tools.length > 0 && tools.every((tool) => tool?.readOnly === true)) {
+    return { status: 'read-only', source: 'metadata' };
+  }
+  return { status: 'unknown', source: null };
+}
+
+/** Service ids that classify as read-only for this snapshot + policies. */
+export function usableServiceNames(snapshot, policies) {
   return normalizeServiceSnapshot(snapshot).connected
-    .filter((entry) => hasQueryTools(entry.tools))
+    .filter((entry) => serviceReadOnlyness(entry, policies).status === 'read-only')
     .map((entry) => entry.id);
 }
 
@@ -533,8 +614,8 @@ export function normalizeExternalTools(value) {
  * stored list verbatim — stale names stay stored and count, spec B/H).
  * Never throws.
  */
-export function externalToolsState(externalTools, snapshot) {
-  const usable = usableServiceNames(snapshot);
+export function externalToolsState(externalTools, snapshot, policies) {
+  const usable = usableServiceNames(snapshot, policies);
   if (usable.length === 0) return { mode: 'not-connected', usable, selected: [] };
   const value = normalizeExternalTools(externalTools);
   if (value === 'all') return { mode: 'all', usable, selected: [] };
@@ -545,18 +626,26 @@ export function externalToolsState(externalTools, snapshot) {
 
 /**
  * Checkbox rows for the popover: every connected service in snapshot order,
- * usable when it has query tools; checked only for usable services present in
- * the stored explicit list (in 'all' mode the client renders all usable rows
- * checked — stored value stays 'all').
+ * with its read-only classification. `usable` mirrors `status === 'read-only'`;
+ * `confirmed` marks services unlocked by an explicit user policy (so the UI can
+ * offer 「取消确认」). Checked only for usable services present in the stored
+ * explicit list (in 'all' mode the client renders all usable rows checked —
+ * stored value stays 'all').
  */
-export function serviceRows(snapshot, externalTools) {
+export function serviceRows(snapshot, externalTools, policies) {
   const view = normalizeServiceSnapshot(snapshot);
   const chosen = normalizeExternalTools(externalTools);
+  const confirmedPolicies = normalizeExternalToolPolicies(policies);
   const rows = [];
   for (const entry of view.connected) {
-    const usable = hasQueryTools(entry.tools);
+    const verdict = serviceReadOnlyness(entry, confirmedPolicies);
+    const usable = verdict.status === 'read-only';
     rows.push({
       id: entry.id,
+      tools: toolNamesOf(entry.tools),
+      status: verdict.status,
+      source: verdict.source,
+      confirmed: verdict.source === 'policy',
       usable,
       checked: usable && chosen !== 'all' && chosen.includes(entry.id),
     });

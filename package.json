@@ -9,12 +9,14 @@
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
+    "./typert": "./typert.js",
     "./locale/*.json": "./locale/*.json",
     "./package.json": "./package.json"
   },
   "files": [
     "index.js",
     "client.js",
+    "typert.js",
     "config.js",
     "specialists.js",
     "delegation.js",
@@ -25,7 +27,8 @@
     "NOTICE"
   ],
   "scripts": {
-    "test": "node --test test/"
+    "prepare-test-env": "node scripts/prepare-test-env.mjs",
+    "test": "node scripts/prepare-test-env.mjs && node --test test/"
   },
   "dsh": {
     "bundle": {
@@ -40,13 +43,16 @@
     }
   },
   "peerDependencies": {
-    "@deepseek-ai/schemastery": "*",
+    "@deepseek-ai/dsh-tools": "*",
     "@deepseek-ai/dsh-typert-protocol": "*",
-    "@deepseek-ai/dsh-tools": "*"
+    "@deepseek-ai/schemastery": "*"
   },
   "devDependencies": {
     "happy-dom": "^21.0.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
+  },
+  "dependencies": {
+    "zod": "^4.6.6"
   }
 }

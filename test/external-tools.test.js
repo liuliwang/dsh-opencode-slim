@@ -31,7 +31,7 @@ function liveSnapshot() {
     connected: [
       { id: 'github', tools: [`mcp__github__list_issues`, `mcp__github__create_issue`] },
       { id: 'fetch', tools: [`mcp__fetch__fetch_url`] },
-      { id: 'internal', tools: [`mcp__internal__deploy_site`] },
+      { id: 'internal', tools: [{ name: 'mcp__internal__deploy_site', readOnly: false }] },
       { id: 'docs', tools: [] },
     ],
     failures: [{ id: 'broken', message: 'connect ECONNREFUSED' }],
@@ -105,7 +105,7 @@ test('normalizeServiceSnapshot: accepts anything, drops malformed entries, keeps
   same(view, {
     connected: [
       { id: 'github', tools: [] },
-      { id: 'fetch', tools: ['mcp__fetch__fetch_url', 'ok_tool'] },
+      { id: 'fetch', tools: [{ name: 'mcp__fetch__fetch_url', readOnly: null }, { name: 'ok_tool', readOnly: null }] },
     ],
     failures: [{ id: 'broken', message: '' }, { id: 'b2', message: '' }],
   });
@@ -148,26 +148,32 @@ test('externalToolsState: all / none / partial derive from the stored list vs us
 
 // ── popover rows: gray-out + checked ────────────────────────────────────────
 
-test('serviceRows: every connected service shows, usable gating and checked state', () => {
-  same(serviceRows(liveSnapshot(), 'all'), [
-    { id: 'github', usable: true, checked: false },
-    { id: 'fetch', usable: true, checked: false },
-    { id: 'internal', usable: false, checked: false },
-    { id: 'docs', usable: false, checked: false },
+test('serviceRows: every connected service shows, classification, gating and checked state', () => {
+  const brief = (rows) => rows.map(({ id, status, usable, checked }) => ({ id, status, usable, checked }));
+  same(brief(serviceRows(liveSnapshot(), 'all')), [
+    { id: 'github', status: 'read-only', usable: true, checked: false },
+    { id: 'fetch', status: 'read-only', usable: true, checked: false },
+    { id: 'internal', status: 'write', usable: false, checked: false },
+    { id: 'docs', status: 'unknown', usable: false, checked: false },
   ], 'in all mode the stored value is not an explicit list (the client renders usable rows checked)');
-  same(serviceRows(liveSnapshot(), ['github']), [
-    { id: 'github', usable: true, checked: true },
-    { id: 'fetch', usable: true, checked: false },
-    { id: 'internal', usable: false, checked: false },
-    { id: 'docs', usable: false, checked: false },
+  same(brief(serviceRows(liveSnapshot(), ['github'])), [
+    { id: 'github', status: 'read-only', usable: true, checked: true },
+    { id: 'fetch', status: 'read-only', usable: true, checked: false },
+    { id: 'internal', status: 'write', usable: false, checked: false },
+    { id: 'docs', status: 'unknown', usable: false, checked: false },
   ]);
   same(serviceRows(undefined, ['github']), []);
-  same(serviceRows(liveSnapshot(), 42), [
-    { id: 'github', usable: true, checked: false },
-    { id: 'fetch', usable: true, checked: false },
-    { id: 'internal', usable: false, checked: false },
-    { id: 'docs', usable: false, checked: false },
+  same(brief(serviceRows(liveSnapshot(), 42)), [
+    { id: 'github', status: 'read-only', usable: true, checked: false },
+    { id: 'fetch', status: 'read-only', usable: true, checked: false },
+    { id: 'internal', status: 'write', usable: false, checked: false },
+    { id: 'docs', status: 'unknown', usable: false, checked: false },
   ], 'garbage stored values read as all');
+  // An explicit policy flips an undecided service to a usable, confirmed row.
+  same(
+    brief(serviceRows(liveSnapshot(), 'all', { docs: 'read-only' })).at(-1),
+    { id: 'docs', status: 'read-only', usable: true, checked: false },
+  );
 });
 
 // ── toggle → config mapping ─────────────────────────────────────────────────

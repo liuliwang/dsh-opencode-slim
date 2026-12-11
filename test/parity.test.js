@@ -46,6 +46,9 @@ const PAIRED = [
   // layer, so both copies must agree exactly.
   'isQueryToolName',
   'normalizeServiceSnapshot',
+  'normalizeExternalToolPolicies',
+  'serviceReadOnlyness',
+  'isAlwaysQueryService',
   'usableServiceNames',
   'externalToolsState',
   'serviceRows',
@@ -193,6 +196,16 @@ const ACTIONS = [
   { type: 'selectExternalTools', agent: 'ghost', value: [] },
   { type: 'selectExternalTools', value: [] },
   { type: 'selectExternalTools', agent: 'explorer', value: ['github', 7] },
+  // ticket 05 addendum: the per-service classification confirmation. Only
+  // 'read-only' is a storable policy; 'auto' withdraws it. Anything else —
+  // unknown service ids, wrong modes, garbage shapes — is rejected.
+  { type: 'setExternalPolicy', id: 'zotero', mode: 'read-only' },
+  { type: 'setExternalPolicy', id: 'github', mode: 'auto' },
+  { type: 'setExternalPolicy', id: 'linear', mode: 'read-only' },
+  { type: 'setExternalPolicy', id: 'zotero', mode: 'write' },
+  { type: 'setExternalPolicy', id: '', mode: 'read-only' },
+  { type: 'setExternalPolicy', id: 7, mode: 'read-only' },
+  { type: 'setExternalPolicy', mode: 'read-only' },
   { type: 'unknown' },
 ];
 
@@ -545,10 +558,15 @@ test('normalizeServiceSnapshot agrees on every raw service input', () => {
     );
   }
   // The representative payload shows the shape the client consumes: connected
-  // services in list order, tools filtered to non-empty strings, failures kept.
+  // services in list order, tools normalized to { name, readOnly } (bare
+  // strings carry readOnly: null — the host may not know), failures kept.
   const view = mirrored.normalizeServiceSnapshot(SERVICE_INPUTS.at(-1));
   same(view.connected.map((service) => service.id), ['github', 'fetch', 'internal', 'docs']);
-  same(view.connected[0].tools, ['mcp__github__list_issues', 'mcp__github__create_issue', 'mcp__github__push_files']);
+  same(view.connected[0].tools, [
+    { name: 'mcp__github__list_issues', readOnly: null },
+    { name: 'mcp__github__create_issue', readOnly: null },
+    { name: 'mcp__github__push_files', readOnly: null },
+  ]);
   same(view.connected[3].tools, []);
   same(view.failures, [{ id: 'p-failed', message: 'connect timeout' }]);
 });
@@ -562,6 +580,80 @@ test('usableServiceNames agrees on every snapshot', () => {
   // Only services carrying at least one query-class tool are usable.
   same(host.usableServiceNames(host.normalizeServiceSnapshot(SERVICE_INPUTS.at(-1))), ['github', 'fetch']);
   same(host.usableServiceNames(host.normalizeServiceSnapshot(undefined)), []);
+});
+
+test('normalizeExternalToolPolicies agrees on every raw policy map', () => {
+  const inputs = [undefined, null, 7, 'x', [], {}, { zotero: 'read-only' }, { zotero: 'auto' }, { zotero: 'write' }, { zotero: 1 }, { '': 'read-only' }, { linear: 'read-only', zotero: 'auto' }];
+  for (const raw of inputs) {
+    same(mirrored.normalizeExternalToolPolicies(raw), host.normalizeExternalToolPolicies(raw), `policies(${JSON.stringify(raw)})`);
+  }
+  same(host.normalizeExternalToolPolicies({ zotero: 'read-only', nope: 'write', '': 'read-only' }), { zotero: 'read-only' });
+});
+
+test('serviceReadOnlyness agrees on metadata, heuristic, policy and always-query precedence', () => {
+  const entries = [
+    undefined,
+    { id: 'github', tools: ['mcp__github__list_issues'] },
+    { id: 'github', tools: [{ name: 'mcp__github__list_issues', readOnly: null }] },
+    { id: 'github', tools: [{ name: 'mcp__github__list_issues', readOnly: true }] },
+    { id: 'internal', tools: [{ name: 'mcp__internal__deploy_site', readOnly: false }] },
+    { id: 'internal', tools: [{ name: 'mcp__internal__deploy_site', readOnly: false }, { name: 'mcp__internal__list_x', readOnly: null }] },
+    { id: 'zotero', tools: ['mcp__zotero__zotero_search_items'] },
+    { id: 'zotero', tools: ['mcp__zotero__zotero_get_item_fulltext'] },
+    { id: 'context7', tools: ['mcp__context7__query-docs'] },
+    { id: 'empty', tools: [] },
+  ];
+  const policies = [undefined, {}, { zotero: 'read-only' }, { internal: 'read-only' }];
+  for (const entry of entries) {
+    for (const policy of policies) {
+      const label = `readOnlyness(${JSON.stringify(entry)?.slice(0, 50)}, ${JSON.stringify(policy)})`;
+      same(mirrored.serviceReadOnlyness(entry, policy), host.serviceReadOnlyness(entry, policy), label);
+    }
+  }
+  // Concrete contract: write metadata wins, then the always-query allowlist,
+  // then an explicit user confirmation, then the name heuristic (needs one
+  // positive tool and no canary hit), then metadata, then unknown.
+  assert.equal(host.serviceReadOnlyness(entries[4], undefined).status, 'write');
+  assert.equal(host.serviceReadOnlyness(entries[8], undefined).status, 'read-only', 'context7 rides the always-query allowlist');
+  assert.equal(host.serviceReadOnlyness(entries[6], { zotero: 'read-only' }).source, 'policy', 'a confirmation outranks the unknown heuristic');
+  assert.equal(host.serviceReadOnlyness(entries[6], undefined).status, 'unknown', 'zotero_search_items cannot be guessed');
+  assert.equal(host.serviceReadOnlyness(entries[9], undefined).status, 'unknown');
+});
+
+test('serviceRows and usableServiceNames honour policy confirmations on both halves', () => {
+  const snapshot = {
+    connected: [
+      { id: 'github', tools: [{ name: 'mcp__github__list_issues', readOnly: null }] },
+      { id: 'zotero', tools: [{ name: 'mcp__zotero__zotero_search_items', readOnly: null }] },
+      { id: 'linear', tools: [{ name: 'mcp__linear__create_issue', readOnly: false }] },
+    ],
+  };
+  const policies = { zotero: 'read-only' };
+  const a = mirrored.normalizeServiceSnapshot(snapshot);
+  const b = host.normalizeServiceSnapshot(snapshot);
+  same(mirrored.usableServiceNames(a, policies), ['github', 'zotero'], 'a confirmed service joins 全部');
+  same(host.usableServiceNames(b, policies), ['github', 'zotero']);
+  same(mirrored.serviceRows(a, 'all', policies), host.serviceRows(b, 'all', policies), 'serviceRows parity with policies');
+  same(
+    host.serviceRows(b, 'all', policies).map(({ id, status, usable, checked }) => ({ id, status, usable, checked })),
+    [
+      { id: 'github', status: 'read-only', usable: true, checked: false },
+      { id: 'zotero', status: 'read-only', usable: true, checked: false },
+      { id: 'linear', status: 'write', usable: false, checked: false },
+    ],
+    'all mode stores no explicit list, so checked stays false (the UI renders usable rows checked)',
+  );
+  same(
+    host.serviceRows(b, ['zotero'], policies).map(({ id, checked }) => ({ id, checked })),
+    [
+      { id: 'github', checked: false },
+      { id: 'zotero', checked: true },
+      { id: 'linear', checked: false },
+    ],
+    'explicit mode checks exactly the stored services',
+  );
+  // Without the confirmation zotero stays undecided and out of 全部.
+  same(host.usableServiceNames(b), ['github']);
 });
 
 test('externalToolsState agrees on every value × snapshot pair', () => {

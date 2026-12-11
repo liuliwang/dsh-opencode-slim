@@ -80,7 +80,11 @@
       '.' + CSS_PREFIX + '-triggervalue{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}',
       '.' + CSS_PREFIX + '-triggerarrow{flex:none;font-size:10px;color:var(--dsw-alias-label-caption)}',
       '.' + CSS_PREFIX + '-trigger:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}',
-      '.' + CSS_PREFIX + '-menupop{position:absolute;top:calc(100% + 4px);left:0;min-width:200px;max-width:280px;max-height:240px;overflow-y:auto;border:1px solid var(--dsw-alias-border-l3);border-radius:12px;background:var(--dsw-alias-bg-module-platform);box-shadow:var(--dsw-alias-shadow-overlay,0 8px 24px rgba(0,0,0,.16));padding:4px;z-index:30}',
+      // Disabled triggers (designer/fixer fixed 全部 per spec C, not-connected
+      // read-only rows per spec H) must look disabled: same 置灰 convention as
+      // -switch/-select/-btn, otherwise a dead control reads as broken.
+      '.' + CSS_PREFIX + '-trigger:disabled{opacity:.4;cursor:default}',
+      '.' + CSS_PREFIX + '-menupop{position:absolute;top:calc(100% + 4px);left:0;min-width:240px;max-width:340px;max-height:240px;overflow-y:auto;border:1px solid var(--dsw-alias-border-l3);border-radius:12px;background:var(--dsw-alias-bg-module-platform);box-shadow:var(--dsw-alias-shadow-overlay,0 8px 24px rgba(0,0,0,.16));padding:4px;z-index:30}',
       '.' + CSS_PREFIX + '-option{display:flex;align-items:center;gap:6px;width:100%;border:none;border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary);padding:6px 10px;font-size:12px;line-height:18px;text-align:left;cursor:pointer;white-space:nowrap}',
       '.' + CSS_PREFIX + '-option.is-current{color:var(--dsw-alias-brand-primary);font-weight:600}',
       '.' + CSS_PREFIX + '-option.is-highlight{background:var(--dsw-alias-bg-module-hover,transparent)}',
@@ -105,11 +109,29 @@
       '.' + CSS_PREFIX + '-btndanger{color:var(--dsw-alias-label-danger,var(--dsw-alias-state-danger,#e5484d))}',
       // ticket 05: the external-tools checkbox list (one row per connected
       // service; rows without query-class tools render grayed and uncheckable).
-      '.' + CSS_PREFIX + '-svc{display:flex;align-items:center;gap:8px;width:100%;border:none;border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary);padding:6px 10px;font-size:12px;line-height:18px;text-align:left;cursor:pointer;white-space:nowrap}',
+      '.' + CSS_PREFIX + '-svc{display:flex;align-items:center;gap:8px;box-sizing:border-box;width:100%;border:none;border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary);padding:6px 10px;font-size:12px;line-height:18px;text-align:left;cursor:pointer;white-space:nowrap}',
       '.' + CSS_PREFIX + '-svc:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}',
       '.' + CSS_PREFIX + '-svc.is-muted{opacity:.4;cursor:default}',
-      '.' + CSS_PREFIX + '-svcname{overflow:hidden;text-overflow:ellipsis}',
+      // Native checkboxes follow the document `color-scheme`, so on a themed
+      // surface they render as solid dark squares (or vanish) instead of a
+      // readable box. Draw the control from theme tokens so every theme and
+      // OS-level color-scheme gets the same visible unchecked/checked box.
+      '.' + CSS_PREFIX + '-svc input[type=checkbox]{appearance:none;-webkit-appearance:none;flex:none;width:14px;height:14px;margin:0;border:1px solid var(--dsw-alias-border-l3);border-radius:4px;background:transparent;position:relative;cursor:pointer}',
+      '.' + CSS_PREFIX + '-svc input[type=checkbox]:checked{background:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary)}',
+      '.' + CSS_PREFIX + '-svc input[type=checkbox]:checked::after{content:"";position:absolute;left:3.5px;top:0.5px;width:4px;height:8px;border:solid var(--dsw-alias-label-primary-foreground,#fff);border-width:0 2px 2px 0;transform:rotate(45deg)}',
+      '.' + CSS_PREFIX + '-svc input[type=checkbox]:disabled{cursor:default}',
+      '.' + CSS_PREFIX + '-svcname{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}',
       '.' + CSS_PREFIX + '-svctag{flex:none;margin-left:auto;color:var(--dsw-alias-label-caption);font-size:11px;line-height:16px}',
+      // Row = [checkbox + name] label, a status badge, and (for undecided
+      // services) the confirmation link. The label keeps the whole
+      // checkbox+name area clickable without swallowing the action button.
+      '.' + CSS_PREFIX + '-svclabel{display:flex;align-items:center;gap:8px;flex:1;min-width:0;cursor:pointer}',
+      '.' + CSS_PREFIX + '-svcbadge{flex:none;margin-left:auto;font-size:11px;line-height:16px;color:var(--dsw-alias-label-caption)}',
+      '.' + CSS_PREFIX + '-svcbadge.is-write{color:var(--dsw-alias-label-danger,var(--dsw-alias-state-danger,#e5484d))}',
+      '.' + CSS_PREFIX + '-svcbadge.is-unknown{color:var(--dsw-alias-label-secondary)}',
+      '.' + CSS_PREFIX + '-svcaction{flex:none;border:none;background:transparent;color:var(--dsw-alias-state-business-primary);font-size:11px;line-height:16px;padding:2px 6px;border-radius:6px;cursor:pointer;white-space:nowrap}',
+      '.' + CSS_PREFIX + '-svcaction:hover{background:var(--dsw-alias-bg-module-hover,rgba(0,0,0,.06))}',
+      '.' + CSS_PREFIX + '-svcaction:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}',
     ].join('\n');
   }
 
@@ -160,7 +182,7 @@
   }
 
   function defaultConfig() {
-    return { enabled: true, activeScheme: FACTORY_SCHEME_ID, schemes: [factoryScheme()] };
+    return { enabled: true, activeScheme: FACTORY_SCHEME_ID, schemes: [factoryScheme()], externalToolPolicies: {} };
   }
 
   function isModelRef(value) {
@@ -235,7 +257,7 @@
     }
     if (!known) activeScheme = FACTORY_SCHEME_ID;
 
-    return { enabled: enabled, activeScheme: activeScheme, schemes: schemes };
+    return { enabled: enabled, activeScheme: activeScheme, schemes: schemes, externalToolPolicies: normalizeExternalToolPolicies(base.externalToolPolicies) };
   }
 
   /** The active scheme object of a normalized config (always exists post-normalization). */
@@ -409,6 +431,17 @@
       // lists survive services coming and going (spec B: plain stored values).
       return withSpecialistField(next, action.agent, 'externalTools', toolsValue === 'all' ? 'all' : toolsValue.slice());
     }
+    if (action.type === 'setExternalPolicy') {
+      // Service-level read-only confirmation (mirror of config.js): unlocks a
+      // service whose readOnly status could not be determined; 'auto' revokes.
+      if (typeof action.id !== 'string' || action.id === '') return null;
+      if (action.mode !== 'read-only' && action.mode !== 'auto') return null;
+      var policies = normalizeExternalToolPolicies(next.externalToolPolicies);
+      if (action.mode === 'read-only') policies[action.id] = 'read-only';
+      else delete policies[action.id];
+      next.externalToolPolicies = policies;
+      return next;
+    }
     return null;
   }
 
@@ -453,6 +486,9 @@
         { op: 'set', path: ['schemes'], value: next.schemes },
         { op: 'set', path: ['activeScheme'], value: next.activeScheme },
       ];
+    }
+    if (action.type === 'setExternalPolicy') {
+      return [{ op: 'set', path: ['externalToolPolicies'], value: next.externalToolPolicies }];
     }
     // toggleSpecialist, renameScheme, selectModel, selectEffort and
     // selectExternalTools only touch the schemes subtree.
@@ -614,11 +650,45 @@
     return false;
   }
 
+  /**
+   * Canonical tool entry `{ name, readOnly }` (mirror of config.js). The host
+   * sends objects carrying MCP's readOnlyHint when declared; a bare string
+   * (older snapshots, fixtures) means "no metadata".
+   */
+  function normalizeToolEntry(tool) {
+    if (typeof tool === 'string') return tool === '' ? null : { name: tool, readOnly: null };
+    if (!isPlainObject(tool) || typeof tool.name !== 'string' || tool.name === '') return null;
+    return { name: tool.name, readOnly: typeof tool.readOnly === 'boolean' ? tool.readOnly : null };
+  }
+
+  /** Tool names of a canonical service entry (drops malformed entries). */
+  function toolNamesOf(tools) {
+    var names = [];
+    if (!Array.isArray(tools)) return names;
+    for (var i = 0; i < tools.length; i++) {
+      var entry = typeof tools[i] === 'string' ? normalizeToolEntry(tools[i]) : tools[i];
+      if (entry !== null && entry !== undefined && typeof entry.name === 'string' && entry.name !== '') names.push(entry.name);
+    }
+    return names;
+  }
+
   /** Does this service's tool list contain at least one query-class tool? */
   function hasQueryTools(tools) {
-    if (!Array.isArray(tools)) return false;
-    for (var i = 0; i < tools.length; i++) {
-      if (isQueryToolName(tools[i])) return true;
+    var names = toolNamesOf(tools);
+    for (var i = 0; i < names.length; i++) {
+      if (isQueryToolName(names[i])) return true;
+    }
+    return false;
+  }
+
+  /** Mirror of config.js: services whose entire toolset is query-class. */
+  var ALWAYS_QUERY_SERVICES = ['context7', 'sequential-thinking'];
+
+  function isAlwaysQueryService(serviceId) {
+    if (typeof serviceId !== 'string' || serviceId === '') return false;
+    var lower = serviceId.toLowerCase();
+    for (var i = 0; i < ALWAYS_QUERY_SERVICES.length; i++) {
+      if (ALWAYS_QUERY_SERVICES[i].toLowerCase() === lower) return true;
     }
     return false;
   }
@@ -638,7 +708,8 @@
         var tools = [];
         if (Array.isArray(entry.tools)) {
           for (var t = 0; t < entry.tools.length; t++) {
-            if (typeof entry.tools[t] === 'string' && entry.tools[t] !== '') tools.push(entry.tools[t]);
+            var normalizedTool = normalizeToolEntry(entry.tools[t]);
+            if (normalizedTool !== null) tools.push(normalizedTool);
           }
         }
         out.connected.push({ id: entry.id, tools: tools });
@@ -654,12 +725,56 @@
     return out;
   }
 
-  /** Service ids that currently have at least one query-class tool (snapshot order). */
-  function usableServiceNames(snapshot) {
+  /**
+   * Repair stored per-service policies: `{ [serviceId]: 'read-only' }` only
+   * (mirror of config.js). Anything else is dropped — unknown modes never
+   * unlock a service. Returns a new object; never throws.
+   */
+  function normalizeExternalToolPolicies(raw) {
+    var out = {};
+    if (!isPlainObject(raw)) return out;
+    for (var id in raw) {
+      if (!Object.prototype.hasOwnProperty.call(raw, id)) continue;
+      if (typeof id === 'string' && id !== '' && raw[id] === 'read-only') out[id] = 'read-only';
+    }
+    return out;
+  }
+
+  /**
+   * Classify one connected service (mirror of config.js). Order:
+   * 1. any tool flagged readOnly:false → 'write' (never unlockable);
+   * 2. always-query services → 'read-only';
+   * 3. user policy → 'read-only';
+   * 4. query-named tool present → 'read-only';
+   * 5. every tool flagged readOnly:true → 'read-only';
+   * 6. otherwise → 'unknown'.
+   */
+  function serviceReadOnlyness(entry, policies) {
+    if (!isPlainObject(entry) || typeof entry.id !== 'string') return { status: 'unknown', source: null };
+    var tools = Array.isArray(entry.tools) ? entry.tools : [];
+    var hasWrite = false;
+    for (var w = 0; w < tools.length; w++) {
+      if (tools[w] !== null && tools[w] !== undefined && tools[w].readOnly === false) hasWrite = true;
+    }
+    if (hasWrite) return { status: 'write', source: 'write' };
+    if (isAlwaysQueryService(entry.id)) return { status: 'read-only', source: 'always' };
+    var confirmed = normalizeExternalToolPolicies(policies);
+    if (confirmed[entry.id] === 'read-only') return { status: 'read-only', source: 'policy' };
+    if (hasQueryTools(tools)) return { status: 'read-only', source: 'heuristic' };
+    var allReadOnly = tools.length > 0;
+    for (var a = 0; a < tools.length; a++) {
+      if (tools[a] === null || tools[a] === undefined || tools[a].readOnly !== true) allReadOnly = false;
+    }
+    if (allReadOnly) return { status: 'read-only', source: 'metadata' };
+    return { status: 'unknown', source: null };
+  }
+
+  /** Service ids that classify as read-only for this snapshot + policies. */
+  function usableServiceNames(snapshot, policies) {
     var view = normalizeServiceSnapshot(snapshot);
     var usable = [];
     for (var i = 0; i < view.connected.length; i++) {
-      if (hasQueryTools(view.connected[i].tools)) usable.push(view.connected[i].id);
+      if (serviceReadOnlyness(view.connected[i], policies).status === 'read-only') usable.push(view.connected[i].id);
     }
     return usable;
   }
@@ -685,8 +800,8 @@
    * stored list verbatim — stale names stay stored and count, spec B/H).
    * Never throws.
    */
-  function externalToolsState(externalTools, snapshot) {
-    var usable = usableServiceNames(snapshot);
+  function externalToolsState(externalTools, snapshot, policies) {
+    var usable = usableServiceNames(snapshot, policies);
     if (usable.length === 0) return { mode: 'not-connected', usable: usable, selected: [] };
     var value = normalizeExternalTools(externalTools);
     if (value === 'all') return { mode: 'all', usable: usable, selected: [] };
@@ -701,15 +816,21 @@
    * the stored explicit list (in 'all' mode the client renders all usable rows
    * checked — stored value stays 'all').
    */
-  function serviceRows(snapshot, externalTools) {
+  function serviceRows(snapshot, externalTools, policies) {
     var view = normalizeServiceSnapshot(snapshot);
     var chosen = normalizeExternalTools(externalTools);
+    var confirmedPolicies = normalizeExternalToolPolicies(policies);
     var rows = [];
     for (var i = 0; i < view.connected.length; i++) {
       var entry = view.connected[i];
-      var usable = hasQueryTools(entry.tools);
+      var verdict = serviceReadOnlyness(entry, confirmedPolicies);
+      var usable = verdict.status === 'read-only';
       rows.push({
         id: entry.id,
+        tools: toolNamesOf(entry.tools),
+        status: verdict.status,
+        source: verdict.source,
+        confirmed: verdict.source === 'policy',
         usable: usable,
         checked: usable && chosen !== 'all' && chosen.indexOf(entry.id) !== -1,
       });
@@ -796,6 +917,13 @@
     selectedCount: '已选 {n} 个',
     notConnected: '未连接',
     noUsableTools: '没有可用工具',
+    readOnlyBadge: '只读',
+    unknownBadge: '未判定',
+    confirmedBadge: '已确认只读',
+    writeBadge: '含写操作',
+    confirmPolicy: '视为查询类',
+    revokePolicy: '取消确认',
+    policyWarning: '确认后，这个服务的全部工具都会提供给只读智能体，包括其中的写操作工具。',
     toolsMenuTrigger: '选择外部工具',
     footnote: '「跟随主会话」：主会话用哪个模型，它就用哪个。外部工具指在 DSH 里连接的 MCP 服务。',
     reloaded: '设置已更新，已为你重新载入',
@@ -854,6 +982,13 @@
     selectedCount: '{n} selected',
     notConnected: 'Not connected',
     noUsableTools: 'No usable tools',
+    readOnlyBadge: 'Read-only',
+    unknownBadge: 'Undecided',
+    confirmedBadge: 'Confirmed read-only',
+    writeBadge: 'Writes',
+    confirmPolicy: 'Treat as read-only',
+    revokePolicy: 'Undo',
+    policyWarning: 'Confirming gives the read-only agents every tool of this service, including tools that write.',
     toolsMenuTrigger: 'Choose external tools',
     footnote: '"Follow main session": it uses whatever model the main session uses. External tools are MCP services connected in DSH.',
     reloaded: 'Settings were updated elsewhere; reloaded for you.',
@@ -938,7 +1073,7 @@
       // names stay saved but do not count).
       var readWrite = agent === 'designer' || agent === 'fixer';
       var serviceSnapshot = servicesReady ? services.value : null;
-      var toolsState = externalToolsState(a.externalTools, serviceSnapshot);
+      var toolsState = externalToolsState(a.externalTools, serviceSnapshot, normalized.externalToolPolicies);
       var externalMode;
       var externalLabel;
       var externalDisabled;
@@ -955,7 +1090,7 @@
         else if (toolsState.mode === 'none') externalLabel = copy.noneTools;
         else externalLabel = copy.selectedCount(toolsState.selected.length);
         externalDisabled = toolsState.mode === 'not-connected';
-        externalRows = serviceRows(serviceSnapshot, a.externalTools);
+        externalRows = serviceRows(serviceSnapshot, a.externalTools, normalized.externalToolPolicies);
       }
 
       // Model/effort cells (ticket 04). The effort control is locked to
@@ -1051,6 +1186,7 @@
       schemeIsFactory: scheme.id === FACTORY_SCHEME_ID,
       schemes: schemes,
       agents: agents,
+      externalPolicies: normalized.externalToolPolicies,
     };
   }
 
@@ -1239,9 +1375,17 @@
               label: t('toolsColumn'),
               menuLabel: agent.name + ' · ' + t('toolsColumn'),
               noToolsLabel: t('noUsableTools'),
+              readOnlyBadge: t('readOnlyBadge'),
+              unknownBadge: t('unknownBadge'),
+              confirmedBadge: t('confirmedBadge'),
+              writeBadge: t('writeBadge'),
+              confirmPolicy: t('confirmPolicy'),
+              revokePolicy: t('revokePolicy'),
+              policyWarning: t('policyWarning'),
               emptyText: t('notConnected'),
               disabled: agent.enabled === false || agent.externalDisabled === true,
               onToggle: typeof props.onToggleExternalTools === 'function' ? props.onToggleExternalTools : undefined,
+              onSetPolicy: typeof props.onSetPolicy === 'function' ? props.onSetPolicy : undefined,
             }, 'menu'),
           ] }, 'cell-tools'),
         ];
@@ -1496,21 +1640,54 @@
             // usable row renders checked (spec H); unchecking one starts the
             // explicit list from the parent's toggle mapping.
             var checked = props.allMode === true ? row.usable === true : row.checked === true;
-            rows.push(jsx.jsxs('label', {
-              className: CSS_PREFIX + '-svc' + (row.usable ? '' : ' is-muted'),
+            var status = row.status === undefined || row.status === null ? null : row.status;
+            var badge;
+            if (status === 'write') badge = props.writeBadge;
+            else if (row.confirmed === true) badge = props.confirmedBadge;
+            else if (status === 'read-only') badge = props.readOnlyBadge;
+            else badge = props.unknownBadge;
+            // Only 'unknown' services can be unlocked by an explicit policy and
+            // only policy-confirmed ones can be revoked; 'write' has no path.
+            var action = null;
+            if (typeof props.onSetPolicy === 'function') {
+              if (status === 'unknown') {
+                action = jsx.jsx('button', {
+                  type: 'button',
+                  className: CSS_PREFIX + '-svcaction',
+                  title: props.policyWarning,
+                  onClick: function () { props.onSetPolicy(row.id, 'read-only'); },
+                  children: props.confirmPolicy,
+                }, 'action');
+              } else if (row.confirmed === true) {
+                action = jsx.jsx('button', {
+                  type: 'button',
+                  className: CSS_PREFIX + '-svcaction',
+                  onClick: function () { props.onSetPolicy(row.id, 'auto'); },
+                  children: props.revokePolicy,
+                }, 'action');
+              }
+            }
+            rows.push(jsx.jsxs('div', {
+              className: CSS_PREFIX + '-svc'
+                + (row.usable ? '' : ' is-muted')
+                + (status === 'unknown' ? ' is-unknown' : ''),
               children: [
-                jsx.jsx('input', {
-                  type: 'checkbox',
-                  checked: checked,
-                  disabled: row.usable !== true,
-                  onChange: row.usable === true
-                    ? function (event) { toggleRow(row, event.target.checked); }
-                    : undefined,
-                }, 'box'),
-                jsx.jsx('span', { className: CSS_PREFIX + '-svcname', children: row.id }, 'name'),
-                row.usable === true
-                  ? null
-                  : jsx.jsx('span', { className: CSS_PREFIX + '-svctag', children: props.noToolsLabel }, 'tag'),
+                jsx.jsxs('label', {
+                  className: CSS_PREFIX + '-svclabel',
+                  children: [
+                    jsx.jsx('input', {
+                      type: 'checkbox',
+                      checked: checked,
+                      disabled: row.usable !== true,
+                      onChange: row.usable === true
+                        ? function (event) { toggleRow(row, event.target.checked); }
+                        : undefined,
+                    }, 'box'),
+                    jsx.jsx('span', { className: CSS_PREFIX + '-svcname', children: row.id }, 'name'),
+                  ],
+                }, 'label'),
+                jsx.jsx('span', { className: CSS_PREFIX + '-svcbadge is-' + (status === null ? 'unknown' : status), children: badge }, 'badge'),
+                action,
               ],
             }, 'svc-' + row.id));
           })(entries[i]);
@@ -1917,6 +2094,9 @@
                 var value = toggleExternalService(agent.externalValue, serviceId, checked, agent.externalUsable);
                 if (value !== null) props.actions.selectExternalTools(agent.agent, value);
               },
+              onSetPolicy: function (serviceId, mode) {
+                props.actions.setExternalPolicy(serviceId, mode);
+              },
             }, 'agent-' + agent.agent));
           })(page.agents[i]);
         }
@@ -1943,6 +2123,63 @@
           },
         );
       }
+
+      // Hand-inlined createTypertRemoteInfo (the typert-protocol package ships
+      // no './client' export, so the browser-safe lazy assembly from
+      // lib/types/remote-info.js is inlined): $mount reads only `package` and
+      // the lazy descriptor list. Module scope so the wire declaration stays
+      // test-visible without running apply().
+      function createTypertRemoteInfo(spec) {
+        var index;
+        return {
+          get package() { return spec.package; },
+          get descriptors() { return resolve().descriptors; },
+          get methods() { return resolve().methods; },
+        };
+        function resolve() {
+          if (index !== undefined) return index;
+          var descriptors = [];
+          for (var endpoint in spec.methods) {
+            var definition = spec.methods[endpoint];
+            var slash = endpoint.indexOf('/');
+            descriptors.push(Object.assign({}, definition, {
+              id: spec.package + '#' + endpoint,
+              namespace: endpoint.slice(0, slash),
+              method: endpoint.slice(slash + 1),
+              parameters: definition.parameters.map(function (parameter) {
+                return Object.assign({}, parameter, { wire: parameter.wire ?? parameter.name });
+              }),
+              result: definition.result,
+            }));
+          }
+          return (index = { descriptors: descriptors, methods: Object.create(null) });
+        }
+      }
+
+      // The client-side wire declaration for the host face (index.js/typert.js):
+      // two zero-argument endpoints. `src-json` is the registry-valid pass-through
+      // codec — a strict result codec would need a create() factory here.
+      var externalToolsInfo = createTypertRemoteInfo({
+        package: 'dsh-opencode-slim',
+        methods: {
+          'opencodeSlim/snapshot': {
+            service: 'opencodeSlim',
+            implementation: 'snapshot',
+            invocation: { kind: 'direct' },
+            parameters: [],
+            result: { mode: 'src-json' },
+          },
+          'opencodeSlim/watch': {
+            service: 'opencodeSlim',
+            implementation: 'watch',
+            mode: 'stream',
+            invocation: { kind: 'direct' },
+            parameters: [],
+            cancellation: { parameter: 'signal' },
+            result: { mode: 'src-json' },
+          },
+        },
+      });
 
       ensureStylesheet(document);
 
@@ -2057,58 +2294,10 @@
           // strict-input check trivially satisfied. Everything is guarded: an
           // environment without the face (fake-host tests, older hosts, mount
           // failure) simply keeps the 未连接 button.
-          function createTypertRemoteInfo(spec) {
-            var index;
-            return {
-              get package() { return spec.package; },
-              get descriptors() { return resolve().descriptors; },
-              get methods() { return resolve().methods; },
-            };
-            function resolve() {
-              if (index !== undefined) return index;
-              var descriptors = [];
-              for (var endpoint in spec.methods) {
-                var definition = spec.methods[endpoint];
-                var slash = endpoint.indexOf('/');
-                descriptors.push(Object.assign({}, definition, {
-                  id: spec.package + '#' + endpoint,
-                  namespace: endpoint.slice(0, slash),
-                  method: endpoint.slice(slash + 1),
-                  parameters: definition.parameters.map(function (parameter) {
-                    return Object.assign({}, parameter, { wire: parameter.wire ?? parameter.name });
-                  }),
-                  result: definition.result,
-                }));
-              }
-              return (index = { descriptors: descriptors, methods: Object.create(null) });
-            }
-          }
-
-          var externalToolsInfo = createTypertRemoteInfo({
-            package: 'dsh-opencode-slim',
-            methods: {
-              'opencodeSlim/snapshot': {
-                service: 'opencodeSlim',
-                implementation: 'snapshot',
-                invocation: { kind: 'direct' },
-                parameters: [],
-                result: { mode: 'json' },
-              },
-              'opencodeSlim/watch': {
-                service: 'opencodeSlim',
-                implementation: 'watch',
-                mode: 'stream',
-                invocation: { kind: 'direct' },
-                parameters: [],
-                cancellation: { parameter: 'signal' },
-                result: { mode: 'json' },
-              },
-            },
-          });
-
-          var remoteFace = null; // set once the contribution is mounted
+          var remoteFace = null; // set once the injected namespace is available
           var serviceGeneration = 0;
           var disposeExternalToolsRemote = null;
+          var externalToolsFace = null; // ctx.inject fiber that waits for remote.opencodeSlim
 
           function applyServiceSnapshot(value) {
             serviceStore.update({ status: 'ready', value: normalizeServiceSnapshot(value) });
@@ -2167,9 +2356,20 @@
             if (ctx.remote == null || typeof ctx.remote.$mount !== 'function') return;
             Promise.resolve().then(function () { return ctx.remote.$mount(externalToolsInfo); }).then(function (dispose) {
               disposeExternalToolsRemote = typeof dispose === 'function' ? dispose : null;
-              remoteFace = ctx.remote.opencodeSlim ?? null;
-              loadServices();
-              startServicesWatch();
+              // The mounted namespace is a dynamic `remote.<namespace>` service:
+              // reading it straight off `ctx.remote` trips the Cordis inject
+              // guard ("cannot get property \"remote.opencodeSlim\" without
+              // inject"). The shipped api-remote-access mount waits through
+              // ctx.inject instead, which is the supported way to observe a
+              // namespace that only exists after its contribution mounts.
+              if (typeof ctx.inject !== 'function') return; // older host: no dynamic service wait
+              if (externalToolsFace !== null) externalToolsFace.dispose();
+              externalToolsFace = ctx.inject(['remote.opencodeSlim'], function (remoteCtx) {
+                remoteFace = remoteCtx.remote.opencodeSlim;
+                loadServices();
+                startServicesWatch();
+                return function () { remoteFace = null; };
+              });
             }, function () { /* gateway remote unavailable — stay 未连接 */ });
           }
 
@@ -2218,6 +2418,9 @@
             },
             selectExternalTools: function (agent, value) {
               perform({ type: 'selectExternalTools', agent: agent, value: value });
+            },
+            setExternalPolicy: function (id, mode) {
+              perform({ type: 'setExternalPolicy', id: id, mode: mode });
             },
           };
 
@@ -2343,6 +2546,12 @@
             for (var i = 0; i < disposeCatalogEvents.length; i++) disposeCatalogEvents[i]();
             catalogGeneration += 1; // retire any in-flight catalog load
             serviceGeneration += 1; // retire any in-flight service load / stream
+            if (externalToolsFace !== null) {
+              var face = externalToolsFace;
+              externalToolsFace = null;
+              remoteFace = null;
+              face.dispose();
+            }
             if (disposeExternalToolsRemote !== null) {
               var dispose = disposeExternalToolsRemote;
               disposeExternalToolsRemote = null;
@@ -2399,6 +2608,14 @@
           normalizeServiceSnapshot: normalizeServiceSnapshot,
           usableServiceNames: usableServiceNames,
           externalToolsState: externalToolsState,
+          normalizeToolEntry: normalizeToolEntry,
+          toolNamesOf: toolNamesOf,
+          normalizeExternalToolPolicies: normalizeExternalToolPolicies,
+          serviceReadOnlyness: serviceReadOnlyness,
+          isAlwaysQueryService: isAlwaysQueryService,
+          // Wire declaration the client hands to ctx.remote.$mount (registration-
+          // validated against the host's typert registry; keep it test-visible).
+          externalToolsInfo: externalToolsInfo,
           serviceRows: serviceRows,
           toggleExternalService: toggleExternalService,
           ExternalMenu: ExternalMenu,

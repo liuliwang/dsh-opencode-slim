@@ -51,6 +51,13 @@ export const Config = z.object({
   enabled: z.boolean().default(true).volatile(),
   activeScheme: z.string().default(FACTORY_SCHEME_ID).volatile(),
   schemes: z.array(SchemeSchema).default([factoryScheme()]).volatile(),
+  // Per-service read-only confirmations set from the external-tools picker.
+  // 'read-only' means the user vetted a service whose readOnly status could
+  // not be determined; it participates in 「全部」 and the runtime allow mask.
+  // Only 'read-only' is ever written; the string dict keeps the schema portable
+  // across schemastery builds (z.const is not available in every host runtime),
+  // and normalizeConfig/serviceReadOnlyness drop any other stored mode.
+  externalToolPolicies: z.dict(z.string()).default({}).volatile(),
 });
 
 export const name = 'opencode-slim';
@@ -71,9 +78,12 @@ export const inject = ['subagents', 'llm'];
 // Comments): the shipped mcpManager remote face exposes statuses with only a
 // toolCount — never tool NAMES — and probe() is a heavyweight fresh connect
 // per call, so the client half cannot build the picker from it. The plugin
-// therefore exposes its own tiny remote face: two zero-argument endpoints the
-// gateway resolves through SRC discovery (live implementation introspection,
-// no manifest needed).
+// therefore exposes its own tiny remote face: two zero-argument endpoints
+// declared by the strict Typert artifact in typert.js (discovered through
+// package.json's exports["./typert"], registered app-wide by the typert
+// loader, and claimed by the gateway from the registry's own descriptor
+// table — the same first-class path every shipped plugin uses; live-service
+// SRC discovery is only a last resort and its claim cache can go stale).
 //
 //   * `opencodeSlim/snapshot` — one hardened { connected, failures } view,
 //     recomputed per read from `mcpManager.list()` plus the global tool
@@ -84,54 +94,43 @@ export const inject = ['subagents', 'llm'];
 //     on subscription, then a fresh one after every MCP status change or
 //     tool-registry mutation. The client half keeps its button and popover
 //     current from this stream without reopening settings.
-
-const REMOTE_METHOD_DESCRIPTOR = '@deepseek-ai/dsh-typert-protocol/remote-methods';
+//
+// The wire facts (endpoints, stream mode, cancellation parameter, result
+// schema) live ONLY in typert.js; this class is its plain implementation.
 
 /**
- * Build-free replacement for the `@Remote` decorator: write the same frozen
- * prototype marker the decorator's initializer produces, so SRC discovery
- * finds the methods without a compiled artifact.
+ * Live `mcp__<server>__*` tools of one server, from the global registry, as
+ * `{ name, readOnly }`. readOnly carries MCP's readOnlyHint when the registry
+ * definition exposes one (today it does not — dsh-mcp-client drops the
+ * annotations before registering, verified against its lib/index.js); the
+ * client's classifier treats null as "undetermined".
  */
-function markRemoteMethods(serviceClass, methods) {
-  serviceClass.prototype[REMOTE_METHOD_DESCRIPTOR] = Object.freeze({
-    version: 1,
-    methods: Object.freeze(
-      methods.map((method) =>
-        Object.freeze({
-          ...method,
-          invocation: Object.freeze({ kind: 'direct' }),
-        }),
-      ),
-    ),
-  });
-}
-
-/** Live `mcp__<server>__*` tool names of one server, from the global registry. */
-function serverToolNames(tools, serverName) {
+function serverTools(tools, serverName) {
   const prefix = `mcp__${serverName}__`;
-  const names = [];
+  const out = [];
   for (const definition of tools.definitions()) {
     if (typeof definition?.name === 'string' && definition.name.startsWith(prefix)) {
-      names.push(definition.name);
+      const hint = definition?.readOnly ?? definition?.annotations?.readOnlyHint;
+      out.push({ name: definition.name, readOnly: typeof hint === 'boolean' ? hint : null });
     }
   }
-  return names;
+  return out;
 }
 
 /**
  * One hardened view of the connected MCP services. `connected` lists servers
- * with registered tools (any tools — the client grays out servers whose tools
- * are all write-class); `failures` lists the manager's terminal / blocked
- * statuses for diagnostics. Both recomputed per call, never cached.
+ * with registered tools, each tool carrying `{ name, readOnly }`; `failures`
+ * lists the manager's terminal / blocked statuses for diagnostics. Both
+ * recomputed per call, never cached.
  */
 function buildServiceSnapshot(mcpManager, tools) {
   const connected = [];
   const failures = [];
   if (mcpManager !== null && typeof mcpManager.list === 'function') {
     for (const view of mcpManager.list()) {
-      const names = tools !== null ? serverToolNames(tools, view.name) : [];
-      if (names.length > 0) {
-        connected.push({ id: view.name, tools: names });
+      const listed = tools !== null ? serverTools(tools, view.name) : [];
+      if (listed.length > 0) {
+        connected.push({ id: view.name, tools: listed });
         continue;
       }
       const status = view.status;
@@ -151,7 +150,7 @@ function buildServiceSnapshot(mcpManager, tools) {
   return { connected, failures };
 }
 
-class OpencodeSlimToolsService extends TypertRemoteService {
+export class OpencodeSlimToolsService extends TypertRemoteService {
   constructor(ctx, serviceKey, mcpManager, tools) {
     super(ctx, serviceKey);
     this.mcpManager = mcpManager ?? null;
@@ -166,6 +165,10 @@ class OpencodeSlimToolsService extends TypertRemoteService {
   }
 
   snapshot() {
+    return this.snapshotOf();
+  }
+
+  snapshotOf() {
     return buildServiceSnapshot(this.mcpManager, this.tools);
   }
 
@@ -201,8 +204,6 @@ class OpencodeSlimToolsService extends TypertRemoteService {
   }
 }
 
-markRemoteMethods(OpencodeSlimToolsService, [{ method: 'snapshot' }, { method: 'watch', mode: 'stream' }]);
-
 export function apply(ctx, config) {
   // Declare the settings presentation lazily, once the settings service is
   // actually present. `auto: false` suppresses the auto-generated form page;
@@ -222,9 +223,10 @@ export function apply(ctx, config) {
 
   // External-tools face (ticket 05): soft dependency on the MCP manager and
   // the tool registry — without either the face stays absent and the client
-  // half simply shows the 未连接 button. The service provides itself on the
-  // inject child's fiber; the gateway resolves it through the app-wide
-  // service store, and its SRC claims refresh when the fiber mounts.
+  // half simply shows the 未连接 button. Constructing the service registers
+  // it in the inject child's service store (Service extends its parent's
+  // Reflect); the gateway binds requests to it through the strict typert
+  // registry (typert.js), which the typert loader feeds from this package.
   ctx.inject(['mcpManager', 'tools'], (child) => {
     child.effect(() => {
       const service = new OpencodeSlimToolsService(child, 'opencodeSlim', child.mcpManager, child.tools);

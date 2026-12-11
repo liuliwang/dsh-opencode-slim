@@ -68,6 +68,7 @@ import {
   isQueryToolName,
   normalizeAssignment,
   normalizeConfig,
+  normalizeExternalToolPolicies,
   normalizeExternalTools,
 } from './config.js';
 import { SPECIALISTS, buildSpecialistPrompt, buildRoutingText } from './specialists.js';
@@ -614,11 +615,14 @@ function mcpServiceOf(name) {
  * is the assignment's stored value; anything malformed degrades to 'all'
  * through the config layer's normalizer. Pure; testable without a host.
  */
-export function readonlyAllowList(registeredNames, externalTools) {
+export function readonlyAllowList(registeredNames, externalTools, policies) {
   const names = Array.isArray(registeredNames)
     ? registeredNames.filter((name) => typeof name === 'string' && name !== '')
     : [];
   const allowed = normalizeExternalTools(externalTools);
+  // Services the user explicitly vetted as read-only: every tool of theirs is
+  // in scope (same rule the picker applies when it marks the row usable).
+  const confirmed = normalizeExternalToolPolicies(policies);
   const out = [];
   for (const name of names) {
     if (READ_ONLY_TOOL_CANDIDATES.includes(name)) {
@@ -629,7 +633,12 @@ export function readonlyAllowList(registeredNames, externalTools) {
     const service = mcpServiceOf(name);
     const serviceAllowed =
       allowed === 'all' || (Array.isArray(allowed) && allowed.includes(service));
-    if (serviceAllowed && (isQueryToolName(name) || isAlwaysQueryService(service))) {
+    if (!serviceAllowed) continue;
+    if (confirmed[service] === 'read-only') {
+      out.push(name);
+      continue;
+    }
+    if (isQueryToolName(name) || isAlwaysQueryService(service)) {
       out.push(name);
     }
   }
@@ -646,13 +655,14 @@ export function readonlyAllowList(registeredNames, externalTools) {
  * of the tests working). The assignment's stored value flows in unchanged;
  * `undefined` (older callers) degrades to 'all'.
  */
-export function restrictReadOnlyChild(agent, externalTools) {
+export function restrictReadOnlyChild(agent, externalTools, policies) {
   const tools = agent?.ctx?.tools;
   if (typeof tools?.definitions !== 'function' || typeof tools?.restrict !== 'function') return;
   const allow = () =>
     readonlyAllowList(
       tools.definitions(agent.ctx).map((tool) => tool?.name),
       externalTools,
+      policies,
     );
   try {
     tools.restrict({ allow: allow() });
@@ -782,7 +792,7 @@ export function wireDelegation(ctx, config) {
         try {
           attachSpecialistSection(agent, reserved.code);
           if (SPECIALISTS[reserved.code]?.readOnly === true) {
-            restrictReadOnlyChild(agent, reserved.externalTools);
+            restrictReadOnlyChild(agent, reserved.externalTools, config.externalToolPolicies);
           }
         } catch {
           /* degrade: no specialist surface rather than a failed creation */

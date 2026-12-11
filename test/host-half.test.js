@@ -34,15 +34,16 @@ test('exports the loader contract: name matches the Loader row id, inject is an 
   );
 });
 
-test('Config exists and declares exactly the three volatile top-level fields', () => {
+test('Config exists and declares exactly the four volatile top-level fields', () => {
   const Config = plugin.Config;
   assert.equal(typeof Config, 'function', 'Config is a schemastery schema (callable validator)');
   assert.equal(Config.type, 'object');
   const fields = Config.dict ?? {};
-  assert.deepEqual(Object.keys(fields), ['enabled', 'activeScheme', 'schemes']);
+  assert.deepEqual(Object.keys(fields), ['enabled', 'activeScheme', 'schemes', 'externalToolPolicies']);
   assert.equal(fields.enabled?.type, 'boolean');
   assert.equal(fields.activeScheme?.type, 'string');
   assert.equal(fields.schemes?.type, 'array');
+  assert.equal(fields.externalToolPolicies?.type, 'dict');
   // Every top-level field is volatile (hot-reloadable); nothing else exists.
   for (const field of Object.values(fields)) {
     assert.equal(typeof field.volatile, 'function', `${field.type} field must carry the volatile marker`);
@@ -114,7 +115,7 @@ test('apply declares the settings presentation once the settings service exists'
   assert.deepEqual(
     calls.inject,
     [['settings'], ['mcpManager', 'tools']],
-    'settings is injected as a per-child soft dependency, then the external-tools face services (ticket 05); delegation wires no root-level inject — the subagents service is session-scoped and resolves per agent (this fake has no on/effect, so delegation wiring stays inert)',
+    'settings per-child soft dependency, then the external-tools face services (ticket 05); delegation wires no root-level inject — the subagents service is session-scoped and resolves per agent (this fake has no on/effect, so delegation wiring stays inert)',
   );
   assert.deepEqual(
     calls.configure,
