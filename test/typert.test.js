@@ -4,17 +4,20 @@
 // validateTypertManifest the real app's loader calls) and
 // @deepseek-ai/dsh-typert-registry (the registry the gateway claims through) —
 // against the plugin's manifest, so a restart is not needed to know whether
-// the gateway will accept it. `npm run prepare-test-env` wires the host
-// packages in from the asar extraction; see that script's header.
+// the gateway will accept it. test/helpers/host-module-hook.js (imported
+// first below) wires the host packages in from the asar extraction on
+// demand; `npm run prepare-test-env` pre-links them for whole `npm test`
+// runs — see that script's header.
+import './helpers/host-module-hook.js';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { Context } from '@deepseek-ai/cordis';
-import { validateTypertManifest } from '@deepseek-ai/dsh-typert-loader/lib/index.js';
-import { TypertRegistry } from '@deepseek-ai/dsh-typert-registry/lib/index.js';
+const { Context } = await import('@deepseek-ai/cordis');
+const { validateTypertManifest } = await import('@deepseek-ai/dsh-typert-loader/lib/index.js');
+const { TypertRegistry } = await import('@deepseek-ai/dsh-typert-registry/lib/index.js');
 
 const here = dirname(fileURLToPath(import.meta.url));
 const { TYPERT } = await import('../typert.js');

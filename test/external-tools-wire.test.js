@@ -6,15 +6,16 @@
 //
 // Runs the host's real RemoteStore.register (`@deepseek-ai/dsh-typert-registry`),
 // so a codec regression fails here instead of on the user's screen.
+import './helpers/host-module-hook.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-
-import { Context } from '@deepseek-ai/cordis';
-import { TypertRegistry } from '@deepseek-ai/dsh-typert-registry/lib/index.js';
 
 import { loadClientHalf, materialize } from './helpers/client-module.js';
 import { fakeRequire } from './helpers/fake-require.js';
 import { dom } from './helpers/dom.js';
+
+const { Context } = await import('@deepseek-ai/cordis');
+const { TypertRegistry } = await import('@deepseek-ai/dsh-typert-registry/lib/index.js');
 
 const clientHalf = loadClientHalf();
 clientHalf.exposePageGlobals({ window: dom.window, document: dom.document });
