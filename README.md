@@ -50,6 +50,7 @@ A lead session receives:
 - **Routing section** (`slim:delegation`) — a compact (~300 token) list of the enabled specialists with duties and read-only/write markers, placed right after the host's built-in `subagent` tool section.
 - **`slim_delegate` tool** — `agent` (enum of enabled specialists, each described by its duty sentence), `task` (self-contained: goal, scope, paths, expected return; pass full file paths when the child must read images/PDFs), optional `cwd`. The child spawns in a **fresh context** with the specialist's system prompt, named after the specialist (`-2` suffix on collision), labelled 「智能体名 · 任务首行」. The tool returns a receipt immediately; the child's final answer arrives as a completion notice. Several delegations can run concurrently.
 - **Model assignment** — an explicitly assigned provider/model+effort is passed to the spawn; `inherit` passes nothing; 「默认」 effort passes the model without an effort. A pre-spawn route check mirrors the built-in `subagent` tool: if the assigned model cannot start, the child still spawns on the main session's model and the receipt says why. A model that fails only at runtime surfaces as an error notice to the main session — no retry, no duplicate child. Assignment bypasses the host's per-session model whitelist.
+- **Vision awareness** (ticket 10) — the settings page asks the host's llm service which models accept image input and marks them 「视觉」 in the model dropdown. The observer row shows a muted note when its assigned model (or the default it follows) is known to reject images; when an observer delegation falls back to the main session's model, the receipt warns that `read_image` may be unavailable in the child. Adapters that don't report `inputModalities` read as unknown — no tag, no note, everything still works. Fallback path: on a non-vision main session with no vision-capable model configured, the `modlens_read_image` tool still works (it returns a text transcription instead of native vision and depends on the user's modlens plugin installation).
 - **Mid-session changes** — assignments and the enabled set are re-read on every delegation; MCP connect/disconnect affects the next delegation.
 
 ## What read-only specialists may do
@@ -67,6 +68,7 @@ They can never see write/execute/browser/config/scheduling/messaging/delegation 
 - Targets DSH **0.2.2-rc.5** internal interfaces: the settings-section API, the model-menu options slot, the tools DSL, typert remote-service markers, and the subagent spawn options. A DSH upgrade can break the plugin until it is adjusted.
 - MCP tools register only after their service connects and unregister on disconnect, so the external-tools list and the read-only mask are always computed live per read/delegation.
 - The 「全部是查询类」 service list and the built-in read-only candidate list are maintained constants; widening them is a one-line change each.
+- The 「视觉」 tag is only as good as the llm adapters' `inputModalities` reporting: an adapter that omits it leaves its models untagged (treated as unknown, never assumed non-vision).
 - The client half carries a verbatim copy of the host-half pure config layer (the two run in separate realms); `test/parity.test.js` keeps them byte-identical.
 - The settings page is rendered by the plugin (no auto-generated form): if the host's settings UI changes shape, the section may need adjusting.
 
@@ -79,7 +81,7 @@ They can never see write/execute/browser/config/scheduling/messaging/delegation 
 
 ```sh
 npm install      # dev deps only (react, react-dom, happy-dom); runtime deps: none
-npm test         # node --test test/ — one command, all layers (259 tests)
+npm test         # node --test test/ — one command, all layers (290 tests)
 ```
 
 Test layers:

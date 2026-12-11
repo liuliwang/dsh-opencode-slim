@@ -414,6 +414,15 @@ export function createDelegateTool({ config, delegation, liveNow, getLlm, subage
       let agentOptions = assignmentAgentOptions(assignment);
       let modelText = describeAssignmentRoute(assignment);
       let note = 'Results arrive later as a completion notice from the child.';
+      // Ticket 10: when the observer's assignment falls back to the parent's
+      // route, the child may lose image input (the parent's model might not
+      // accept images either) — tell the parent up front instead of letting a
+      // read_image call fail inside the child. Other specialists never get
+      // the caveat: their duties don't involve reading images.
+      const visionCaveat =
+        args.agent === 'observer'
+          ? '；且 child 需要读图时可能同样读不了（read_image 需要视觉模型），请考虑直接派给主会话或改派给 vision-capable 的模型。'
+          : '';
       if (agentOptions !== undefined) {
         // Pre-spawn route preflight, same source of truth as the built-in
         // subagent tool. Any failure — llm service missing, resolveCallConfig
@@ -430,7 +439,7 @@ export function createDelegateTool({ config, delegation, liveNow, getLlm, subage
           modelText = '跟随主会话';
           note =
             `分配的模型 ${describeAssignmentRoute(assignment)} 现在用不了（路由预检不可用：llm 服务缺失），` +
-            '已改用主会话的模型。Results arrive later as a completion notice from the child.';
+            `已改用主会话的模型${visionCaveat}。Results arrive later as a completion notice from the child.`;
         } else {
           try {
             await preflightChildRoute(llm, parentRouteOf(exec.agent), agentOptions, exec.signal);
@@ -439,7 +448,7 @@ export function createDelegateTool({ config, delegation, liveNow, getLlm, subage
             modelText = '跟随主会话';
             note =
               `分配的模型 ${describeAssignmentRoute(assignment)} 现在用不了（${describeRouteFailure(error)}），` +
-              '已改用主会话的模型。Results arrive later as a completion notice from the child.';
+              `已改用主会话的模型${visionCaveat}。Results arrive later as a completion notice from the child.`;
           }
         }
       }

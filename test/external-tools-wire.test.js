@@ -47,6 +47,13 @@ test('the client descriptor keeps JSON pass-through codecs', () => {
   // `mode: 'json'` again, registration above fails with the live error.
   for (const descriptor of T.externalToolsInfo.descriptors) {
     assert.equal(descriptor.result.mode, 'src-json', descriptor.id);
-    assert.equal(descriptor.parameters.length, 0, descriptor.id);
+    if (descriptor.id.endsWith('opencodeSlim/vision')) {
+      assert.equal(descriptor.parameters.length, 1, descriptor.id);
+      assert.equal(descriptor.parameters[0].name, 'providers', descriptor.id);
+      assert.equal(descriptor.parameters[0].source, 'json', descriptor.id);
+      assert.equal(descriptor.parameters[0].codec.mode, 'src-json', descriptor.id);
+    } else {
+      assert.equal(descriptor.parameters.length, 0, descriptor.id);
+    }
   }
 });

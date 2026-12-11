@@ -94,6 +94,9 @@ export const inject = ['subagents', 'llm'];
 //     on subscription, then a fresh one after every MCP status change or
 //     tool-registry mutation. The client half keeps its button and popover
 //     current from this stream without reopening settings.
+//   * `opencodeSlim/vision` — which models of the requested providers accept
+//     image input, from one llm.listModels round trip per provider. Per-listing
+//     failures land in `failures`; the call itself still succeeds.
 //
 // The wire facts (endpoints, stream mode, cancellation parameter, result
 // schema) live ONLY in typert.js; this class is its plain implementation.
@@ -151,10 +154,12 @@ function buildServiceSnapshot(mcpManager, tools) {
 }
 
 export class OpencodeSlimToolsService extends TypertRemoteService {
-  constructor(ctx, serviceKey, mcpManager, tools) {
+  constructor(ctx, serviceKey, mcpManager, tools, llm) {
     super(ctx, serviceKey);
     this.mcpManager = mcpManager ?? null;
     this.tools = tools ?? null;
+    /** Soft dependency: absent when the host exposes no llm service. */
+    this.llm = llm ?? null;
     /** Aborted when the plugin unloads, ending every open watch stream. */
     this.lifetime = new AbortController();
   }
@@ -170,6 +175,49 @@ export class OpencodeSlimToolsService extends TypertRemoteService {
 
   snapshotOf() {
     return buildServiceSnapshot(this.mcpManager, this.tools);
+  }
+
+  /**
+   * Which models of the requested providers accept image input. One
+   * llm.listModels round trip per provider, deduplicated, in request order;
+   * non-string ids drop. `inputModalities` containing "image" is the only
+   * vision signal — models without modality facts report false, and garbage
+   * listing entries are skipped. A provider whose listing fails lands in
+   * `failures` with the reason; the call itself still succeeds. Without an
+   * llm service every requested provider fails loudly instead of pretending
+   * nothing is vision-capable.
+   */
+  async vision(providers) {
+    const ids = [];
+    if (Array.isArray(providers)) {
+      for (const provider of providers) {
+        if (typeof provider === 'string' && provider !== '' && !ids.includes(provider)) ids.push(provider);
+      }
+    }
+    if (this.llm === null || typeof this.llm.listModels !== 'function') {
+      return { providers: [], failures: ids.map((id) => ({ id, message: 'llm service unavailable' })) };
+    }
+    const settled = await Promise.allSettled(ids.map((id) => this.llm.listModels(id)));
+    const out = { providers: [], failures: [] };
+    ids.forEach((id, index) => {
+      const attempt = settled[index];
+      if (attempt.status === 'rejected') {
+        const reason = attempt.reason;
+        out.failures.push({ id, message: reason?.message ?? String(reason) });
+        return;
+      }
+      const models = [];
+      const listed = attempt.value;
+      if (Array.isArray(listed)) {
+        for (const model of listed) {
+          if (model === null || typeof model !== 'object' || typeof model.id !== 'string' || model.id === '') continue;
+          const modalities = Array.isArray(model.inputModalities) ? model.inputModalities : [];
+          models.push({ id: model.id, vision: modalities.includes('image') });
+        }
+      }
+      out.providers.push({ id, models });
+    });
+    return out;
   }
 
   async *watch(signal) {
@@ -229,7 +277,9 @@ export function apply(ctx, config) {
   // registry (typert.js), which the typert loader feeds from this package.
   ctx.inject(['mcpManager', 'tools'], (child) => {
     child.effect(() => {
-      const service = new OpencodeSlimToolsService(child, 'opencodeSlim', child.mcpManager, child.tools);
+      // llm is a soft dependency resolved through the context chain; the
+      // vision method fails every provider loudly when it is absent.
+      const service = new OpencodeSlimToolsService(child, 'opencodeSlim', child.mcpManager, child.tools, child.llm ?? null);
       return () => service.stop();
     }, 'opencode-slim external-tools face');
   });

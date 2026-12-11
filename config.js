@@ -341,11 +341,13 @@ export function planWrite(config, action) {
 /**
  * Harden the raw session catalog into the canonical view used everywhere else.
  * Drops malformed groups / models / failures, maps each model's declared
- * effort tiers to plain { id, name } pairs and keeps catalog order (the host
- * already orders groups deterministically). Accepts anything; never throws.
+ * effort tiers to plain { id, name } pairs, extracts the stored default model
+ * reference ({ provider, model }, or null when it does not parse) and keeps
+ * catalog order (the host already orders groups deterministically). Accepts
+ * anything; never throws.
  */
 export function normalizeCatalogView(raw) {
-  const out = { groups: [], failures: [] };
+  const out = { groups: [], failures: [], default: null };
   if (!isPlainObject(raw)) return out;
   if (Array.isArray(raw.groups)) {
     for (const group of raw.groups) {
@@ -384,6 +386,12 @@ export function normalizeCatalogView(raw) {
         message: typeof failure.message === 'string' ? failure.message : '',
       });
     }
+  }
+  // The stored default model reference survives only in the { provider,
+  // model } object shape — any other form (including the compact 'p/m'
+  // string) collapses to null so the store keeps exactly one contract.
+  if (isPlainObject(raw.default) && isModelRef(raw.default)) {
+    out.default = { provider: raw.default.provider, model: raw.default.model };
   }
   return out;
 }
@@ -432,6 +440,75 @@ export function effortTiers(view, ref) {
     tiers: (Array.isArray(model.efforts) ? model.efforts : []).map((tier) => ({ id: tier.id, name: tier.name })),
     defaultEffort: typeof model.defaultEffort === 'string' ? model.defaultEffort : null,
   };
+}
+
+// ── vision (ticket 10) ───────────────────────────────────────────────────────
+// Which models of which providers accept images. The snapshot comes from the
+// host half's remote face ({ providers: [{ id, models: [{ id, vision }] }],
+// failures: [{ id, message }] }); a missing boolean stays undefined (「未知」),
+// never false.
+
+/**
+ * Harden the raw vision endpoint payload. Keeps request order, drops garbage
+ * entries, coerces every model's vision flag with `=== true` and isolates
+ * per-provider listing failures. Accepts anything; never throws.
+ */
+export function normalizeVisionView(raw) {
+  const out = { providers: [], failures: [] };
+  if (!isPlainObject(raw)) return out;
+  if (Array.isArray(raw.providers)) {
+    for (const provider of raw.providers) {
+      if (!isPlainObject(provider) || typeof provider.id !== 'string' || provider.id === '') continue;
+      const models = [];
+      if (Array.isArray(provider.models)) {
+        for (const model of provider.models) {
+          if (!isPlainObject(model) || typeof model.id !== 'string' || model.id === '') continue;
+          models.push({ id: model.id, vision: model.vision === true });
+        }
+      }
+      out.providers.push({ id: provider.id, models });
+    }
+  }
+  if (Array.isArray(raw.failures)) {
+    for (const failure of raw.failures) {
+      if (!isPlainObject(failure) || typeof failure.id !== 'string' || failure.id === '') continue;
+      out.failures.push({ id: failure.id, message: typeof failure.message === 'string' ? failure.message : '' });
+    }
+  }
+  return out;
+}
+
+/**
+ * Stamp each catalog model with its vision flag from a ready vision view.
+ * Catalog models the snapshot did not query stay undefined (「未知」); vision
+ * entries without a catalog model are ignored — merges annotate, never add.
+ * Returns a new view; neither input is mutated.
+ */
+export function mergeVisionIntoCatalog(view, visionView) {
+  const flags = new Map();
+  if (isPlainObject(visionView) && Array.isArray(visionView.providers)) {
+    for (const provider of visionView.providers) {
+      if (!isPlainObject(provider) || typeof provider.id !== 'string' || !Array.isArray(provider.models)) continue;
+      for (const model of provider.models) {
+        if (isPlainObject(model) && typeof model.id === 'string') flags.set(`${provider.id}\u0000${model.id}`, model.vision);
+      }
+    }
+  }
+  const merged = { groups: [], failures: [], default: isPlainObject(view?.default) ? { ...view.default } : null };
+  if (isPlainObject(view) && Array.isArray(view.groups)) {
+    for (const group of view.groups) {
+      const models = [];
+      if (Array.isArray(group.models)) {
+        for (const model of group.models) {
+          const vision = flags.get(`${group.id}\u0000${model.id}`);
+          models.push({ ...model, vision });
+        }
+      }
+      merged.groups.push({ ...group, models });
+    }
+  }
+  if (isPlainObject(view) && Array.isArray(view.failures)) merged.failures = view.failures.map((entry) => ({ ...entry }));
+  return merged;
 }
 
 // ── external tools (ticket 05) ───────────────────────────────────────────────

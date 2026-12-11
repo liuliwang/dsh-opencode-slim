@@ -829,3 +829,46 @@ test('ticket 07: no retry surface — runtime model failures stay on the host se
     'the only handlers are wiring listeners; none reacts to settlements',
   );
 });
+
+// ---------------------------------------------------------------------------
+// Ticket 10: observer vision warnings
+
+test('ticket 10: an observer fallback note names the vision caveat; other specialists do not', async () => {
+  const { agent, specs, registry } = makeParent();
+  const llm = {
+    resolveCallConfig: async () => {
+      throw Object.assign(new Error('no adapter registered for provider "gone"'), { code: 'NO_ADAPTER' });
+    },
+  };
+  const { config, specialists } = assignmentStub();
+  specialists.observer = assign({ provider: 'gone', model: 'v1' });
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
+
+  const result = await tool.execute({ agent: 'observer', task: 'look at the diagram' }, { agent });
+  assert.equal(result.model, '跟随主会话');
+  assert.ok(result.note.includes('NO_ADAPTER'), 'the preflight reason still leads');
+  assert.ok(result.note.includes('视觉'), 'the observer fallback names the vision caveat');
+  assert.ok(result.note.includes('read_image'), 'the caveat names the affected tool');
+  assert.ok(result.note.includes('Results arrive later'), 'the arrival convention stays');
+
+  // The missing-llm branch warns the same way.
+  const bare = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => undefined, subagents: registry });
+  const bareResult = await bare.execute({ agent: 'observer', task: 'look' }, { agent });
+  assert.ok(bareResult.note.includes('视觉'), 'the llm-missing fallback carries the caveat too');
+
+  // Regression: a non-observer fallback carries NO vision caveat.
+  specialists.explorer = assign({ provider: 'gone', model: 'x' });
+  const explorerResult = await tool.execute({ agent: 'explorer', task: 't' }, { agent });
+  assert.ok(explorerResult.note.includes('已改用主会话的模型'));
+  assert.equal(explorerResult.note.includes('视觉'), false, 'no vision caveat outside observer');
+});
+
+test('ticket 10: the routing text tells the parent to hand observer concrete image files', () => {
+  const text = buildRoutingText([{ code: 'observer', readOnly: true, duty: '看图' }]);
+  assert.ok(text.includes('PNG'), 'names a concrete image format for charts');
+  assert.ok(text.includes('read_image'), 'names the image-reading tool');
+  assert.ok(text.includes('vision-capable'), 'states the model requirement');
+  // Non-image duty lines stay untouched.
+  const plain = buildRoutingText([{ code: 'explorer', readOnly: true, duty: '找问题' }]);
+  assert.equal(plain.includes('read_image'), false);
+});

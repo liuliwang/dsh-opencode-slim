@@ -98,6 +98,8 @@
       '.' + CSS_PREFIX + '-optiontag{flex:none;margin-left:auto;color:var(--dsw-alias-label-danger,var(--dsw-alias-state-danger,#e5484d));font-size:11px;line-height:16px}',
       '.' + CSS_PREFIX + '-menustatus{margin:0;padding:8px 10px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}',
       '.' + CSS_PREFIX + '-rowalert{flex:1 1 100%;margin:8px 0 0;color:var(--dsw-alias-label-danger,var(--dsw-alias-state-danger,#e5484d));font-size:12px;line-height:18px}',
+      // ticket 10: muted vision note under the observer row (non-alert tone).
+      '.' + CSS_PREFIX + '-rowvisionnote{flex:1 1 100%;margin:4px 0 0;color:var(--dsw-alias-label-muted,var(--dsw-alias-text-muted,#6c6c78));font-size:12px;line-height:18px}',
       '.' + CSS_PREFIX + '-dialog{position:absolute;top:calc(100% + 4px);right:16px;left:auto;min-width:240px;max-width:320px;border:1px solid var(--dsw-alias-border-l3);border-radius:12px;background:var(--dsw-alias-bg-module-platform);box-shadow:var(--dsw-alias-shadow-overlay,0 8px 24px rgba(0,0,0,.16));padding:14px;z-index:30}',
       '.' + CSS_PREFIX + '-dialogtitle{margin:0 0 8px;font-size:13px;line-height:20px;font-weight:600}',
       '.' + CSS_PREFIX + '-dialogmessage{margin:0 0 10px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}',
@@ -502,7 +504,7 @@
 
   /** Harden the raw session catalog into the canonical view (never throws). */
   function normalizeCatalogView(raw) {
-    var out = { groups: [], failures: [] };
+    var out = { groups: [], failures: [], default: null };
     if (!isPlainObject(raw)) return out;
     if (Array.isArray(raw.groups)) {
       for (var g = 0; g < raw.groups.length; g++) {
@@ -549,6 +551,12 @@
           message: typeof failure.message === 'string' ? failure.message : '',
         });
       }
+    }
+    // The stored default model reference survives only in the { provider,
+    // model } object shape — any other form (including the compact 'p/m'
+    // string) collapses to null so the store keeps exactly one contract.
+    if (isPlainObject(raw.default) && isModelRef(raw.default)) {
+      out.default = { provider: raw.default.provider, model: raw.default.model };
     }
     return out;
   }
@@ -610,6 +618,98 @@
       tiers: tiers,
       defaultEffort: typeof model.defaultEffort === 'string' ? model.defaultEffort : null,
     };
+  }
+
+  // ── vision (ticket 10) ────────────────────────────────────────────────────
+  // Mirror of config.js (parity-tested). Which models of which providers
+  // accept images; a missing boolean stays undefined (「未知」), never false.
+
+  /** Harden the raw vision endpoint payload (never throws). */
+  function normalizeVisionView(raw) {
+    var out = { providers: [], failures: [] };
+    if (!isPlainObject(raw)) return out;
+    if (Array.isArray(raw.providers)) {
+      for (var p = 0; p < raw.providers.length; p++) {
+        var provider = raw.providers[p];
+        if (!isPlainObject(provider) || typeof provider.id !== 'string' || provider.id === '') continue;
+        var models = [];
+        if (Array.isArray(provider.models)) {
+          for (var m = 0; m < provider.models.length; m++) {
+            var model = provider.models[m];
+            if (!isPlainObject(model) || typeof model.id !== 'string' || model.id === '') continue;
+            models.push({ id: model.id, vision: model.vision === true });
+          }
+        }
+        out.providers.push({ id: provider.id, models: models });
+      }
+    }
+    if (Array.isArray(raw.failures)) {
+      for (var f = 0; f < raw.failures.length; f++) {
+        var failure = raw.failures[f];
+        if (!isPlainObject(failure) || typeof failure.id !== 'string' || failure.id === '') continue;
+        out.failures.push({ id: failure.id, message: typeof failure.message === 'string' ? failure.message : '' });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Stamp each catalog model with its vision flag from a ready vision view.
+   * Catalog models the snapshot did not query stay undefined; vision entries
+   * without a catalog model are ignored — merges annotate, never add. Returns
+   * a new view; neither input is mutated.
+   */
+  function mergeVisionIntoCatalog(view, visionView) {
+    var flags = {};
+    if (isPlainObject(visionView) && Array.isArray(visionView.providers)) {
+      for (var p = 0; p < visionView.providers.length; p++) {
+        var provider = visionView.providers[p];
+        if (!isPlainObject(provider) || typeof provider.id !== 'string' || !Array.isArray(provider.models)) continue;
+        for (var m = 0; m < provider.models.length; m++) {
+          var model = provider.models[m];
+          if (isPlainObject(model) && typeof model.id === 'string') {
+            flags[provider.id + '\u0000' + model.id] = model.vision;
+          }
+        }
+      }
+    }
+    var merged = {
+      groups: [],
+      failures: [],
+      default: null,
+    };
+    var rawDefault = view !== undefined && view !== null ? view.default : undefined;
+    if (isPlainObject(rawDefault)) {
+      var defaultCopy = {};
+      for (var dk in rawDefault) defaultCopy[dk] = rawDefault[dk];
+      merged.default = defaultCopy;
+    }
+    if (isPlainObject(view) && Array.isArray(view.groups)) {
+      for (var g = 0; g < view.groups.length; g++) {
+        var group = view.groups[g];
+        var models = [];
+        if (Array.isArray(group.models)) {
+          for (var i = 0; i < group.models.length; i++) {
+            var stamped = {};
+            for (var key in group.models[i]) stamped[key] = group.models[i][key];
+            stamped.vision = flags[group.id + '\u0000' + group.models[i].id];
+            models.push(stamped);
+          }
+        }
+        var mergedGroup = {};
+        for (var gk in group) mergedGroup[gk] = group[gk];
+        mergedGroup.models = models;
+        merged.groups.push(mergedGroup);
+      }
+    }
+    if (isPlainObject(view) && Array.isArray(view.failures)) {
+      for (var f = 0; f < view.failures.length; f++) {
+        var copy = {};
+        for (var fk in view.failures[f]) copy[fk] = view.failures[f][fk];
+        merged.failures.push(copy);
+      }
+    }
+    return merged;
   }
 
   // ── external tools (ticket 05) ────────────────────────────────────────────
@@ -910,6 +1010,10 @@
     defaultEffort: '默认',
     modelUnavailableTag: '当前不可用',
     modelUnavailableHint: '这个模型现在用不了。派任务时会改用主会话的模型，这里的设置会保留。',
+    visionTag: '视觉',
+    observerVisionHint: '这个模型不接收图片，看图任务会改用主会话的模型',
+    followMainVisionHint: '主会话模型接收图片，看图任务可以直接派给它',
+    followMainVisionOffHint: '主会话模型不接收图片，看图任务会改用其它模型',
     catalogLoading: '正在加载模型目录…',
     catalogError: '模型目录暂时不可用。',
     allTools: '全部',
@@ -975,6 +1079,10 @@
     defaultEffort: 'Default',
     modelUnavailableTag: 'Currently unavailable',
     modelUnavailableHint: "This model is unavailable right now. Tasks fall back to the main session's model; your settings are kept.",
+    visionTag: 'Vision',
+    observerVisionHint: "This model does not accept images; image tasks fall back to the main session's model.",
+    followMainVisionHint: "The main session's model accepts images; image tasks can go straight to it.",
+    followMainVisionOffHint: "The main session's model does not accept images; image tasks pick another model.",
     catalogLoading: 'Loading the model catalog…',
     catalogError: 'The model catalog is unavailable right now.',
     allTools: 'All',
@@ -1011,19 +1119,24 @@
 
   /**
    * Derive the section's page state from a (possibly unnormalized) config, a
-   * display-copy bundle, the catalog store snapshot and the service store
-   * snapshot. Pure: same inputs → same output. `catalog` is the snapshot
-   * { status, value? } of the model catalog store; absent or not ready it
-   * degrades to the catalog-less page (dropdowns keep the stored labels, model
-   * list empty until one arrives). `services` is the snapshot of the host
-   * half's MCP service face; absent or not ready the tools button reads
-   * 未连接 (spec H: the label states what is connected right now).
+   * display-copy bundle, the catalog store snapshot, the service store
+   * snapshot and (ticket 10) the vision store snapshot. Pure: same inputs →
+   * same output. `catalog` is the snapshot { status, value? } of the model
+   * catalog store; absent or not ready it degrades to the catalog-less page
+   * (dropdowns keep the stored labels, model list empty until one arrives).
+   * `services` is the snapshot of the host half's MCP service face; absent or
+   * not ready the tools button reads 未连接 (spec H: the label states what is
+   * connected right now). `vision` is the snapshot of the capability query;
+   * absent or not ready nothing carries a 视觉 tag and no row carries a vision
+   * note (a legacy four-argument call keeps its exact old behavior).
    * copy: { agentName(agent), agentDuty(agent), followMain, follow,
    *         defaultEffort, allTools, noneTools, notConnected, noUsableTools,
    *         schemeDefault, selectedCount(n),
-   *         modelUnavailableTag, modelUnavailableHint }
+   *         modelUnavailableTag, modelUnavailableHint,
+   *         visionTag, observerVisionHint, followMainVisionHint,
+   *         followMainVisionOffHint }
    */
-  function derivePageState(config, copy, catalog, services) {
+  function derivePageState(config, copy, catalog, services, vision) {
     var normalized = normalizeConfig(config);
     var scheme = activeSchemeOf(normalized);
     var view = catalog !== undefined && catalog !== null
@@ -1035,6 +1148,14 @@
       : 'idle';
     var servicesReady = services !== undefined && services !== null
       && services.status === 'ready' && isPlainObject(services.value);
+    var visionReady = vision !== undefined && vision !== null
+      && vision.status === 'ready' && isPlainObject(vision.value);
+    // The merged view stamps every catalog model with its vision flag
+    // (true / false / undefined); with no ready snapshot every flag stays
+    // undefined and the page renders exactly as before ticket 10.
+    var mergedView = view !== null
+      ? mergeVisionIntoCatalog(view, visionReady ? normalizeVisionView(vision.value) : null)
+      : null;
 
     // Model dropdown entries, shared by every agent row: 「跟随主会话」 first,
     // then models grouped by provider (spec H), each tagged 「当前不可用」
@@ -1043,18 +1164,22 @@
     var modelEntries = null;
     if (view !== null) {
       modelEntries = [{ kind: 'option', key: 'inherit', value: 'inherit', label: copy.followMain, tag: null }];
-      for (var g = 0; g < view.groups.length; g++) {
-        var group = view.groups[g];
+      for (var g = 0; g < mergedView.groups.length; g++) {
+        var group = mergedView.groups[g];
         modelEntries.push({ kind: 'header', key: 'header-' + group.id, label: group.name });
         for (var m = 0; m < group.models.length; m++) {
-          var ref = { provider: group.id, model: group.models[m].id };
-          var usable = modelAvailability(view, ref).available;
+          var entryModel = group.models[m];
+          var ref = { provider: group.id, model: entryModel.id };
+          var usable = modelAvailability(mergedView, ref).available;
           modelEntries.push({
             kind: 'option',
-            key: group.id + '/' + group.models[m].id,
+            key: group.id + '/' + entryModel.id,
             value: ref,
-            label: group.models[m].name,
-            tag: usable ? null : copy.modelUnavailableTag,
+            label: entryModel.name,
+            // Unavailability wins over the vision tag; 视觉 shows only on a
+            // model the capability query answered true (spec 5: missing
+            // boolean = 未知 = no tag).
+            tag: usable ? (entryModel.vision === true ? copy.visionTag : null) : copy.modelUnavailableTag,
           });
         }
       }
@@ -1108,6 +1233,26 @@
       // Unavailability of the CURRENT model (red trigger + hint under the
       // row): only decidable against a ready catalog, and never for inherit.
       var unavailable = !effortLocked && view !== null && modelAvailability(view, a.model).available === false;
+      // Vision note (ticket 10): only the observer row, only about a model
+      // the ready capability query answered. inherit resolves through the
+      // stored default reference; a concrete unavailable model keeps its own
+      // unavailability hint and gains no vision note.
+      var visionNote = null;
+      if (visionReady && agent === 'observer') {
+        var observed = effortLocked ? (view !== null ? view.default : null) : a.model;
+        var observedFlag;
+        if (isModelRef(observed) && mergedView !== null) {
+          var observedModel = findCatalogModel(mergedView, observed.provider, observed.model);
+          observedFlag = observedModel !== null ? observedModel.vision : undefined;
+        } else {
+          observedFlag = undefined;
+        }
+        if (observedFlag === false) {
+          visionNote = effortLocked ? copy.followMainVisionOffHint : copy.observerVisionHint;
+        } else if (observedFlag === true && effortLocked) {
+          visionNote = copy.followMainVisionHint;
+        }
+      }
       // Trigger label: the model's display name when a ready catalog knows
       // the pair; the raw `provider · model` string otherwise (a stored pair
       // must stay visible even when the catalog dropped it).
@@ -1147,6 +1292,7 @@
         modelUnavailableHint: unavailable === true && typeof copy.modelUnavailableHint === 'string'
           ? copy.modelUnavailableHint
           : null,
+        visionNote: visionNote,
         effortLocked: effortLocked,
         effortKey: a.effort,
         effortLabel: effortLabel,
@@ -1185,6 +1331,9 @@
       schemeRawName: scheme.name,
       schemeIsFactory: scheme.id === FACTORY_SCHEME_ID,
       schemes: schemes,
+      // The shared model dropdown entries, also exposed at the page level so
+      // tests (and any future surface) can read the list without walking rows.
+      modelEntries: modelEntries,
       agents: agents,
       externalPolicies: normalized.externalToolPolicies,
     };
@@ -1409,6 +1558,15 @@
                 role: 'alert',
                 children: agent.modelUnavailableHint,
               }, 'alert')
+            : null,
+          // Vision note (ticket 10): a muted, non-alarming line — the observer
+          // row's model cannot take images, or inherit follows a non-vision
+          // default. No role=alert: settings still work, only images won't.
+          agent.visionNote
+            ? jsx.jsx('p', {
+                className: CSS_PREFIX + '-rowvisionnote',
+                children: agent.visionNote,
+              }, 'visionnote')
             : null,
           jsx.jsx(Switch, {
             checked: agent.enabled,
@@ -2157,8 +2315,10 @@
       }
 
       // The client-side wire declaration for the host face (index.js/typert.js):
-      // two zero-argument endpoints. `src-json` is the registry-valid pass-through
-      // codec — a strict result codec would need a create() factory here.
+      // two zero-argument endpoints plus the vision query (ticket 10), whose
+      // one business parameter rides through the registry-valid `src-json`
+      // pass-through codec (a strict result codec would need a create()
+      // factory here).
       var externalToolsInfo = createTypertRemoteInfo({
         package: 'dsh-opencode-slim',
         methods: {
@@ -2176,6 +2336,13 @@
             invocation: { kind: 'direct' },
             parameters: [],
             cancellation: { parameter: 'signal' },
+            result: { mode: 'src-json' },
+          },
+          'opencodeSlim/vision': {
+            service: 'opencodeSlim',
+            implementation: 'vision',
+            invocation: { kind: 'direct' },
+            parameters: [{ name: 'providers', source: 'json', codec: { mode: 'src-json' } }],
             result: { mode: 'src-json' },
           },
         },
@@ -2224,6 +2391,11 @@
               agentDuty: function (agent) { return t('agent.' + agent + '.duty'); },
               modelUnavailableTag: t('modelUnavailableTag'),
               modelUnavailableHint: t('modelUnavailableHint'),
+              // Ticket 10 vision copy.
+              visionTag: t('visionTag'),
+              observerVisionHint: t('observerVisionHint'),
+              followMainVisionHint: t('followMainVisionHint'),
+              followMainVisionOffHint: t('followMainVisionOffHint'),
             };
           }
 
@@ -2239,7 +2411,7 @@
               // The notice is UI state layered on the derived page; a plain
               // re-derive (form folded back, locale switch, catalog refresh)
               // must not wipe it.
-              pageStore.update(Object.assign({}, derivePageState(snap.value, makeCopy(), catalogStore.getSnapshot(), serviceStore.getSnapshot()), {
+              pageStore.update(Object.assign({}, derivePageState(snap.value, makeCopy(), catalogStore.getSnapshot(), serviceStore.getSnapshot(), visionStore.getSnapshot()), {
                 reloadNotice: pageStore.getSnapshot().reloadNotice === true,
               }));
             } else {
@@ -2263,7 +2435,13 @@
             Promise.resolve().then(function () { return remoteSession.modelCatalog(); }).then(function (response) {
               if (generation !== catalogGeneration) return;
               if (response && response.ok === true && isPlainObject(response.value)) {
-                catalogStore.update({ status: 'ready', value: normalizeCatalogView(response.value) });
+                var freshView = normalizeCatalogView(response.value);
+                catalogStore.update({ status: 'ready', value: freshView });
+                // Ticket 10: the vision query follows the catalog — one call
+                // covering every provider the session exposes.
+                var providerIds = [];
+                for (var g = 0; g < freshView.groups.length; g++) providerIds.push(freshView.groups[g].id);
+                loadVision(providerIds);
               } else {
                 catalogStore.update({ status: 'error' });
               }
@@ -2278,6 +2456,40 @@
             if (remoteSession === null) return;
             catalogGeneration += 1; // retire any in-flight load
             catalogStore.update({ status: 'idle' });
+            recompute();
+          }
+
+          // ── vision capability (ticket 10) ─────────────────────────────────
+          // Which provider models accept images: one Remote call listing the
+          // catalog's provider ids, fired whenever the catalog lands and on
+          // the same refresh events (adapters-updated rides along through
+          // loadCatalog). Derive treats a missing or immature snapshot as
+          // 「未知」 everywhere — no 视觉 tag, no vision note — so idle is the
+          // resting state and failures degrade silently.
+          var visionStore = createSnapshotStore({ status: 'idle' });
+          var visionGeneration = 0;
+          function loadVision(providers) {
+            if (remoteFace === null || !Array.isArray(providers) || providers.length === 0) return;
+            var generation = ++visionGeneration;
+            Promise.resolve().then(function () { return remoteFace.vision(providers); }).then(function (response) {
+              if (generation !== visionGeneration) return;
+              if (response && response.ok === true && isPlainObject(response.value)) {
+                // Stored raw: derivePageState normalizes defensively, so the
+                // store mirrors the wire shape like the catalog store does.
+                visionStore.update({ status: 'ready', value: response.value });
+              } else {
+                visionStore.update({ status: 'error' });
+              }
+              recompute();
+            }, function () {
+              if (generation !== visionGeneration) return;
+              visionStore.update({ status: 'error' });
+              recompute();
+            });
+          }
+          function resetVision() {
+            visionGeneration += 1; // retire any in-flight query
+            visionStore.update({ status: 'idle' });
             recompute();
           }
 
@@ -2475,6 +2687,7 @@
           var disposeConnectionReset = ctx.on('connection/reset', function () {
             resetCatalog();
             resetServices();
+            resetVision();
           });
           if (remoteSession !== null) loadCatalog();
           var disposeCatalog = catalogStore.subscribe(function () {
@@ -2546,6 +2759,7 @@
             for (var i = 0; i < disposeCatalogEvents.length; i++) disposeCatalogEvents[i]();
             catalogGeneration += 1; // retire any in-flight catalog load
             serviceGeneration += 1; // retire any in-flight service load / stream
+            visionGeneration += 1; // retire any in-flight vision query
             if (externalToolsFace !== null) {
               var face = externalToolsFace;
               externalToolsFace = null;
@@ -2595,6 +2809,9 @@
           planWrite: planWrite,
           // Catalog helpers (ticket 04, parity-tested against config.js):
           normalizeCatalogView: normalizeCatalogView,
+          // Vision capability helpers (ticket 10, parity-tested against config.js):
+          normalizeVisionView: normalizeVisionView,
+          mergeVisionIntoCatalog: mergeVisionIntoCatalog,
           findCatalogModel: findCatalogModel,
           modelAvailability: modelAvailability,
           effortTiers: effortTiers,

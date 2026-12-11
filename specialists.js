@@ -231,7 +231,12 @@ export function buildRoutingText(enabled) {
   const lines = enabled.map(
     (s) => `- \`${s.code}\`${s.readOnly ? ' (read-only)' : ' (may change files)'}: ${s.duty}`,
   );
-  return [
+  // Ticket 10: the observer line gets one concrete instruction — image
+  // analysis flows through read_image, which needs a vision-capable model, so
+  // the parent should hand over real image files rather than a vague "look at
+  // it". Other specialists' lines stay untouched.
+  const hasObserver = enabled.some((s) => s.code === 'observer');
+  const lines2 = [
     '## Delegating work to specialists',
     '',
     'You can hand self-contained tasks to specialist subagents with the `slim_delegate` tool:',
@@ -240,7 +245,15 @@ export function buildRoutingText(enabled) {
     'Delegate when the work matches a specialist\'s duty AND you can state the task without this conversation\'s context. Do small, clear things yourself.',
     '',
     'Write the task so the specialist can act without seeing this conversation: goal, scope, relevant paths, and what to return. For image/PDF analysis (observer), pass the full file path.',
+  ];
+  if (hasObserver) {
+    lines2.push(
+      'Image work: hand observer concrete image files (PNG/JPEG screenshots, chart exports) with their full paths — reading them goes through read_image, which needs a vision-capable model; convert PDF pages to images first.',
+    );
+  }
+  lines2.push(
     '',
     'Results arrive later as a completion notice. End your turn or continue other work after delegating; do not poll.',
-  ].join('\n');
+  );
+  return lines2.join('\n');
 }

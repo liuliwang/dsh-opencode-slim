@@ -301,3 +301,147 @@ test('without a ready catalog the page degrades: no lists, no flags, stored labe
   assert.equal(pageOf(undefined, zhDict, { status: 'error' }).catalogStatus, 'error');
   assert.equal(pageOf(undefined, zhDict, undefined).catalogStatus, 'idle');
 });
+
+// ── ticket 10: vision markers ───────────────────────────────────────────────
+
+function rawVision() {
+  return {
+    providers: [
+      { id: 'openai', models: [{ id: 'gpt-6', vision: true }, { id: 'gpt-5', vision: false }] },
+      { id: 42, models: [{ id: 'x', vision: true }] },
+      { models: [{ id: 'y', vision: true }] },
+      { id: 'broken', models: 'nope' },
+    ],
+    failures: [{ id: 'ghost', message: 'boom' }, { id: 7, message: 'skipped' }],
+  };
+}
+
+test('normalizeVisionView hardens the endpoint payload', () => {
+  const vision = C.normalizeVisionView(rawVision());
+  same(vision.providers.map((provider) => provider.id), ['openai', 'broken']);
+  same(vision.providers[0].models, [{ id: 'gpt-6', vision: true }, { id: 'gpt-5', vision: false }]);
+  same(vision.providers[1].models, []);
+  same(vision.failures.map((failure) => failure.id), ['ghost']);
+  // Hostile shapes degrade to the empty view.
+  for (const raw of [undefined, null, 42, 'garbage', {}, { providers: 'nope' }, { failures: 7 }]) {
+    same(C.normalizeVisionView(raw), { providers: [], failures: [] }, JSON.stringify(raw)?.slice(0, 40));
+  }
+});
+
+test('normalizeCatalogView keeps the default model reference', () => {
+  const view = C.normalizeCatalogView(rawCatalog());
+  same(view.default, { provider: 'openai', model: 'gpt-6' });
+  // Hostile defaults collapse to null.
+  for (const raw of [{}, { default: 'openai/gpt-6' }, { default: { provider: 7, model: 'x' } }, { default: { provider: 'openai' } }]) {
+    assert.equal(C.normalizeCatalogView(raw).default, null, JSON.stringify(raw));
+  }
+});
+
+test('mergeVisionIntoCatalog stamps true/false/undefined without mutating its inputs', () => {
+  const view = C.normalizeCatalogView(rawCatalog());
+  const vision = C.normalizeVisionView(rawVision());
+  const viewSnapshot = JSON.stringify(view);
+  const visionSnapshot = JSON.stringify(vision);
+
+  const merged = C.mergeVisionIntoCatalog(view, vision);
+  same(merged.groups[0].models.map((model) => model.vision), [true, false], 'queried provider keeps endpoint booleans');
+  assert.equal(merged.groups[1].models[0].vision, undefined, 'unqueried provider stays unknown');
+  same(merged.groups[1].models[0].id, 'claude', 'other fields survive the merge');
+  same(merged.default, { provider: 'openai', model: 'gpt-6' });
+  same(merged.groups[0].models.map((model) => model.id), ['gpt-6', 'gpt-5']);
+  // Providers with only a failure record read as unknown, never false.
+  const failedOnly = C.mergeVisionIntoCatalog(
+    C.normalizeCatalogView({ groups: [{ id: 'ghost', name: 'Ghost', models: [{ id: 'g', name: 'G' }] }], failures: [] }),
+    C.normalizeVisionView({ providers: [], failures: [{ id: 'ghost', message: 'boom' }] }),
+  );
+  assert.equal(failedOnly.groups[0].models[0].vision, undefined);
+  // No mutation of either input.
+  assert.equal(JSON.stringify(view), viewSnapshot);
+  assert.equal(JSON.stringify(vision), visionSnapshot);
+  // Hostile merges degrade to the unannotated view.
+  for (const visionView of [undefined, null, 42, {}]) {
+    const degraded = C.mergeVisionIntoCatalog(view, visionView);
+    assert.equal(degraded.groups[0].models[0].vision, undefined, JSON.stringify(visionView));
+    assert.equal(degraded.groups[0].models[0].id, 'gpt-6');
+  }
+});
+
+/** Copy bundle with the ticket-10 vision keys, derived from the same dict. */
+function visionCopy(dict) {
+  return {
+    ...readyCopy(dict),
+    visionTag: dict.visionTag,
+    observerVisionHint: dict.observerVisionHint,
+    followMainVisionHint: dict.followMainVisionHint,
+    followMainVisionOffHint: dict.followMainVisionOffHint,
+  };
+}
+
+function visionPage(config, dict, catalog, vision) {
+  return T.derivePageState(config, visionCopy(dict), catalog, undefined, vision);
+}
+
+test('derive: vision-capable models carry the 视觉 tag; unknown models stay untagged', () => {
+  const view = C.normalizeCatalogView(rawCatalog());
+  const vision = { status: 'ready', value: C.normalizeVisionView(rawVision()) };
+  const config = C.applyAction(undefined, { type: 'selectModel', agent: 'explorer', model: { provider: 'openai', model: 'gpt-6' } });
+  const entries = visionPage(config, zhDict, { status: 'ready', value: view }, vision).modelEntries;
+  const gpt6 = entries.find((entry) => entry.key === 'openai/gpt-6');
+  const gpt5 = entries.find((entry) => entry.key === 'openai/gpt-5');
+  const claude = entries.find((entry) => entry.key === 'anthropic/claude');
+  assert.equal(gpt6.tag, zhDict.visionTag, 'gpt-6 declares image input');
+  assert.equal(gpt5.tag, null, 'gpt-5 is known non-vision: no tag');
+  assert.equal(claude.tag, null, 'anthropic was never queried: no tag');
+  // English dictionary drives the tag copy.
+  const enEntries = visionPage(config, enDict, { status: 'ready', value: view }, vision).modelEntries;
+  assert.equal(enEntries.find((entry) => entry.key === 'openai/gpt-6').tag, enDict.visionTag);
+});
+
+test('derive: the observer row carries vision notes; other rows never do', () => {
+  const view = C.normalizeCatalogView(rawCatalog());
+  const vision = { status: 'ready', value: C.normalizeVisionView(rawVision()) };
+
+  // Concrete known-non-vision model on observer → the soft warning.
+  const config = C.applyAction(undefined, { type: 'selectModel', agent: 'observer', model: { provider: 'openai', model: 'gpt-5' } });
+  const row = visionPage(config, zhDict, { status: 'ready', value: view }, vision).agents.find((entry) => entry.agent === 'observer');
+  assert.equal(row.visionNote, zhDict.observerVisionHint);
+  // The same assignment on explorer carries no note.
+  const explorerConfig = C.applyAction(undefined, { type: 'selectModel', agent: 'explorer', model: { provider: 'openai', model: 'gpt-5' } });
+  const explorerRow = visionPage(explorerConfig, zhDict, { status: 'ready', value: view }, vision).agents.find((entry) => entry.agent === 'explorer');
+  assert.equal(explorerRow.visionNote, null);
+
+  // inherit: the standing note, upgraded to the off-hint when the default
+  // model is known non-vision.
+  const inheritRow = visionPage(undefined, zhDict, { status: 'ready', value: view }, vision).agents.find((entry) => entry.agent === 'observer');
+  assert.equal(inheritRow.visionNote, zhDict.followMainVisionHint, 'default is gpt-6, a vision model: standing note');
+  const offDefault = C.normalizeCatalogView({
+    ...rawCatalog(),
+    default: { provider: 'openai', model: 'gpt-5' },
+  });
+  const offRow = visionPage(undefined, zhDict, { status: 'ready', value: offDefault }, vision).agents.find((entry) => entry.agent === 'observer');
+  assert.equal(offRow.visionNote, zhDict.followMainVisionOffHint, 'default is gpt-5, known non-vision: pointed note');
+
+  // Concrete vision-capable model → no note at all.
+  const visionConfig = C.applyAction(undefined, { type: 'selectModel', agent: 'observer', model: { provider: 'openai', model: 'gpt-6' } });
+  const visionRow = visionPage(visionConfig, zhDict, { status: 'ready', value: view }, vision).agents.find((entry) => entry.agent === 'observer');
+  assert.equal(visionRow.visionNote, null, 'a vision model needs no caveat');
+});
+
+test('derive: without a ready vision snapshot nothing is tagged and nothing is noted', () => {
+  const view = C.normalizeCatalogView(rawCatalog());
+  const config = C.applyAction(undefined, { type: 'selectModel', agent: 'observer', model: { provider: 'openai', model: 'gpt-5' } });
+  for (const vision of [undefined, { status: 'idle' }, { status: 'loading' }, { status: 'error' }]) {
+    const entries = visionPage(config, zhDict, { status: 'ready', value: view }, vision).modelEntries;
+    for (const entry of entries) {
+      if (entry.kind === 'option') assert.equal(entry.tag, null, `no tag while vision ${vision?.status ?? 'absent'}: ${entry.key}`);
+    }
+    const row = visionPage(config, zhDict, { status: 'ready', value: view }, vision).agents.find((entry) => entry.agent === 'observer');
+    assert.equal(row.visionNote, null, `no note while vision ${vision?.status ?? 'absent'}`);
+  }
+  // The legacy 4-argument call (no vision at all) keeps working.
+  const legacy = T.derivePageState(config, readyCopy(zhDict), { status: 'ready', value: view });
+  for (const entry of legacy.modelEntries) {
+    if (entry.kind === 'option') assert.equal(entry.tag, null);
+  }
+  assert.equal(legacy.agents.find((entry) => entry.agent === 'observer').visionNote, null);
+});

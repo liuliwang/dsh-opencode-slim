@@ -12,8 +12,9 @@
 // This file mirrors what @deepseek-ai/dsh-typert-generator emits for a
 // `@Remote`-decorated service: no build step, but the same shape and the same
 // validation contract. The wire facts must stay in lockstep with client.js's
-// inlined remote face (`opencodeSlim/snapshot`, `opencodeSlim/watch`) and with
-// the service class in index.js (`snapshot()`, `async *watch(signal)`).
+// inlined remote face (`opencodeSlim/snapshot`, `opencodeSlim/watch`,
+// `opencodeSlim/vision`) and with the service class in index.js (`snapshot()`,
+// `async *watch(signal)`, `vision(providers)`).
 
 import { z } from 'zod';
 import { createTypertRemoteInfo } from '@deepseek-ai/dsh-typert-protocol';
@@ -28,6 +29,29 @@ const _snapshotResult$schema = () =>
     failures: z
       .array(z.object({ id: z.string(), message: z.string() }))
       .describe('Servers in a terminal or blocked state, for diagnostics.'),
+  }));
+
+let _visionProviders$schema$value;
+/** Provider ids to query; duplicates and non-string entries are dropped by the service. */
+const _visionProviders$schema = () => (_visionProviders$schema$value ??= z.array(z.string()));
+
+let _visionResult$schema$value;
+/** Per-provider model vision flags plus per-provider listing failures. */
+const _visionResult$schema = () =>
+  (_visionResult$schema$value ??= z.object({
+    providers: z
+      .array(
+        z.object({
+          id: z.string(),
+          models: z
+            .array(z.object({ id: z.string(), vision: z.boolean() }))
+            .describe('Models that list successfully; `vision` is whether `inputModalities` contains "image".'),
+        }),
+      )
+      .describe('Providers that listed successfully, one entry per requested id, request order.'),
+    failures: z
+      .array(z.object({ id: z.string(), message: z.string() }))
+      .describe('Providers whose listing failed, with the reason; the call itself still succeeds.'),
   }));
 
 const $remote = createTypertRemoteInfo(
@@ -72,6 +96,68 @@ const $remote = createTypertRemoteInfo(
           },
         },
         sourceLocation: { file: 'index.js', line: 168, column: 3 },
+      },
+      'opencodeSlim/vision': {
+        service: 'opencodeSlim',
+        description:
+          'Resolve which models of the requested providers accept image input. One llm.listModels round trip per provider, resolved in parallel; a provider whose listing fails lands in `failures` and the call still succeeds.',
+        invocation: { kind: 'direct' },
+        parameters: [
+          {
+            name: 'providers',
+            source: 'json',
+            description: 'Provider ids to query; duplicates and non-string entries are dropped.',
+            codec: {
+              mode: 'strict',
+              typeSymbol: 'dsh-opencode-slim#opencodeSlim/vision:providers',
+              create: _visionProviders$schema,
+              jsonSchema: { type: 'array', items: { type: 'string' } },
+            },
+          },
+        ],
+        result: {
+          mode: 'strict',
+          typeSymbol: 'dsh-opencode-slim#opencodeSlim/vision:result',
+          create: _visionResult$schema,
+          description: 'per-provider model vision flags; models without modality facts report false.',
+          jsonSchema: {
+            type: 'object',
+            properties: {
+              providers: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    id: { type: 'string' },
+                    models: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        properties: { id: { type: 'string' }, vision: { type: 'boolean' } },
+                        required: ['id', 'vision'],
+                        additionalProperties: true,
+                      },
+                    },
+                  },
+                  required: ['id', 'models'],
+                  additionalProperties: true,
+                },
+              },
+              failures: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: { id: { type: 'string' }, message: { type: 'string' } },
+                  required: ['id', 'message'],
+                  additionalProperties: true,
+                },
+              },
+            },
+            required: ['providers', 'failures'],
+            additionalProperties: true,
+          },
+        },
+        sourceLocation: { file: 'index.js', line: 176, column: 3 },
       },
       'opencodeSlim/watch': {
         service: 'opencodeSlim',
@@ -148,6 +234,14 @@ export const TYPERT = {
             summary: 'Return the current connected/failures view of the MCP services.',
             jsDoc:
               '/**\n * Recompute the view per call. Connected servers are those with registered\n * `mcp__<server>__*` tools (the registry is the ground truth for\n * "currently connected"); failures come from the manager\'s terminal and\n * blocked statuses.\n */',
+          },
+          {
+            kind: 'method',
+            name: 'vision',
+            signature: '@Remote vision(providers: string[]): OpencodeSlimServiceVision',
+            summary: 'Resolve which models of the given providers accept image input.',
+            jsDoc:
+              '/**\n * One llm.listModels round trip per requested provider, resolved in\n * parallel. A provider whose listing fails lands in `failures` instead of\n * failing the call. `inputModalities` containing "image" is the only\n * vision signal — models without modality facts report false.\n */',
           },
           {
             kind: 'method',

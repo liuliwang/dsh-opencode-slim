@@ -33,18 +33,52 @@ test('registry claims the endpoints and marks watch as a cancellable stream', ()
 
   const snapshot = local.get('opencodeSlim/snapshot');
   const watch = local.get('opencodeSlim/watch');
+  const vision = local.get('opencodeSlim/vision');
   assert.ok(snapshot, 'snapshot endpoint missing from the registry');
   assert.ok(watch, 'watch endpoint missing from the registry');
+  assert.ok(vision, 'vision endpoint missing from the registry');
   assert.equal(snapshot.id, 'dsh-opencode-slim#opencodeSlim/snapshot');
   assert.equal(watch.mode, 'stream');
   assert.equal(watch.cancellation.parameter, 'signal');
   assert.equal(snapshot.service, 'opencodeSlim');
   assert.equal(watch.service, 'opencodeSlim');
+  assert.equal(vision.service, 'opencodeSlim');
   assert.equal(local.hasSeen('opencodeSlim/snapshot'), true);
   assert.deepEqual(
     local.list().map((descriptor) => `${descriptor.namespace}/${descriptor.method}`).sort(),
-    ['opencodeSlim/snapshot', 'opencodeSlim/watch'],
+    ['opencodeSlim/snapshot', 'opencodeSlim/vision', 'opencodeSlim/watch'],
   );
+});
+
+test('vision: strict providers parameter parses strings and rejects garbage', () => {
+  const ctx = new Context();
+  new TypertRegistry(ctx).register(TYPERT);
+  const vision = ctx.typert.local.get('opencodeSlim/vision');
+  assert.notEqual(vision.mode, 'stream', 'vision is a plain call, not a stream');
+  assert.equal(vision.parameters.length, 1, 'exactly the providers parameter');
+  const parameter = vision.parameters[0];
+  assert.equal(parameter.wire, 'providers');
+  assert.equal(parameter.source, 'json');
+  assert.equal(parameter.codec.mode, 'strict', 'the host parses the array before dispatch');
+  assert.deepEqual(parameter.codec.create().parse(['openai', 'anthropic']), ['openai', 'anthropic']);
+  assert.throws(() => parameter.codec.create().parse(['openai', 7]), 'non-string entries are rejected');
+  assert.throws(() => parameter.codec.create().parse('openai'), 'a bare string is not an array');
+});
+
+test('vision: result codec round-trips a real capability view and rejects malformed payloads', () => {
+  const ctx = new Context();
+  new TypertRegistry(ctx).register(TYPERT);
+  const create = ctx.typert.local.get('opencodeSlim/vision').result.create;
+
+  const value = create().parse({
+    providers: [{ id: 'openai', models: [{ id: 'gpt-6', vision: true }, { id: 'gpt-5', vision: false }] }],
+    failures: [{ id: 'ghost', message: 'adapter down' }],
+  });
+  assert.equal(value.providers[0].models[0].vision, true);
+  assert.equal(value.failures[0].message, 'adapter down');
+
+  assert.throws(() => create().parse({ providers: [{ id: 'openai' }] }), 'models list is required');
+  assert.throws(() => create().parse({ providers: [{ id: 'openai', models: [{ id: 'x', vision: 'yes' }] }] }), 'vision must be boolean');
 });
 
 test('result codec round-trips a real snapshot and rejects malformed payloads', () => {
@@ -123,8 +157,66 @@ test('watch streams the first snapshot and reacts to a root event', async () => 
   await iterator.return?.(undefined);
 });
 
+test('vision dispatch resolves modality booleans through the llm service and isolates failures', async () => {
+  const { OpencodeSlimToolsService } = await import('../index.js');
+
+  const ctx = new Context();
+  const llm = {
+    listModels: async (provider) => {
+      if (provider === 'ghost') throw new Error('adapter down');
+      if (provider === 'openai') {
+        return [
+          { id: 'gpt-6', inputModalities: ['text', 'image'] },
+          { id: 'gpt-5', inputModalities: ['text'] },
+          { id: 'o4-mini' },
+          42,
+        ];
+      }
+      return [];
+    },
+  };
+  const service = new OpencodeSlimToolsService(ctx, 'opencodeSlim', { list: () => [] }, { definitions: () => [] }, llm);
+
+  const registryCtx = new Context();
+  new TypertRegistry(registryCtx).register(TYPERT);
+  const visionDescriptor = registryCtx.typert.local.get('opencodeSlim/vision');
+
+  const result = await visionDescriptor.invoke(
+    { opencodeSlim: service },
+    { providers: ['openai', 'ghost', 'openai', 7, 'empty'] },
+    undefined,
+  );
+  // Dedupe collapses the repeated openai; non-string ids drop; image in
+  // inputModalities is the only vision signal (absent modalities → false);
+  // garbage model entries are skipped.
+  assert.deepEqual(result.providers, [
+    { id: 'openai', models: [
+      { id: 'gpt-6', vision: true },
+      { id: 'gpt-5', vision: false },
+      { id: 'o4-mini', vision: false },
+    ] },
+    { id: 'empty', models: [] },
+  ]);
+  assert.deepEqual(result.failures, [{ id: 'ghost', message: 'adapter down' }]);
+});
+
+test('vision dispatch without an llm service fails every provider loudly', async () => {
+  const { OpencodeSlimToolsService } = await import('../index.js');
+  const ctx = new Context();
+  const service = new OpencodeSlimToolsService(ctx, 'opencodeSlim', { list: () => [] }, { definitions: () => [] }, null);
+
+  const registryCtx = new Context();
+  new TypertRegistry(registryCtx).register(TYPERT);
+  const visionDescriptor = registryCtx.typert.local.get('opencodeSlim/vision');
+
+  const result = await visionDescriptor.invoke({ opencodeSlim: service }, { providers: ['openai'] }, undefined);
+  assert.deepEqual(result.providers, []);
+  assert.deepEqual(result.failures, [{ id: 'openai', message: 'llm service unavailable' }]);
+});
+
 test('client.js inlines the same endpoints the typert face declares', async () => {
   const source = await readFile(join(here, '..', 'client.js'), 'utf8');
   assert.ok(source.includes('opencodeSlim/snapshot'), 'client.js lost the snapshot endpoint');
   assert.ok(source.includes('opencodeSlim/watch'), 'client.js lost the watch endpoint');
+  assert.ok(source.includes('opencodeSlim/vision'), 'client.js lost the vision endpoint');
 });

@@ -53,6 +53,10 @@ const PAIRED = [
   'externalToolsState',
   'serviceRows',
   'toggleExternalService',
+  // ticket 10: vision markers — the endpoint payload hardening and the
+  // catalog×vision merge are pure and mirrored, so both copies must agree.
+  'normalizeVisionView',
+  'mergeVisionIntoCatalog',
 ];
 
 // Both halves evaluate in separate realms (the vm classic script vs this ESM
@@ -787,4 +791,99 @@ test('selectExternalTools writes only read-only agents, in both halves', () => {
       assert.equal(half.applyAction(undefined, { type: 'selectExternalTools', ...bad }), null);
     }
   }
+});
+
+// ── ticket 10: vision parity ────────────────────────────────────────────────
+
+// Raw vision endpoint payloads in every shape the host might hand over.
+const VISION_INPUTS = [
+  undefined,
+  null,
+  42,
+  'garbage',
+  {},
+  { providers: null, failures: null },
+  { providers: 'nope', failures: [] },
+  { providers: [{}, 42, null], failures: [null, 7] },
+  {
+    providers: [
+      { id: 'openai', models: [{ id: 'gpt-6', vision: true }, { id: 'gpt-5', vision: false }, { id: 'o4' }, 42] },
+      { id: 'broken', models: 'nope' },
+      { models: [{ id: 'y', vision: true }] },
+    ],
+    failures: [{ id: 'ghost', message: 'boom' }],
+  },
+];
+
+test('normalizeVisionView agrees on every raw vision input', () => {
+  for (const raw of VISION_INPUTS) {
+    same(
+      mirrored.normalizeVisionView(raw),
+      host.normalizeVisionView(raw),
+      `normalizeVisionView(${JSON.stringify(raw)?.slice(0, 60)})`,
+    );
+  }
+  // The representative payload pins the shape: providers in request order,
+  // models as { id, vision } booleans, garbage entries dropped.
+  const vision = mirrored.normalizeVisionView(VISION_INPUTS.at(-1));
+  same(vision.providers.map((provider) => provider.id), ['openai', 'broken']);
+  same(vision.providers[0].models, [
+    { id: 'gpt-6', vision: true },
+    { id: 'gpt-5', vision: false },
+    { id: 'o4', vision: false },
+  ]);
+  same(vision.providers[1].models, []);
+  same(vision.failures, [{ id: 'ghost', message: 'boom' }]);
+});
+
+test('mergeVisionIntoCatalog agrees on every catalog × vision pair', () => {
+  const catalogViews = CATALOG_INPUTS.map((raw) => ({ raw, host: host.normalizeCatalogView(raw) }));
+  for (const { raw, host: view } of catalogViews) {
+    for (const visionRaw of VISION_INPUTS) {
+      const label = `catalog=${JSON.stringify(raw)?.slice(0, 40)} vision=${JSON.stringify(visionRaw)?.slice(0, 40)}`;
+      const mirroredVision = mirrored.normalizeVisionView(visionRaw);
+      const hostVision = host.normalizeVisionView(visionRaw);
+      const a = mirrored.mergeVisionIntoCatalog(mirrored.normalizeCatalogView(raw), mirroredVision);
+      const b = host.mergeVisionIntoCatalog(view, hostVision);
+      same(a, b, `mergeVisionIntoCatalog: ${label}`);
+      // No mutation of either input on either side.
+      same(mirrored.normalizeCatalogView(raw), host.normalizeCatalogView(raw), `view untouched: ${label}`);
+    }
+  }
+  // The representative merge pins the three-state stamp on the rich catalog
+  // (the same shape as the payload above). Vision knows a model the catalog
+  // does not list (o4); merges only annotate catalog models.
+  const view = host.normalizeCatalogView({
+    groups: [
+      { id: 'openai', name: 'OpenAI', models: [
+        { id: 'gpt-6', name: 'GPT-6', reasoning: { efforts: [{ id: 'high', name: 'High' }], defaultEffort: 'high' } },
+        { id: 'gpt-5', name: 'GPT-5' },
+      ] },
+      { id: 'anthropic', name: 'Anthropic', models: [{ id: 'claude', name: 'Claude' }] },
+    ],
+    failures: [],
+  });
+  const vision = host.normalizeVisionView(VISION_INPUTS.at(-1));
+  const merged = host.mergeVisionIntoCatalog(view, vision);
+  same(merged.groups[0].models.map((model) => model.vision), [true, false], 'openai: endpoint booleans verbatim');
+  same(merged.groups[0].models.map((model) => model.id), ['gpt-6', 'gpt-5'], 'no phantom o4 model appears');
+  assert.equal(merged.groups[1].models[0].vision, undefined, 'anthropic was never queried');
+  same(merged.groups[1].models[0].id, 'claude', 'other fields survive the merge');
+});
+
+test('normalizeCatalogView keeps the default reference on both halves', () => {
+  const raw = {
+    default: { provider: 'openai', model: 'gpt-6' },
+    groups: [{ id: 'openai', name: 'OpenAI', models: [{ id: 'gpt-6', name: 'GPT-6' }] }],
+    failures: [],
+  };
+  for (const candidate of [raw, {}, { default: 'openai/gpt-6' }, { default: { provider: 7, model: 'x' } }]) {
+    same(
+      mirrored.normalizeCatalogView(candidate).default ?? null,
+      host.normalizeCatalogView(candidate).default ?? null,
+      `default parity: ${JSON.stringify(candidate)}`,
+    );
+  }
+  same(host.normalizeCatalogView(raw).default, { provider: 'openai', model: 'gpt-6' });
+  assert.equal(host.normalizeCatalogView({}).default, null);
 });
