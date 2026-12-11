@@ -7,7 +7,7 @@
 // client.js) exposes the pure layer, dictionaries and components; the loader
 // ignores unknown keys.
 
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { jsx } from 'react/jsx-runtime';
 
@@ -59,7 +59,10 @@ function makeCopy(dict) {
     allTools: dict.allTools,
     noneTools: dict.noneTools,
     notConnected: dict.notConnected,
+    notConnectedError: dict.notConnectedError,
     noUsableTools: dict.noUsableTools,
+    notConnectedGuide: dict.notConnectedGuide,
+    notConnectedHostNote: dict.notConnectedHostNote,
     schemeDefault: dict.schemeNameDefault,
     selectedCount: (n) => dict.selectedCount.split('{n}').join(String(n)),
     agentName: (agent) => dict[`agent.${agent}.name`],
@@ -259,6 +262,7 @@ test('dictionaries carry every rendered key, non-empty, in zh and en', () => {
     'masterLabel', 'masterDescription',
     'modelColumn', 'effortColumn', 'toolsColumn',
     'followMain', 'follow', 'defaultEffort', 'allTools', 'noneTools', 'selectedCount',
+    'notConnected', 'notConnectedError', 'noUsableTools', 'notConnectedGuide', 'notConnectedHostNote',
     'footnote', 'reloaded', 'loading', 'unavailable',
     'composerRowLabel', 'composerRowOff', 'composerRowCount',
     ...T.AGENT_IDS.flatMap((agent) => [`agent.${agent}.name`, `agent.${agent}.duty`]),
@@ -790,4 +794,82 @@ test('unavailable and locale events flow through the wired store', () => {
   // After disposal the form subscription is gone: the store no longer updates.
   form.setReady(T.applyAction(T.defaultConfig(), { type: 'toggleMaster', value: false }));
   assert.equal(store.getSnapshot().masterEnabled, true, 'stale on purpose: disposed wiring stays disposed');
+});
+
+// ── ticket 13-B: the service face survives failure ──────────────────────────
+
+test('ticket 13-B wiring: strikes accumulate over timed retries, fatal at three, visibility heals', async () => {
+  const form = makeFakeForm({ status: 'ready', value: T.normalizeConfig() });
+  const { ctx, face } = makeFakeCtx(form, zhT);
+  // A snapshot whose payload is fine but carries no usable service, so the
+  // explorer label reads the not-connected copy — the only surface where
+  // fatal vs transient is visible.
+  const noUsable = { connected: [], failures: [] };
+  let snapshotImpl = () => Promise.reject(new Error('gateway down'));
+  let watchImpl = () => Promise.reject(new Error('stream refused'));
+  ctx.remote = { $mount: async () => () => {} };
+  ctx.inject = (deps, cb) => {
+    // Cordis inject returns a fiber handle: the wiring disposes it via .dispose.
+    const d = cb({ remote: { opencodeSlim: { snapshot: () => snapshotImpl(), watch: () => watchImpl() } } });
+    return { dispose: typeof d === 'function' ? d : () => {} };
+  };
+  Object.defineProperty(dom.document, 'visibilityState', { value: 'visible', configurable: true });
+
+  const label = () => face().hooks.page.getSnapshot().agents[0].externalLabel;
+  const settle = async () => { for (let i = 0; i < 6; i += 1) await tick(); };
+
+  // The boot round costs two strikes (snapshot + watch open) — still transient.
+  // The client realm (vm sandbox) has no timer globals of its own: hand it the
+  // faked ones so scheduleServiceRetry can arm.
+  mock.timers.enable({ apis: ['setTimeout'] });
+  clientHalf.exposePageGlobals({ setTimeout, clearTimeout });
+  try {
+    const disposer = mod.apply(ctx);
+    try {
+      await settle();
+      assert.equal(label(), zhDict.notConnected, 'two strikes: plain 未连接 (transient)');
+
+      // The 30s retry is the only path that accumulates without healing. Each
+      // round counts ONE strike (the generation guard retires the snapshot
+      // half once the watch half re-armed — a round is the failure unit), so
+      // fatal lands on the third round: boot + two timed retries.
+      mock.timers.tick(30000);
+      await settle();
+      assert.equal(label(), zhDict.notConnected, 'second strike: still plain 未连接 (transient)');
+      mock.timers.tick(30000);
+      await settle();
+      assert.equal(label(), zhDict.notConnectedError, 'third strike: 连接异常 (fatal)');
+
+      // Recovery: the page becomes visible, one healthy round resets everything.
+      // The healed stream delivers one payload and then ends (strike one, kept
+      // transient) — an endless stream would starve the macrotask queue.
+      let healedPayload = true;
+      snapshotImpl = () => Promise.resolve({ ok: true, value: noUsable });
+      watchImpl = () => Promise.resolve({
+        [Symbol.asyncIterator]() { return this; },
+        async next() {
+          if (healedPayload) { healedPayload = false; return { done: false, value: noUsable }; }
+          return { done: true, value: undefined };
+        },
+      });
+      Object.defineProperty(dom.document, 'visibilityState', { value: 'visible', configurable: true });
+      dom.document.dispatchEvent(new dom.window.Event('visibilitychange'));
+      await settle();
+      assert.equal(label(), zhDict.notConnected, 'a healthy round heals back to plain 未连接');
+
+      // A hidden page never counts as a recovery probe: the guard ignores it,
+      // so the failing stream end above stays a single counted strike.
+      snapshotImpl = () => Promise.reject(new Error('gateway down'));
+      watchImpl = () => Promise.reject(new Error('stream refused'));
+      Object.defineProperty(dom.document, 'visibilityState', { value: 'hidden', configurable: true });
+      dom.document.dispatchEvent(new dom.window.Event('visibilitychange'));
+      await settle();
+      assert.equal(label(), zhDict.notConnected, 'hidden page: the visibility probe is a no-op');
+    } finally {
+      disposer();
+    }
+  } finally {
+    Object.defineProperty(dom.document, 'visibilityState', { value: 'visible', configurable: true });
+    mock.timers.reset();
+  }
 });

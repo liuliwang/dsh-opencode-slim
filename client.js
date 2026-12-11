@@ -62,6 +62,10 @@
       '.' + CSS_PREFIX + '-switch.is-on::after{transform:translateX(16px);background:var(--dsw-alias-label-primary-foreground,#fff)}',
       '.' + CSS_PREFIX + '-switch:disabled{opacity:.4;cursor:default}',
       '.' + CSS_PREFIX + '-switch:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}',
+      // ticket 12: guidance card shown while no service is connected.
+      '.' + CSS_PREFIX + '-svchint{margin:0;background:var(--dsw-alias-bg-module-platform);border-radius:16px;padding:10px 14px}',
+      '.' + CSS_PREFIX + '-svchintguide{margin:0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}',
+      '.' + CSS_PREFIX + '-svchintnote{margin:4px 0 0;color:var(--dsw-alias-label-caption);font-size:12px;line-height:18px}',
       // ticket 10: composer model-menu row (compact menu-width layout).
       '.' + CSS_PREFIX + '-composerrow{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:34px;padding:6px 12px;box-sizing:border-box;user-select:none}',
       '.' + CSS_PREFIX + '-composerrowtext{display:flex;align-items:baseline;min-width:0}',
@@ -845,9 +849,12 @@
    * 1. any tool flagged readOnly:false → 'write' (never unlockable);
    * 2. always-query services → 'read-only';
    * 3. user policy → 'read-only';
-   * 4. query-named tool present → 'read-only';
-   * 5. every tool flagged readOnly:true → 'read-only';
-   * 6. otherwise → 'unknown'.
+   * 4. no tool detail (tools: [], ticket 13-A) → 'undetermined' — counts as
+   *    usable so the button stays honest, but the row renders greyed and
+   *    unchecked (the runtime gate is name-based and grants it nothing);
+   * 5. query-named tool present → 'read-only';
+   * 6. every tool flagged readOnly:true → 'read-only';
+   * 7. otherwise → 'unknown'.
    */
   function serviceReadOnlyness(entry, policies) {
     if (!isPlainObject(entry) || typeof entry.id !== 'string') return { status: 'unknown', source: null };
@@ -860,6 +867,7 @@
     if (isAlwaysQueryService(entry.id)) return { status: 'read-only', source: 'always' };
     var confirmed = normalizeExternalToolPolicies(policies);
     if (confirmed[entry.id] === 'read-only') return { status: 'read-only', source: 'policy' };
+    if (tools.length === 0) return { status: 'undetermined', source: 'no-detail' };
     if (hasQueryTools(tools)) return { status: 'read-only', source: 'heuristic' };
     var allReadOnly = tools.length > 0;
     for (var a = 0; a < tools.length; a++) {
@@ -869,12 +877,18 @@
     return { status: 'unknown', source: null };
   }
 
-  /** Service ids that classify as read-only for this snapshot + policies. */
+  /**
+   * Service ids that count as usable for the tools button and the picker
+   * (mirror of config.js, ticket 13-A): read-only services plus undetermined
+   * no-detail ones. Undetermined ids keep the button honest while the
+   * runtime gate stays name-based and grants them nothing.
+   */
   function usableServiceNames(snapshot, policies) {
     var view = normalizeServiceSnapshot(snapshot);
     var usable = [];
     for (var i = 0; i < view.connected.length; i++) {
-      if (serviceReadOnlyness(view.connected[i], policies).status === 'read-only') usable.push(view.connected[i].id);
+      var status = serviceReadOnlyness(view.connected[i], policies).status;
+      if (status === 'read-only' || status === 'undetermined') usable.push(view.connected[i].id);
     }
     return usable;
   }
@@ -1020,7 +1034,10 @@
     noneTools: '无',
     selectedCount: '已选 {n} 个',
     notConnected: '未连接',
+    notConnectedError: '未连接（连接异常）',
     noUsableTools: '没有可用工具',
+    notConnectedGuide: '在 DSH 设置 → MCP 服务里配置并连接至少一个服务，即可在这里勾选。',
+    notConnectedHostNote: '注：DSH 桌面重启后，部分 MCP 接入需在宿主侧重新连接，属宿主行为，与本插件无关。',
     readOnlyBadge: '只读',
     unknownBadge: '未判定',
     confirmedBadge: '已确认只读',
@@ -1089,7 +1106,10 @@
     noneTools: 'None',
     selectedCount: '{n} selected',
     notConnected: 'Not connected',
+    notConnectedError: 'Not connected (connection error)',
     noUsableTools: 'No usable tools',
+    notConnectedGuide: 'Configure and connect at least one service under DSH Settings → MCP Services, then pick it here.',
+    notConnectedHostNote: 'Note: after a DSH desktop restart, some MCP integrations must be reconnected on the host side — that is host behavior, unrelated to this plugin.',
     readOnlyBadge: 'Read-only',
     unknownBadge: 'Undecided',
     confirmedBadge: 'Confirmed read-only',
@@ -1148,6 +1168,25 @@
       : 'idle';
     var servicesReady = services !== undefined && services !== null
       && services.status === 'ready' && isPlainObject(services.value);
+    // Ticket 13-B wording: three consecutive snapshot/watch failures flip the
+    // store to { status: 'error', fatal: true } — labels then say 连接异常
+    // instead of the plain 未连接, so a dead face stays distinguishable from
+    // an honest "nothing connected". Ticket 12 reuses the flag: the guidance
+    // card shows only while the face is healthy but honestly empty.
+    var servicesFatal = services !== undefined && services !== null
+      && services.status === 'error' && services.fatal === true;
+    // Ticket 12: the guidance card shows only while the face is healthy but
+    // honestly empty — a ready snapshot with zero connected services, or a
+    // (non-fatal) snapshot failure. Loading stays cardless; fatal already
+    // says 连接异常 instead of pretending nothing is configured.
+    var externalGuidance = false;
+    if (!servicesFatal) {
+      if (servicesReady) {
+        externalGuidance = Array.isArray(services.value.connected) && services.value.connected.length === 0;
+      } else {
+        externalGuidance = services !== undefined && services !== null && services.status === 'error';
+      }
+    }
     var visionReady = vision !== undefined && vision !== null
       && vision.status === 'ready' && isPlainObject(vision.value);
     // The merged view stamps every catalog model with its vision flag
@@ -1210,7 +1249,11 @@
         externalRows = [];
       } else {
         externalMode = toolsState.mode;
-        if (toolsState.mode === 'not-connected') externalLabel = copy.notConnected;
+        // Ticket 13-B: the fatal flag (declared above, derive level) flips the
+        // label to 连接异常 instead of the plain 未连接.
+        if (toolsState.mode === 'not-connected') {
+          externalLabel = servicesFatal ? copy.notConnectedError : copy.notConnected;
+        }
         else if (toolsState.mode === 'all') externalLabel = copy.allTools;
         else if (toolsState.mode === 'none') externalLabel = copy.noneTools;
         else externalLabel = copy.selectedCount(toolsState.selected.length);
@@ -1301,7 +1344,17 @@
         externalMode: externalMode,
         externalDisabled: externalDisabled,
         externalRows: externalRows,
-        externalUsable: toolsState.usable,
+        // The toggle math (all-mode uncheck seeds usable-minus-one) seeds
+        // from the CHECKABLE services only: undetermined no-detail rows
+        // (ticket 13-A) keep the button honest but must never enter a stored
+        // explicit list their greyed row cannot render checked.
+        externalUsable: (function () {
+          var ids = [];
+          for (var r = 0; r < externalRows.length; r++) {
+            if (externalRows[r].usable === true) ids.push(externalRows[r].id);
+          }
+          return ids;
+        })(),
         externalValue: a.externalTools,
       });
     }
@@ -1336,6 +1389,9 @@
       modelEntries: modelEntries,
       agents: agents,
       externalPolicies: normalized.externalToolPolicies,
+      // Ticket 12: true while the face is healthy but no service is
+      // connected — DelegationSection then renders the guidance card.
+      externalGuidance: externalGuidance,
     };
   }
 
@@ -2233,6 +2289,16 @@
           }, 'switch'),
         ] }, 'master'));
 
+        // Ticket 12: generic "how to connect" guidance while nothing is
+        // connected. Section-level (above the rows) because it explains the
+        // shared 服务下拉 state, and never mentions a specific integrator.
+        if (page.externalGuidance === true) {
+          children.push(jsx.jsxs('div', { className: CSS_PREFIX + '-svchint', children: [
+            jsx.jsx('p', { className: CSS_PREFIX + '-svchintguide', children: t('notConnectedGuide') }, 'guide'),
+            jsx.jsx('p', { className: CSS_PREFIX + '-svchintnote', children: t('notConnectedHostNote') }, 'note'),
+          ] }, 'svchint'));
+        }
+
         for (var i = 0; i < page.agents.length; i++) {
           // A fresh scope per row: a bare var capture would point every row's
           // onToggle at the last agent of the loop.
@@ -2384,7 +2450,13 @@
               allTools: t('allTools'),
               noneTools: t('noneTools'),
               notConnected: t('notConnected'),
+              // Ticket 13-B: the fatal variant distinguishes a dead face from
+              // an honest "nothing connected".
+              notConnectedError: t('notConnectedError'),
               noUsableTools: t('noUsableTools'),
+              // Ticket 12: generic guidance card copy.
+              notConnectedGuide: t('notConnectedGuide'),
+              notConnectedHostNote: t('notConnectedHostNote'),
               schemeDefault: t('schemeNameDefault'),
               selectedCount: function (n) { return t('selectedCount', { n: n }); },
               agentName: function (agent) { return t('agent.' + agent + '.name'); },
@@ -2510,10 +2582,57 @@
           var serviceGeneration = 0;
           var disposeExternalToolsRemote = null;
           var externalToolsFace = null; // ctx.inject fiber that waits for remote.opencodeSlim
+          // Ticket 13-B (c1) recovery state: a dead watch stream or a failed
+          // snapshot round schedules a 30s retry; three consecutive failures
+          // flip the store fatal (未连接（连接异常）) and any success — or the
+          // page regaining visibility — resets the count.
+          var serviceReconnectTimer = null;
+          var serviceFailures = 0;
+          var serviceStreamAlive = false;
+          var serviceFocusListener = null;
 
           function applyServiceSnapshot(value) {
             serviceStore.update({ status: 'ready', value: normalizeServiceSnapshot(value) });
             recompute();
+          }
+
+          /** One failed round. Transient failures keep the last good snapshot
+           * on screen; the third consecutive one flips the store fatal. */
+          function noteServiceFailure() {
+            serviceFailures += 1;
+            if (serviceFailures >= 3) {
+              serviceStore.update({ status: 'error', fatal: true });
+            } else if (serviceStore.getSnapshot().status !== 'ready') {
+              serviceStore.update({ status: 'error' });
+            }
+            recompute();
+          }
+
+          function noteServiceSnapshot(value) {
+            serviceFailures = 0;
+            applyServiceSnapshot(value);
+          }
+
+          /** Retry the whole face after a stream end or a failed round. One
+           * timer at a time; a newer generation supersedes retried work. */
+          function scheduleServiceRetry() {
+            if (serviceReconnectTimer !== null || remoteFace === null) return;
+            serviceReconnectTimer = setTimeout(function () {
+              serviceReconnectTimer = null;
+              if (remoteFace === null) return;
+              loadServices();
+              if (!serviceStreamAlive) startServicesWatch();
+            }, 30000);
+          }
+
+          /** Immediate recovery pass (page became visible again): the focus
+           * event resets the failure count, a pull proves health and a dead
+           * stream reopens without waiting out the 30s timer. */
+          function recoverServices() {
+            serviceFailures = 0;
+            if (remoteFace === null) return;
+            loadServices();
+            if (!serviceStreamAlive) startServicesWatch();
           }
 
           function loadServices() {
@@ -2522,15 +2641,15 @@
             Promise.resolve().then(function () { return remoteFace.snapshot(); }).then(function (response) {
               if (generation !== serviceGeneration) return;
               if (response && response.ok === true && isPlainObject(response.value)) {
-                applyServiceSnapshot(response.value);
+                noteServiceSnapshot(response.value);
               } else {
-                serviceStore.update({ status: 'error' });
-                recompute();
+                noteServiceFailure();
+                scheduleServiceRetry();
               }
             }, function () {
               if (generation !== serviceGeneration) return;
-              serviceStore.update({ status: 'error' });
-              recompute();
+              noteServiceFailure();
+              scheduleServiceRetry();
             });
           }
 
@@ -2543,21 +2662,43 @@
                 ? handle[Symbol.asyncIterator]()
                 : handle;
               if (iterate === null || typeof iterate.next !== 'function') return;
+              serviceStreamAlive = true;
               (function pump() {
                 Promise.resolve().then(function () { return iterate.next(); }).then(function (step) {
-                  if (generation !== serviceGeneration || !step || step.done) return;
-                  if (isPlainObject(step.value)) applyServiceSnapshot(step.value);
+                  if (generation !== serviceGeneration || !step || step.done) {
+                    serviceStreamAlive = false;
+                    if (generation === serviceGeneration && step && step.done) {
+                      noteServiceFailure(); // a healthy stream never ends
+                      scheduleServiceRetry();
+                    }
+                    return;
+                  }
+                  if (isPlainObject(step.value)) noteServiceSnapshot(step.value);
                   pump();
                 }, function () {
-                  // Stream ended (connection reset / host gone): a new
-                  // connection/reset round restarts it.
+                  // Stream ended (connection reset / host gone): count the
+                  // failure and let the 30s retry (or a focus event) reopen.
+                  serviceStreamAlive = false;
+                  if (generation !== serviceGeneration) return;
+                  noteServiceFailure();
+                  scheduleServiceRetry();
                 });
               })();
-            }, function () { /* mount or open failed — stay 未连接 */ });
+            }, function () {
+              // Mount or open failed — stay 未连接, retry on the timer.
+              noteServiceFailure();
+              scheduleServiceRetry();
+            });
           }
 
           function resetServices() {
             serviceGeneration += 1; // retire any in-flight snapshot / stream
+            if (serviceReconnectTimer !== null) {
+              clearTimeout(serviceReconnectTimer);
+              serviceReconnectTimer = null;
+            }
+            serviceFailures = 0;
+            serviceStreamAlive = false;
             serviceStore.update({ status: 'idle' });
             recompute();
             loadServices();
@@ -2696,6 +2837,17 @@
           var disposeServices = serviceStore.subscribe(function () {
             recompute();
           });
+          // Ticket 13-B (c1): when the page becomes visible again, prove the
+          // face's health immediately instead of waiting out the 30s retry —
+          // this is the path that heals a DSH restart without a manual
+          // refresh. Guarded so the fake-host tests (no document) still work.
+          if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+            serviceFocusListener = function () {
+              if (document.visibilityState !== 'visible') return;
+              recoverServices();
+            };
+            document.addEventListener('visibilitychange', serviceFocusListener);
+          }
           mountExternalToolsRemote();
 
           var disposeSlot = ctx.slots.inject('settings.section', function () {
@@ -2760,6 +2912,14 @@
             catalogGeneration += 1; // retire any in-flight catalog load
             serviceGeneration += 1; // retire any in-flight service load / stream
             visionGeneration += 1; // retire any in-flight vision query
+            if (serviceReconnectTimer !== null) {
+              clearTimeout(serviceReconnectTimer);
+              serviceReconnectTimer = null;
+            }
+            if (serviceFocusListener !== null && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+              document.removeEventListener('visibilitychange', serviceFocusListener);
+              serviceFocusListener = null;
+            }
             if (externalToolsFace !== null) {
               var face = externalToolsFace;
               externalToolsFace = null;

@@ -63,7 +63,10 @@ function makeCopy(dict) {
     allTools: dict.allTools,
     noneTools: dict.noneTools,
     notConnected: dict.notConnected,
+    notConnectedError: dict.notConnectedError,
     noUsableTools: dict.noUsableTools,
+    notConnectedGuide: dict.notConnectedGuide,
+    notConnectedHostNote: dict.notConnectedHostNote,
     schemeDefault: dict.schemeNameDefault,
     selectedCount: (n) => dict.selectedCount.split('{n}').join(String(n)),
     agentName: (agent) => dict[`agent.${agent}.name`],
@@ -301,6 +304,36 @@ test('the tools column localizes: 外部工具 / All / None / N selected / Not c
   same(offline.agents.find((a) => a.agent === 'explorer').externalLabel, 'Not connected');
   assert.equal(enDict.toolsColumn, 'External tools');
   assert.equal(enDict.noUsableTools, 'No usable tools');
+});
+
+// ── ticket 12: not-connected guidance card ──────────────────────────────────
+
+test('guidance: with nothing connected the page shows the generic guidance card and triggers lock', async () => {
+  const config = T.defaultConfig();
+  const offline = pageOf(config, zhDict, { status: 'ready', value: T.normalizeServiceSnapshot({ connected: [], failures: [] }) });
+  assert.equal(offline.externalGuidance, true, 'healthy face + zero connected services → guidance on');
+
+  // Fatal (ticket 13-B) hides the card: the label already says 连接异常.
+  const fatal = pageOf(config, zhDict, { status: 'error', fatal: true });
+  assert.equal(fatal.externalGuidance, false);
+
+  const { view } = await mountSection(offline, zhDict);
+  const text = view.container.textContent;
+  assert.ok(text.includes(zhDict.notConnectedGuide), 'guidance line points at the host MCP settings');
+  assert.ok(text.includes(zhDict.notConnectedHostNote), 'host-reconnect background note present');
+  assert.ok(!text.includes('连接器'), 'no integrator-specific wording anywhere');
+  for (const agent of T.READ_ONLY_AGENT_IDS) {
+    assert.equal(toolsTrigger(view, agent).disabled, true, `${agent} trigger disabled while nothing is connected`);
+  }
+  await view.unmount();
+});
+
+test('guidance: with services connected no guidance card renders', async () => {
+  const { view } = await mountSection(pageOf(T.defaultConfig(), zhDict), zhDict);
+  const text = view.container.textContent;
+  assert.ok(!text.includes(zhDict.notConnectedGuide), 'no guidance while services are connected');
+  assert.ok(!text.includes(zhDict.notConnectedHostNote), 'no host note while services are connected');
+  await view.unmount();
 });
 
 test('connection changes re-derive button + rows without any cached service list', async () => {

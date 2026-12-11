@@ -645,11 +645,17 @@ export function normalizeExternalToolPolicies(raw) {
  *      no confirmation can unlock it);
  *   2. always-query services (context7 / sequential-thinking) → 'read-only';
  *   3. a user-confirmed `read-only` policy → 'read-only';
- *   4. a query-named tool present → 'read-only';
- *   5. every tool explicitly flagged `readOnly: true` → 'read-only';
- *   6. otherwise → 'unknown' (needs explicit confirmation).
+ *   4. no tool detail at all (`tools: []`, ticket 13-A: the manager says the
+ *      server is connected but the registry exposes no `mcp__<server>__*`
+ *      entries right now) → 'undetermined': it counts as usable so the tools
+ *      button never reads 未连接 while services are connected, but the picker
+ *      keeps the row greyed and unchecked — the runtime gate is name-based
+ *      (readonlyAllowList) so an undetermined service grants nothing;
+ *   5. a query-named tool present → 'read-only';
+ *   6. every tool explicitly flagged `readOnly: true` → 'read-only';
+ *   7. otherwise → 'unknown' (needs explicit confirmation).
  * Returns { status, source } where source is 'write' | 'always' | 'policy' |
- * 'heuristic' | 'metadata' | null.
+ * 'no-detail' | 'heuristic' | 'metadata' | null.
  */
 export function serviceReadOnlyness(entry, policies) {
   if (!isPlainObject(entry) || typeof entry.id !== 'string') return { status: 'unknown', source: null };
@@ -658,6 +664,7 @@ export function serviceReadOnlyness(entry, policies) {
   if (isAlwaysQueryService(entry.id)) return { status: 'read-only', source: 'always' };
   const confirmed = normalizeExternalToolPolicies(policies);
   if (confirmed[entry.id] === 'read-only') return { status: 'read-only', source: 'policy' };
+  if (tools.length === 0) return { status: 'undetermined', source: 'no-detail' };
   if (hasQueryTools(tools)) return { status: 'read-only', source: 'heuristic' };
   if (tools.length > 0 && tools.every((tool) => tool?.readOnly === true)) {
     return { status: 'read-only', source: 'metadata' };
@@ -665,10 +672,18 @@ export function serviceReadOnlyness(entry, policies) {
   return { status: 'unknown', source: null };
 }
 
-/** Service ids that classify as read-only for this snapshot + policies. */
+/**
+ * Service ids that count as usable for the tools button and the picker:
+ * confirmed read-only services plus undetermined ones (no tool detail —
+ * ticket 13-A). Undetermined ids keep the button honest (connected services
+ * exist) while the runtime gate stays name-based and grants them nothing.
+ */
 export function usableServiceNames(snapshot, policies) {
   return normalizeServiceSnapshot(snapshot).connected
-    .filter((entry) => serviceReadOnlyness(entry, policies).status === 'read-only')
+    .filter((entry) => {
+      const status = serviceReadOnlyness(entry, policies).status;
+      return status === 'read-only' || status === 'undetermined';
+    })
     .map((entry) => entry.id);
 }
 

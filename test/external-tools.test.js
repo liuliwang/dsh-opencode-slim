@@ -111,35 +111,36 @@ test('normalizeServiceSnapshot: accepts anything, drops malformed entries, keeps
   });
 });
 
-test('usableServiceNames: snapshot order, query-tool gated', () => {
-  same(usableServiceNames(liveSnapshot()), ['github', 'fetch'], 'internal lacks query tools, docs is empty');
+test('usableServiceNames: snapshot order; read-only verdicts plus no-detail services', () => {
+  same(usableServiceNames(liveSnapshot()), ['github', 'fetch', 'docs'], 'docs has no tool detail → undetermined counts as usable (ticket 13-A); internal lacks query tools');
   same(usableServiceNames(undefined), []);
   same(usableServiceNames({ connected: [{ id: 'only', tools: ['mcp__only__query_data'] }] }), ['only']);
 });
 
 // ── the four button states ──────────────────────────────────────────────────
 
-test('externalToolsState: not-connected disables when no service has query tools', () => {
-  for (const snapshot of [undefined, null, {}, { connected: [] }, liveSnapshot()]) {
-    const empty = usableServiceNames(snapshot).length === 0;
-    if (!empty) continue;
+test('externalToolsState: not-connected only while nothing is connected; no-detail services count', () => {
+  for (const snapshot of [undefined, null, {}, { connected: [] }]) {
     same(externalToolsState('all', snapshot), { mode: 'not-connected', usable: [], selected: [] });
   }
+  // Ticket 13-A: a face whose only entry has no tool detail still shows 全部 —
+  // 未连接 is reserved for "nothing connected at all".
   same(externalToolsState('all', { connected: [{ id: 'docs', tools: [] }] }), {
-    mode: 'not-connected', usable: [], selected: [],
+    mode: 'all', usable: ['docs'], selected: [],
   });
+  same(externalToolsState('all', liveSnapshot()).mode, 'all', 'liveSnapshot has usable services (docs counts as undetermined)');
 });
 
 test('externalToolsState: all / none / partial derive from the stored list vs usable', () => {
   const snapshot = liveSnapshot();
-  same(externalToolsState('all', snapshot), { mode: 'all', usable: ['github', 'fetch'], selected: [] });
-  same(externalToolsState([], snapshot), { mode: 'none', usable: ['github', 'fetch'], selected: [] });
-  same(externalToolsState(['github'], snapshot), { mode: 'partial', usable: ['github', 'fetch'], selected: ['github'] });
+  same(externalToolsState('all', snapshot), { mode: 'all', usable: ['github', 'fetch', 'docs'], selected: [] });
+  same(externalToolsState([], snapshot), { mode: 'none', usable: ['github', 'fetch', 'docs'], selected: [] });
+  same(externalToolsState(['github'], snapshot), { mode: 'partial', usable: ['github', 'fetch', 'docs'], selected: ['github'] });
   // Spec H: N is the stored list's length — stale names stay stored and count.
   same(externalToolsState(['fetch', 'docs'], snapshot), {
-    mode: 'partial', usable: ['github', 'fetch'], selected: ['fetch', 'docs'],
-  }, 'docs stays stored and counts even though it has no query tools');
-  same(externalToolsState(['ghost'], snapshot), { mode: 'partial', usable: ['github', 'fetch'], selected: ['ghost'] }, 'a stale-only list is still partial with N = stored length');
+    mode: 'partial', usable: ['github', 'fetch', 'docs'], selected: ['fetch', 'docs'],
+  }, 'docs stays stored and counts even though it has no tool detail');
+  same(externalToolsState(['ghost'], snapshot), { mode: 'partial', usable: ['github', 'fetch', 'docs'], selected: ['ghost'] }, 'a stale-only list is still partial with N = stored length');
   // Garbage values read as 'all'.
   same(externalToolsState(42, snapshot).mode, 'all');
   same(externalToolsState(null, snapshot).mode, 'all');
@@ -154,22 +155,23 @@ test('serviceRows: every connected service shows, classification, gating and che
     { id: 'github', status: 'read-only', usable: true, checked: false },
     { id: 'fetch', status: 'read-only', usable: true, checked: false },
     { id: 'internal', status: 'write', usable: false, checked: false },
-    { id: 'docs', status: 'unknown', usable: false, checked: false },
+    { id: 'docs', status: 'undetermined', usable: false, checked: false },
   ], 'in all mode the stored value is not an explicit list (the client renders usable rows checked)');
   same(brief(serviceRows(liveSnapshot(), ['github'])), [
     { id: 'github', status: 'read-only', usable: true, checked: true },
     { id: 'fetch', status: 'read-only', usable: true, checked: false },
     { id: 'internal', status: 'write', usable: false, checked: false },
-    { id: 'docs', status: 'unknown', usable: false, checked: false },
+    { id: 'docs', status: 'undetermined', usable: false, checked: false },
   ]);
   same(serviceRows(undefined, ['github']), []);
   same(brief(serviceRows(liveSnapshot(), 42)), [
     { id: 'github', status: 'read-only', usable: true, checked: false },
     { id: 'fetch', status: 'read-only', usable: true, checked: false },
     { id: 'internal', status: 'write', usable: false, checked: false },
-    { id: 'docs', status: 'unknown', usable: false, checked: false },
+    { id: 'docs', status: 'undetermined', usable: false, checked: false },
   ], 'garbage stored values read as all');
-  // An explicit policy flips an undecided service to a usable, confirmed row.
+  // An explicit policy flips an undecided service to a usable, confirmed row
+  // — even a no-detail one (ticket 13-A: the policy outranks undetermined).
   same(
     brief(serviceRows(liveSnapshot(), 'all', { docs: 'read-only' })).at(-1),
     { id: 'docs', status: 'read-only', usable: true, checked: false },

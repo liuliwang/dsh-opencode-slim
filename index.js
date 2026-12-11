@@ -122,9 +122,11 @@ function serverTools(tools, serverName) {
 
 /**
  * One hardened view of the connected MCP services. `connected` lists servers
- * with registered tools, each tool carrying `{ name, readOnly }`; `failures`
- * lists the manager's terminal / blocked statuses for diagnostics. Both
- * recomputed per call, never cached.
+ * with registered tools (each tool carrying `{ name, readOnly }`) and, since
+ * ticket 13-A, servers the manager reports `connected` whose tool detail is
+ * unreadable right now (they arrive as `{ id, tools: [] }` — 可用但无法判定
+ * on the client); `failures` lists the manager's terminal / blocked statuses
+ * for diagnostics. Both recomputed per call, never cached.
  */
 function buildServiceSnapshot(mcpManager, tools) {
   const connected = [];
@@ -137,7 +139,19 @@ function buildServiceSnapshot(mcpManager, tools) {
         continue;
       }
       const status = view.status;
-      if (status !== null && typeof status === 'object' && (status.state === 'failed' || status.state === 'waiting-credentials')) {
+      const state = status !== null && typeof status === 'object' ? status.state : null;
+      if (state === 'connected') {
+        // Ticket 13-A: the manager says the server is connected but the
+        // global tool registry exposes no `mcp__<server>__*` entries for it
+        // right now (e.g. a scope where the registry has not been replayed).
+        // Surface the service with no tool detail instead of pretending it
+        // is absent — the client renders it 可用但无法判定 and the button
+        // stays honest. The runtime gate is name-based, so this grants
+        // nothing by itself.
+        connected.push({ id: view.name, tools: [] });
+        continue;
+      }
+      if (state === 'failed' || state === 'waiting-credentials') {
         failures.push({
           id: view.name,
           message:

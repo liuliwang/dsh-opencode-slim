@@ -581,8 +581,10 @@ test('usableServiceNames agrees on every snapshot', () => {
     const b = host.normalizeServiceSnapshot(raw);
     same(mirrored.usableServiceNames(a), host.usableServiceNames(b), `usableServiceNames(${JSON.stringify(raw)?.slice(0, 40)})`);
   }
-  // Only services carrying at least one query-class tool are usable.
-  same(host.usableServiceNames(host.normalizeServiceSnapshot(SERVICE_INPUTS.at(-1))), ['github', 'fetch']);
+  // Read-only verdicts plus no-detail services — ticket 13-A: an entry with
+  // no tool detail counts as usable (undetermined) so the button stays
+  // honest; the runtime gate stays name-based and grants it nothing.
+  same(host.usableServiceNames(host.normalizeServiceSnapshot(SERVICE_INPUTS.at(-1))), ['github', 'fetch', 'docs']);
   same(host.usableServiceNames(host.normalizeServiceSnapshot(undefined)), []);
 });
 
@@ -615,13 +617,15 @@ test('serviceReadOnlyness agrees on metadata, heuristic, policy and always-query
     }
   }
   // Concrete contract: write metadata wins, then the always-query allowlist,
-  // then an explicit user confirmation, then the name heuristic (needs one
-  // positive tool and no canary hit), then metadata, then unknown.
+  // then an explicit user confirmation, then no-detail (ticket 13-A:
+  // `tools: []` → undetermined), then the name heuristic (needs one positive
+  // tool), then metadata, then unknown.
   assert.equal(host.serviceReadOnlyness(entries[4], undefined).status, 'write');
   assert.equal(host.serviceReadOnlyness(entries[8], undefined).status, 'read-only', 'context7 rides the always-query allowlist');
   assert.equal(host.serviceReadOnlyness(entries[6], { zotero: 'read-only' }).source, 'policy', 'a confirmation outranks the unknown heuristic');
   assert.equal(host.serviceReadOnlyness(entries[6], undefined).status, 'unknown', 'zotero_search_items cannot be guessed');
-  assert.equal(host.serviceReadOnlyness(entries[9], undefined).status, 'unknown');
+  assert.equal(host.serviceReadOnlyness(entries[9], undefined).status, 'undetermined', 'no tool detail → 可用但无法判定 (ticket 13-A)');
+  assert.equal(host.serviceReadOnlyness(entries[9], { empty: 'read-only' }).source, 'policy', 'a policy still unlocks a no-detail service');
 });
 
 test('serviceRows and usableServiceNames honour policy confirmations on both halves', () => {
@@ -665,12 +669,16 @@ test('externalToolsState agrees on every value × snapshot pair', () => {
     undefined, null, 'all', 42, '', 'ghost',
     [], ['github'], ['github', 'fetch'], ['github', 'ghost'], ['ghost'], [7], ['github', 7],
   ];
-  // One connected snapshot per usable-set shape (every service query-capable).
+  // One connected snapshot per usable-set shape (every service query-capable),
+  // plus ticket 13-A's no-detail shape: an empty-tools entry joins usable as
+  // undetermined and the picker keeps its row greyed (serviceRows status
+  // carries it; externalToolsState only decides the button).
   const snapshots = [
     undefined,
     { connected: [{ id: 'github', tools: ['mcp__github__list_issues'] }] },
     { connected: ['github', 'fetch', 'internal'].map((id) => ({ id, tools: [`mcp__${id}__get_state`] })) },
     { connected: ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => ({ id, tools: [`mcp__${id}__search_x`] })) },
+    { connected: [{ id: 'docs', tools: [] }, { id: 'q', tools: ['mcp__q__list_x'] }] },
   ];
   for (const snapshot of snapshots) {
     for (const value of values) {
@@ -687,6 +695,7 @@ test('externalToolsState agrees on every value × snapshot pair', () => {
   // stay stored and count; 无 only for a stored empty list).
   same(host.externalToolsState('all', snapshots[0]), { mode: 'not-connected', usable: [], selected: [] });
   same(host.externalToolsState('all', snapshots[3]), { mode: 'all', usable: ['a', 'b', 'c', 'd', 'e', 'f'], selected: [] });
+  same(host.externalToolsState('all', snapshots[4]), { mode: 'all', usable: ['docs', 'q'], selected: [] }, 'ticket 13-A: a no-detail service counts as usable (undetermined)');
   same(host.externalToolsState(['github', 'ghost'], snapshots[1]), { mode: 'partial', usable: ['github'], selected: ['github', 'ghost'] });
   same(host.externalToolsState(['ghost'], snapshots[1]), { mode: 'partial', usable: ['github'], selected: ['ghost'] });
   same(host.externalToolsState([], snapshots[1]), { mode: 'none', usable: ['github'], selected: [] });

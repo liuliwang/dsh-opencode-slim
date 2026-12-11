@@ -96,6 +96,11 @@ test('result codec round-trips a real snapshot and rejects malformed payloads', 
   assert.equal(value.connected[0].id, 'sequential-thinking');
   assert.equal(value.failures[0].message, 'connect failed');
 
+  // Ticket 13-A: an empty tool list is a legal no-detail entry
+  // (manager-connected, registry detail unreadable), not a malformed payload.
+  const noDetail = create().parse({ connected: [{ id: 'ghost', tools: [] }], failures: [] });
+  assert.deepEqual(noDetail.connected, [{ id: 'ghost', tools: [] }]);
+
   assert.throws(() => create().parse({ connected: [{ id: 'x' }] }));
 });
 
@@ -134,6 +139,30 @@ test('direct invocation adapters dispatch onto the service implementation', asyn
     ],
     failures: [{ id: 'broken-server', message: 'boom' }],
   });
+});
+
+test('ticket 13-A: a manager-connected server with no registry detail arrives as tools: []', async () => {
+  const { OpencodeSlimToolsService } = await import('../index.js');
+
+  const ctx = new Context();
+  const mcpManager = {
+    list: () => [
+      { name: 'ghost-registry', status: { state: 'connected' } },
+      { name: 'still-connecting', status: { state: 'connecting' } },
+      { name: 'broken-server', status: { state: 'failed', reason: 'auth' } },
+    ],
+  };
+  const service = new OpencodeSlimToolsService(ctx, 'opencodeSlim', mcpManager, { definitions: () => [] });
+
+  const registryCtx = new Context();
+  new TypertRegistry(registryCtx).register(TYPERT);
+  const snapshotDescriptor = registryCtx.typert.local.get('opencodeSlim/snapshot');
+
+  const result = await snapshotDescriptor.invoke({ opencodeSlim: service }, {}, undefined);
+  assert.deepEqual(result, {
+    connected: [{ id: 'ghost-registry', tools: [] }],
+    failures: [{ id: 'broken-server', message: 'auth' }],
+  }, 'connected-without-detail counts as connected; non-terminal states stay absent');
 });
 
 test('watch streams the first snapshot and reacts to a root event', async () => {

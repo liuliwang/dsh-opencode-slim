@@ -25,7 +25,7 @@ const _snapshotResult$schema = () =>
   (_snapshotResult$schema$value ??= z.object({
     connected: z
       .array(z.object({ id: z.string(), tools: z.array(z.object({ name: z.string(), readOnly: z.boolean().nullable() })) }))
-      .describe('Servers with registered `mcp__<server>__*` tools, in registry order.'),
+      .describe('Servers with registered `mcp__<server>__*` tools, in registry order; ticket 13-A also lists manager-connected servers whose tool detail is unreadable right now, as `tools: []` entries the client renders 可用但无法判定.'),
     failures: z
       .array(z.object({ id: z.string(), message: z.string() }))
       .describe('Servers in a terminal or blocked state, for diagnostics.'),
@@ -223,7 +223,7 @@ export const TYPERT = {
         summary: 'Hardened live view of the MCP manager and tool registry.',
         tags: [],
         jsDoc:
-          '/**\n * One hardened view of the connected MCP services. `connected` lists servers\n * with registered tools; `failures` lists terminal or blocked statuses.\n * Both recomputed per call, never cached.\n */',
+          '/**\n * One hardened view of the connected MCP services. `connected` lists servers\n * with registered tools and, since ticket 13-A, manager-connected servers\n * whose tool detail is unreadable right now (`tools: []` entries);\n * `failures` lists terminal or blocked statuses.\n * Both recomputed per call, never cached.\n */',
         key: 'opencodeSlim',
         exportName: 'default',
         members: [
@@ -233,7 +233,7 @@ export const TYPERT = {
             signature: '@Remote async snapshot(): Promise<OpencodeSlimServiceSnapshot>',
             summary: 'Return the current connected/failures view of the MCP services.',
             jsDoc:
-              '/**\n * Recompute the view per call. Connected servers are those with registered\n * `mcp__<server>__*` tools (the registry is the ground truth for\n * "currently connected"); failures come from the manager\'s terminal and\n * blocked statuses.\n */',
+              '/**\n * Recompute the view per call. Connected servers are those with registered\n * `mcp__<server>__*` tools (the registry is the ground truth for\n * "currently connected"), plus manager-connected servers whose registry\n * detail is unreadable right now — they arrive as `tools: []` and the\n * client renders them 可用但无法判定; failures come from the manager\'s\n * terminal and blocked statuses.\n */',
           },
           {
             kind: 'method',
