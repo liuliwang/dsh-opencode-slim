@@ -930,6 +930,21 @@
    * the stored explicit list (in 'all' mode the client renders all usable rows
    * checked — stored value stays 'all').
    */
+  /** Ticket 13-D: fatal labels name the failing stage so a dead face is
+   * diagnosable from the surface itself — 'mount' (the remote face never
+   * mounted / inject never settled) vs 'rpc' (the service answered too
+   * slowly or died). A snapshot without a recorded reason keeps the plain
+   * 连接异常 wording, which also covers hand-built test stores. */
+  function fatalNotConnectedLabel(services, copy) {
+    if (services && services.reason === 'mount' && copy.notConnectedErrorMount) {
+      return copy.notConnectedErrorMount;
+    }
+    if (services && services.reason === 'rpc' && copy.notConnectedErrorRpc) {
+      return copy.notConnectedErrorRpc;
+    }
+    return copy.notConnectedError;
+  }
+
   function serviceRows(snapshot, externalTools, policies) {
     var view = normalizeServiceSnapshot(snapshot);
     var chosen = normalizeExternalTools(externalTools);
@@ -1035,6 +1050,8 @@
     selectedCount: '已选 {n} 个',
     notConnected: '未连接',
     notConnectedError: '未连接（连接异常）',
+    notConnectedErrorMount: '未连接（连接异常·挂载未就绪）',
+    notConnectedErrorRpc: '未连接（连接异常·服务未响应）',
     noUsableTools: '没有可用工具',
     notConnectedGuide: '在 DSH 设置 → MCP 服务里配置并连接至少一个服务，即可在这里勾选。',
     notConnectedHostNote: '注：DSH 桌面重启后，部分 MCP 接入需在宿主侧重新连接，属宿主行为，与本插件无关。',
@@ -1107,6 +1124,8 @@
     selectedCount: '{n} selected',
     notConnected: 'Not connected',
     notConnectedError: 'Not connected (connection error)',
+    notConnectedErrorMount: 'Not connected (connection error · face not mounted)',
+    notConnectedErrorRpc: 'Not connected (connection error · service not responding)',
     noUsableTools: 'No usable tools',
     notConnectedGuide: 'Configure and connect at least one service under DSH Settings → MCP Services, then pick it here.',
     notConnectedHostNote: 'Note: after a DSH desktop restart, some MCP integrations must be reconnected on the host side — that is host behavior, unrelated to this plugin.',
@@ -1245,9 +1264,10 @@
       } else {
         externalMode = toolsState.mode;
         // Ticket 13-B: the fatal flag (declared above, derive level) flips the
-        // label to 连接异常 instead of the plain 未连接.
+        // label to 连接异常 instead of the plain 未连接; 13-D adds the failing
+        // stage (挂载未就绪 / 服务未响应) when the store recorded one.
         if (toolsState.mode === 'not-connected') {
-          externalLabel = servicesFatal ? copy.notConnectedError : copy.notConnected;
+          externalLabel = servicesFatal ? fatalNotConnectedLabel(services, copy) : copy.notConnected;
         }
         else if (toolsState.mode === 'all') externalLabel = copy.allTools;
         else if (toolsState.mode === 'none') externalLabel = copy.noneTools;
@@ -2448,6 +2468,8 @@
               // Ticket 13-B: the fatal variant distinguishes a dead face from
               // an honest "nothing connected".
               notConnectedError: t('notConnectedError'),
+              notConnectedErrorMount: t('notConnectedErrorMount'),
+              notConnectedErrorRpc: t('notConnectedErrorRpc'),
               noUsableTools: t('noUsableTools'),
               // Ticket 12: generic guidance card copy.
               notConnectedGuide: t('notConnectedGuide'),
@@ -2596,11 +2618,13 @@
           }
 
           /** One failed round. Transient failures keep the last good snapshot
-           * on screen; the third consecutive one flips the store fatal. */
-          function noteServiceFailure() {
+           * on screen; the third consecutive one flips the store fatal.
+           * Ticket 13-D: the reason rides along so the fatal label can name
+           * the failing stage — 'mount' (face never mounted) vs 'rpc'. */
+          function noteServiceFailure(reason) {
             serviceFailures += 1;
             if (serviceFailures >= 3) {
-              serviceStore.update({ status: 'error', fatal: true });
+              serviceStore.update({ status: 'error', fatal: true, reason: reason || null });
             } else if (serviceStore.getSnapshot().status !== 'ready') {
               serviceStore.update({ status: 'error' });
             }
@@ -2638,7 +2662,9 @@
             serviceBootTimer = setTimeout(function () {
               serviceBootTimer = null;
               if (remoteFace !== null && serviceStore.getSnapshot().status === 'ready') return;
-              noteServiceFailure();
+              // Face still null ⇒ the mount/inject half never settled; an
+              // armed face that is not ready ⇒ the RPC half is stuck.
+              noteServiceFailure(remoteFace === null ? 'mount' : 'rpc');
               scheduleServiceRetry();
             }, SERVICE_BOOT_TIMEOUT);
           }
@@ -2673,12 +2699,12 @@
               if (response && response.ok === true && isPlainObject(response.value)) {
                 noteServiceSnapshot(response.value);
               } else {
-                noteServiceFailure();
+                noteServiceFailure('rpc');
                 scheduleServiceRetry();
               }
             }, function () {
               if (generation !== serviceGeneration) return;
-              noteServiceFailure();
+              noteServiceFailure('rpc');
               scheduleServiceRetry();
             });
           }
@@ -2698,7 +2724,7 @@
                   if (generation !== serviceGeneration || !step || step.done) {
                     serviceStreamAlive = false;
                     if (generation === serviceGeneration && step && step.done) {
-                      noteServiceFailure(); // a healthy stream never ends
+                      noteServiceFailure('rpc'); // a healthy stream never ends
                       scheduleServiceRetry();
                     }
                     return;
@@ -2710,13 +2736,13 @@
                   // failure and let the 30s retry (or a focus event) reopen.
                   serviceStreamAlive = false;
                   if (generation !== serviceGeneration) return;
-                  noteServiceFailure();
+                  noteServiceFailure('rpc');
                   scheduleServiceRetry();
                 });
               })();
             }, function () {
               // Mount or open failed — stay 未连接, retry on the timer.
-              noteServiceFailure();
+              noteServiceFailure('rpc');
               scheduleServiceRetry();
             });
           }
@@ -2760,7 +2786,7 @@
             }, function () {
               // Gateway remote unavailable — no longer silent (ticket 13-C):
               // count the failure and let the retry loop re-mount.
-              noteServiceFailure();
+              noteServiceFailure('mount');
               scheduleServiceRetry();
             });
           }

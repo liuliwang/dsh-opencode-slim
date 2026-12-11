@@ -836,7 +836,8 @@ test('ticket 13-B wiring: strikes accumulate over timed retries, fatal at three,
       // timed retry strike three — fatal lands after ONE tick now.
       mock.timers.tick(30000);
       await settle();
-      assert.equal(label(), zhDict.notConnectedError, 'watchdog + retry: 连接异常 (fatal)');
+      // The failing half here is the watch stream (rpc) — the suffix names it.
+      assert.equal(label(), zhDict.notConnectedErrorRpc, 'watchdog + retry: 连接异常 (fatal, rpc)');
 
       // Recovery: the page becomes visible, one healthy round resets everything.
       // The healed stream delivers one payload and then ends (strike one, kept
@@ -936,7 +937,7 @@ test('ticket 13-C wiring: a boot that never settles is counted, re-mounted, then
 
       mock.timers.tick(15000);
       await settle();
-      assert.equal(label(), zhDict.notConnectedError, 'third strike: 连接异常 (fatal)');
+      assert.equal(label(), zhDict.notConnectedErrorMount, 'third strike: 连接异常 (fatal, mount)');
 
       // The inject finally settles with a healthy face: the pending callback
       // still wires up, one successful round resets the fatal state.
