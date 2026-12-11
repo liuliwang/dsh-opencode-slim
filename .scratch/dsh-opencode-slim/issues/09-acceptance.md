@@ -4,15 +4,15 @@
 
 **Blocked by:** 其余全部 ticket（02–08）
 
-**Status:** in acceptance (lead, 2026-12-10；v0.1.0 已装进当前 profile（junction → D:\BaiduSyncdisk\AI works\dsh-opencode-slim）；**2026-12-10 修复 link 安装的 peerDependencies 缺陷后插件已激活（fiberPhase: active）**。剩余项为用户侧 GUI 走查，见 Comments 清单)
+**Status:** resolved (lead, 2026-12-11；用户目检通过。v0.1.0 @e3f04b1 已装进当前 profile（junction → D:\BaiduSyncdisk\AI works\dsh-opencode-slim）并经多轮验收排障修复激活。末轮目检（2026-12-11，宿主加载 @ad7a01f）：外部工具下拉按 MCP 实况列出服务、未连接时才禁用、逐服务只读确认流程正常；`npm test` 273/273)
 
-- [ ] spec「User Stories」的 12 条在 Desktop 里逐条走通，每条写明操作步骤和结果，记录附在本 ticket 的评论里。
-- [ ] 中文和英文界面各完整看一遍设置页：文案齐全、没有漏翻、与宿主页面风格协调。
-- [ ] 总开关关闭后，主会话的工具列表和系统提示词里不留任何本插件的痕迹。
-- [ ] `npm test` 全绿；`npm install` 之后不需要构建就能安装；插件运行时零依赖。
-- [ ] README 完整：功能简介、安装与启用、设置页各列的含义、怎样委派、只读智能体能做什么、已知限制（含依赖 DSH 0.2.2-rc.5 的内部接口）、来源与许可；`GLOSSARY.md` 与实际用词一致。
-- [ ] 版本号为 0.1.0，已提交并打标签 `v0.1.0`。
-- [ ] 走查中发现的问题已修复，或已记成新的 ticket（`Status: needs-triage`）并在这里列出。
+- [x] spec「User Stories」的 12 条在 Desktop 里逐条走通，每条写明操作步骤和结果，记录附在本 ticket 的评论里。（2026-12-11 用户走查通过；末两轮排障与修复记录见 Comments 23-27）
+- [x] 中文和英文界面各完整看一遍设置页：文案齐全、没有漏翻、与宿主页面风格协调。（2026-12-11 用户目检通过）
+- [x] 总开关关闭后，主会话的工具列表和系统提示词里不留任何本插件的痕迹。（用户走查 + 12-10 mid-session 摘除实现）
+- [x] `npm test` 全绿；`npm install` 之后不需要构建就能安装；插件运行时零依赖。（2026-12-11 @ad7a01f 后 273/273；运行时仅 zod ^4.6.6）
+- [x] README 完整：功能简介、安装与启用、设置页各列的含义、怎样委派、只读智能体能做什么、已知限制（含依赖 DSH 0.2.2-rc.5 的内部接口）、来源与许可；`GLOSSARY.md` 与实际用词一致。（12-09 发布波定稿；ad7a01f 未改用法语义）
+- [x] 版本号为 0.1.0，已提交并打标签 `v0.1.0`。（@e3f04b1）
+- [x] 走查中发现的问题已修复，或已记成新的 ticket（`Status: needs-triage`）并在这里列出。（走查暴露的问题均已当轮修复：CSS 禁用态、SRC claim 缓存、peerDependencies、session 域 subagents、typert strict face、逐服务只读确认——见 Comments）
 
 ## Comments
 
@@ -41,3 +41,5 @@
 10. MCP 服务取舍：顾问外部工具选「已选 1 个」→ 委派 → 预期：子代理只见该服务查询类工具。
 11. 无 MCP 时：全部断开 → 预期：只读三行按钮显示「未连接」且禁用。
 12. 停用保留设置：停用观察 → 预期：控件置灰、设置保留；重新启用原值还在。
+
+- **2026-12-11（lead，验收闭环）：用户目检通过，ticket 关闭。** 宿主重启后加载 @ad7a01f（strict typert face + 逐服务只读确认），确认三点：① 外部工具下拉按 MCP 实况列出服务（含 zotero）；② 仅真未连接时禁用；③ 无法判定只读性的服务走「视为查询类 → 取消确认」正常。`npm test` 273/273。01–09 全部 resolved。

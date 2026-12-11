@@ -9,3 +9,10 @@ npm-debug.log*
 !.scratch/dsh-opencode-slim/tmp-fe/asar-grep.cjs
 !.scratch/dsh-opencode-slim/tmp-fe/inspect-renderer.cjs
 
+# 实机排障产物（CDP 脚本、截图、探针、宿主诊断日志）——本地留存，
+# 不进历史；若某脚本证明可长期复用，再单独提拔进 tmp-fe 白名单
+.scratch/dsh-opencode-slim/tmp-debug/
+.scratch/dsh-opencode-slim/ui-mock/
+.scratch/dsh-opencode-slim/host-diag.log
+*.baiduyun.uploading.cfg
+
