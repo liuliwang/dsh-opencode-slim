@@ -19,3 +19,7 @@ Issues 以本地 markdown 文件形式存放在 `.scratch/<feature-slug>/` 下�
 ### Domain docs
 
 Single-context：repo 根目录 `GLOSSARY.md` + `docs/adr/`。See `docs/agents/domain.md`.
+
+### Host source & live probes
+
+DSH 宿主源码在安装目录 `app.asar` 内（提取：`node scripts/asar-extract.mjs <app.asar> <path> <dest>`）；桌面 GUI 的客户端故障用 `node scripts/boot-check.cjs <gui-port>` 抓 console。See `docs/agents/browser-probes.md`（含扫描纪律：全树/全字节扫描前先写过滤脚本）。

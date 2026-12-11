@@ -54,14 +54,33 @@ test('the client descriptor keeps strict parameter codecs', () => {
   };
   for (const descriptor of T.externalToolsInfo.descriptors) {
     assert.equal(descriptor.result.mode, 'src-json', descriptor.id);
-    if (descriptor.id.endsWith('opencodeSlim/vision')) {
-      assert.equal(descriptor.parameters.length, 1, descriptor.id);
-      assert.equal(descriptor.parameters[0].name, 'providers', descriptor.id);
-      assert.equal(descriptor.parameters[0].source, 'json', descriptor.id);
-      assertCodec(descriptor.parameters[0].codec);
-      assertCodec(descriptor.parameters[0].strictCodec);
-    } else {
-      assert.equal(descriptor.parameters.length, 0, descriptor.id);
+    for (const parameter of descriptor.parameters) {
+      if (parameter.source === 'json') assertCodec(parameter.codec);
+      if (parameter.strictCodec !== undefined) assertCodec(parameter.strictCodec);
     }
   }
+});
+
+test('gateway-style strict-inputs gate rejects any src-json business parameter', () => {
+  // Mirrors the gateway's `requireStrictInputs` walk (client.browser.js) over
+  // the WHOLE contribution the page hands to $mount — not just the vision
+  // endpoint. A single src-json business input here is exactly the 13-E bug
+  // class: the contribution is rejected before the namespace is installed and
+  // the settings page freezes on 未连接.
+  const violations = [];
+  for (const descriptor of T.externalToolsInfo.descriptors) {
+    for (const parameter of descriptor.parameters) {
+      if (parameter.source !== 'json') continue;
+      if (parameter.codec.mode !== 'strict') {
+        violations.push(`${descriptor.id}:${parameter.name} codec=${parameter.codec.mode}`);
+      }
+      if (typeof parameter.codec.create !== 'function') {
+        violations.push(`${descriptor.id}:${parameter.name} codec lacks create()`);
+      }
+      if (!parameter.codec.jsonSchema) {
+        violations.push(`${descriptor.id}:${parameter.name} codec lacks jsonSchema`);
+      }
+    }
+  }
+  assert.deepEqual(violations, [], 'gateway strict-inputs gate would reject the contribution');
 });

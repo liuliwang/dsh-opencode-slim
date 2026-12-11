@@ -28,6 +28,7 @@
   ],
   "scripts": {
     "prepare-test-env": "node scripts/prepare-test-env.mjs",
+    "check": "node scripts/check-syntax.mjs",
     "test": "node scripts/prepare-test-env.mjs && node --test test/"
   },
   "dsh": {

@@ -2638,6 +2638,7 @@
           // page regaining visibility — resets the count.
           var serviceReconnectTimer = null;
           var serviceFailures = 0;
+          var lastFaceError = null; // ticket: latest $mount rejection text, kept for diagnosis
           var serviceStreamAlive = false;
           var serviceFocusListener = null;
           // Ticket 13-C: a healthy boot settles well inside these bounds.
@@ -2822,7 +2823,13 @@
               });
             }, function (error) {
               // Gateway remote unavailable — no longer silent (ticket 13-C):
-              // count the failure and let the retry loop re-mount.
+              // count the failure and let the retry loop re-mount. The literal
+              // rejection text (e.g. "generated Remote ... has no strict
+              // codec") is kept on the page global plus the console so a
+              // failing wire declaration is diagnosable without CDP tooling.
+              lastFaceError = error && error.message ? error.message : String(error);
+              try { window.__slimLastFaceError = lastFaceError; } catch (ignored) { /* non-browser */ }
+              console.warn('[dsh-opencode-slim] external-tools mount rejected:', error);
               noteServiceFailure('mount');
               scheduleServiceRetry();
             });
