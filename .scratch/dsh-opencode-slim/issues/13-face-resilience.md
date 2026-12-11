@@ -8,17 +8,20 @@
 
 **Blocked by:** 05（外部工具勾选列表，done）
 
-**Status:** ready-for-agent（2026-12-11 grilling 裁决：b1 + c1）
+**Status:** done（2026-12-11）
 
-- [ ] A：`buildServiceSnapshot` 按上述规则归类；connected 条目允许无工具明细；failures 语义不变（仅 terminal/blocked）。
-- [ ] A：typert.js snapshot result schema 放行「无明细」条目（strict codec 更新 + codec 往返测试）。
-- [ ] A：客户端纯函数（`usableServiceNames`/`serviceRows`/`serviceReadOnlyness`）对无明细条目返回「可用但无法判定」；picker 行按现有「没有可用工具」置灰口径渲染（不可勾，除非有 policy）。
-- [ ] B：client.js 重拉循环（30s 间隔 + 焦点触发 + 3 次失败熔断 + 成功复位）；卸载时清理定时器与监听。
-- [ ] 「未连接（连接异常）」文案 zh/en 进词典与测试。
-- [ ] 纯函数测试 + client 行为测试（fake host：断流 → 3 次失败 → 熔断文案；第 2 次成功 → 恢复）；`npm test` 全绿。
+- [x] A：`buildServiceSnapshot` 按上述规则归类；connected 条目允许无工具明细；failures 语义不变（仅 terminal/blocked）。
+- [x] A：typert.js snapshot result schema 放行「无明细」条目（strict codec 更新 + codec 往返测试）。
+- [x] A：客户端纯函数（`usableServiceNames`/`serviceRows`/`serviceReadOnlyness`）对无明细条目返回「可用但无法判定」；picker 行按现有「没有可用工具」置灰口径渲染（不可勾，除非有 policy）。
+- [x] B：client.js 重拉循环（30s 间隔 + 焦点触发 + 3 次失败熔断 + 成功复位）；卸载时清理定时器与监听。
+- [x] 「未连接（连接异常）」文案 zh/en 进词典与测试。
+- [x] 纯函数测试 + client 行为测试（fake host：断流 → 3 次失败 → 熔断文案；第 2 次成功 → 恢复）；`npm test` 全绿。
 
 ## Comments
 
 - 来源：2026-12-11 grilling，用户三选一裁决 b1（manager 状态兜底，含 b2 告警兜底）与 c1（30s 周期重拉 + 焦点重拉 + 3 次熔断）。
 - 设计依据：现状算法（`buildServiceSnapshot`）只认注册表工具，manager 状态被无视；watch 断流后客户端永久冻结在未连接态（05 第四轮实证）。
 - 实施顺序建议：先 A（宿主半 + 纯函数 + schema），后 B（客户端循环），两段分别全绿后再合验。
+- **根因更正（实施中）**：05 第四轮看到的「未连接」真因是宿主半服务构造抛错（`TypertRemoteService` base 缺 `toJSON` → cordis 远端分派按位置参丢 method，宿主重抛 RPC error），已随 13-A 一并修复（commit 189e17f）；本 ticket 的 A/B 是其上的防御层，不是该故障的修复本体。
+- A 落地口径：manager view 里 connected 但注册表无工具的服务 → `tools: []`（no-detail）；客户端 `serviceReadOnlyness` 判 `undetermined`、`usableServiceNames` 仍计入可用（not-connected 只在完全无连接时出现）；picker 行「未判定」badge + 复用既有置灰。schema（typert.js）本就接受空数组，仅补往返测试与 dispatch 直测。
+- B 落地口径：boot 订阅失败连续 3 次（strike 计数，成功即复位）→ store 置 `{status:'error', fatal:true}`，三行「未连接（连接异常）」；之后 30s 周期重拉 + 设置页 focus/visibilitychange→visible 重拉，任一 snapshot 成功即 heal 并重建订阅。unload 清理 timer/listener。测试：client-interface.test.js 断流→熔断→heal 全链（含 hidden 时焦点重拉 no-op）。
