@@ -86,7 +86,27 @@ export function makePluginCtx({ providers = new Set(['spawn']) } = {}) {
         child[name] = factory();
       }
       child.effect = (fn) => fn();
-      return callback(child);
+      // Inject-guard-faithful child (regression 2026-12-11): the real cordis
+      // inject-child proxy THROWS for any property read outside its own
+      // declared list ("cannot get property … without inject") — it never
+      // resolves through the parent chain. This fake used to be a plain
+      // object whose undeclared reads silently returned undefined, which let
+      // `child.llm ?? null` survive the suite green while the face was dead
+      // on the host. Undeclared child reads must fail loudly HERE too.
+      const granted = new Set([...names, 'effect']);
+      const guarded = new Proxy(child, {
+        get(target, prop) {
+          if (typeof prop !== 'symbol' && !granted.has(prop)) {
+            throw new Error(
+              `cannot get property "${String(prop)}" without inject — this child only grants ` +
+                `${JSON.stringify([...names])}. Read declared services off the child; read the ` +
+                "plugin's own inject services off the module ctx.",
+            );
+          }
+          return Reflect.get(target, prop);
+        },
+      });
+      return callback(guarded);
     },
     emit(name, payload) {
       const handler = state.handlers.get(name);

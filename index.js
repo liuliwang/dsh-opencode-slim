@@ -277,9 +277,12 @@ export function apply(ctx, config) {
   // registry (typert.js), which the typert loader feeds from this package.
   ctx.inject(['mcpManager', 'tools'], (child) => {
     child.effect(() => {
-      // llm is a soft dependency resolved through the context chain; the
-      // vision method fails every provider loudly when it is absent.
-      const service = new OpencodeSlimToolsService(child, 'opencodeSlim', child.mcpManager, child.tools, child.llm ?? null);
+      // llm is a soft dependency: it is declared on the plugin's own inject
+      // list, so it must be read from the plugin context — the inject child
+      // only resolves what its own list declares, and reading an undeclared
+      // service name throws ("cannot get property without inject") instead of
+      // returning undefined, which would kill this whole effect.
+      const service = new OpencodeSlimToolsService(child, 'opencodeSlim', child.mcpManager, child.tools, ctx.llm ?? null);
       return () => service.stop();
     }, 'opencode-slim external-tools face');
   });
