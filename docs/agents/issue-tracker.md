@@ -9,6 +9,7 @@
 - Implementation issues 每个 ticket 一个文件，路径为 `.scratch/<feature-slug>/issues/<NN>-<slug>.md`，从 `01` 开始编号；绝不要写成一个 combined tickets file
 - Triage state 记录为每个 issue file 顶部附近的 `Status:` 行（role 字符串见 `triage-labels.md`）
 - Comments 和 conversation history 追加到文件底部的 `## Comments` heading 下
+- 引用 mockup/设计稿的 ticket：验收框必须点名可验证的视觉维度（控件尺寸、圆角、色值映射、间距）；只写「与设计稿一致」不算 completion criterion
 
 ## 当 skill 说 "publish to the issue tracker" 时
 

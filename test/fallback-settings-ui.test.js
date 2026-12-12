@@ -107,8 +107,8 @@ function configWith(agent, patch) {
 // Explorer is the first agent row; the five rows render in AGENT_IDS order.
 const agentIndex = (agent) => T.AGENT_IDS.indexOf(agent);
 
-// Trigger text is `label ▼`; strip the caret for label comparisons.
-const labelOf = (el) => el.textContent.replace('▼', '').trim();
+// Trigger text is the label; the caret is an SVG glyph, not text.
+const labelOf = (el) => el.textContent.trim();
 
 function modelTrigger(view, agent, dict = zhDict) {
   return getAllByRole(view.container, 'button', { name: dict.modelColumn })[agentIndex(agent)];

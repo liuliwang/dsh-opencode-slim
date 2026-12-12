@@ -4,6 +4,10 @@
 
 Review 与改代码前读 repo 根目录 `CODING_STANDARDS.md`（宿主监听器不抛错、插件服务只经声明域流动）。
 
+### Design tokens
+
+改 `design/` 下设计稿、或把设计还原进插件 UI 前，读 `docs/research/dsh-ui-patterns.md` 的「Theme tokens」节（§5：--dsh-* → --dsw-alias-* 映射与色值规范；UI 色值一律走宿主 alias 变量，禁止裸色值）。
+
 ### Issue tracker
 
 Issues 以本地 markdown 文件形式存放在 `.scratch/<feature-slug>/` 下。See `docs/agents/issue-tracker.md`.
@@ -27,3 +31,7 @@ DSH 宿主源码在安装目录 `app.asar` 内（提取：`node scripts/asar-ext
 ### Host interface facts
 
 动子代理激活/重派等宿主接口逻辑前，先读 `docs/host-subagent-activation.md`（已核实的类型形状、settle 顺序与 signal 语义；版本锚点在文件头，宿主升级后须重新核实）。
+
+### Workspace quirks
+
+本仓库在网盘同步目录内：写文件偶发 EIO（`ReplaceFileW` Win32 32/1175），等待数秒后原样重试即可；这不是沙箱拒绝，不要改写路径或权限。
