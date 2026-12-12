@@ -7,6 +7,12 @@
 // wiring only: debug artifacts stay untracked, and the production sources
 // carry no diag probe wiring — a probe that earned a permanent place gets
 // promoted into a real module and its own test, never smuggled in as diag.
+//
+// Two more mechanical guards followed (retro 2026-12-12, after an absolute
+// personal path shipped in the README install steps): user-facing READMEs
+// stay machine-agnostic (a `<repo>`-style placeholder, never a real path),
+// and the bilingual READMEs carry the same heading structure so one language
+// cannot gain a section the other never hears about.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -35,6 +41,44 @@ test('git index stays free of debug artifacts and credential-shaped files', () =
     hits,
     [],
     'tracked paths must not include artifact/cookie files — stage tracker pages by path, never by directory',
+  );
+});
+
+test('user-facing READMEs stay machine-agnostic', () => {
+  const personal = [
+    // A drive path like C:\repo or D:/repo — but not the "s:/" inside https://
+    // (the letter must start a word) and not a scheme's double slash.
+    /(?<![A-Za-z])[A-Za-z]:[\\/](?!\/)/, // Windows drive letters (C:\repo, d:/repo)
+    /(?<![A-Za-z])\/Users\//, // macOS home directories
+    /(?<![A-Za-z])\/home\//, // Linux home directories
+    /BaiduSyncdisk/i, // this machine's sync root
+  ];
+  const hits = [];
+  for (const name of ['README.md', 'README.en.md']) {
+    const text = readFileSync(path.join(packageRoot, name), 'utf8');
+    for (const marker of personal) {
+      if (marker.test(text)) hits.push(`${name}: ${marker}`);
+    }
+  }
+  assert.deepEqual(
+    hits,
+    [],
+    'README install steps address every machine — write them with a <repo>-style placeholder; real absolute paths live in each reader\'s own setup, never in the doc',
+  );
+});
+
+test('bilingual READMEs keep the same heading structure', () => {
+  const levels = (name) =>
+    readFileSync(path.join(packageRoot, name), 'utf8')
+      .split('\n')
+      .filter((line) => /^#{1,6}\s/.test(line))
+      .map((line) => line.match(/^#+/)[0].length);
+  const zh = levels('README.md');
+  const en = levels('README.en.md');
+  assert.deepEqual(
+    zh,
+    en,
+    'README.md and README.en.md must carry the same sections in the same order — add a section to both languages or to neither',
   );
 });
 

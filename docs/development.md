@@ -13,6 +13,7 @@ npm run check    # 提交门禁：全部 .js 语法检查 + 全量测试
 - `npm run check` 依次执行 `scripts/check-syntax.mjs`（对所有 JS 做语法检查）、`scripts/prepare-test-env.mjs`、`node --test test/`。
 - pre-commit hook 经 `git config core.hooksPath scripts/hooks` 生效，`scripts/hooks/pre-commit` 跑的就是同一道门禁。
 - Registry 备注：开发安装默认 `registry.npmjs.org`；不可达时加 `--registry=https://registry.npmmirror.com` 重跑。
+- 重出示意稿：`node scripts/render-design-shots.mjs [名字前缀…]` 把 `design/*/*.html` 渲染成 `design/*/img/*.png`。脚本自动做两件事——把 `<c-…>` 槽位替换为 `components/<名>.html` 片段（裸开 HTML 槽位是空的：该元素由设计工作台注入），按 `dsh-design` meta 的 `WxH` 定截图尺寸；无头浏览器取 Edge/Chrome 常见安装位，可用 `DSH_RENDER_BROWSER` 覆盖。
 - 测试数量不要写死进文档（会漂移），以 `npm test` 的输出为准。
 
 ## 测试分层地图
@@ -29,7 +30,7 @@ npm run check    # 提交门禁：全部 .js 语法检查 + 全量测试
 - `external-tools-wire.test.js` — 外部工具的 wire/typert face（registry 端点声明与客户端内联端点的一致性）。
 - `import-discipline.test.js` — 宿主半导入纪律：先静态导入 test/helpers/host-module-hook.js，宿主模块一律 `await import()`。
 - `inject-realm.test.js` — inject 声明覆盖扫描 + inject-guard fake（见 CODING_STANDARDS.md 的服务流动规则）。
-- `repo-hygiene.test.js` — git 索引卫生：artifact 与凭据形文件（`tmp-debug/`、`ui-mock/`、`host-diag.log` 等）不入库。
+- `repo-hygiene.test.js` — git 索引卫生：artifact 与凭据形文件（`tmp-debug/`、`ui-mock/`、`host-diag.log` 等）不入库、生产源无 diag 探针；外加文档门禁——README 禁绝对个人路径（`<repo>` 占位符替代）、双语 README 标题结构一致。
 
 ## 客户端半约束
 

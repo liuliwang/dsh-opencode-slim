@@ -4,9 +4,13 @@
 
 Review 与改代码前读 repo 根目录 `CODING_STANDARDS.md`（宿主监听器不抛错、插件服务只经声明域流动）。
 
+### Local dev
+
+本地命令、测试地图、门禁排查 → repo 根目录 `docs/development.md`。
+
 ### Design tokens
 
-改 `design/` 下设计稿、或把设计还原进插件 UI 前，读 `docs/research/dsh-ui-patterns.md` 的「Theme tokens」节（§5：--dsh-* → --dsw-alias-* 映射与色值规范；UI 色值一律走宿主 alias 变量，禁止裸色值）。
+改 `design/` 下设计稿、或把设计还原进插件 UI 前，读 `docs/research/dsh-ui-patterns.md` 的「Theme tokens」节（§5：--dsh-* → --dsw-alias-* 映射与色值规范；UI 色值一律走宿主 alias 变量，禁止裸色值）。重出 `design/` 示意稿截图用 `node scripts/render-design-shots.mjs`（槽位注入 + 无头出图已固化在脚本里，裸开 HTML 槽位是空的，勿手工重探配方）。
 
 ### Issue tracker
 
