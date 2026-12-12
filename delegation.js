@@ -36,23 +36,35 @@
 //     names, and retries on the host's DUPLICATE_AGENT_NAME error code, which
 //     is thrown before any state is reserved — retrying with the next suffix
 //     is safe.
-//   * Model assignment (ticket 07): each specialist's live `model`/`effort`
-//     assignment is read per delegation call and shipped to the spawn spec as
-//     `agentOptions` (DSH `AgentOptions`: {provider, model, reasoningEffort?}):
-//     `inherit` omits the field entirely; 「默认」 effort sends the model only.
-//     Before spawning an assigned route, the same pre-spawn preflight the
-//     built-in subagent tool runs is executed — `llm.resolveCallConfig`
+//   * Model assignment (ticket 07/15): each specialist's live `model`/`effort`
+//     assignment (plus its `fallbackModel`/`fallbackEffort` slot) is read per
+//     delegation call and shipped to the spawn spec as `agentOptions` (DSH
+//     `AgentOptions`: {provider, model, reasoningEffort?}): `inherit` omits
+//     the field entirely; 「默认」 effort sends the model only. Before
+//     spawning an assigned route, the same pre-spawn preflight the built-in
+//     subagent tool runs is executed — `llm.resolveCallConfig`
 //     (@deepseek-ai/dsh-tool-subagent model-selection.ts:173-193 → dsh-llm
 //     index.ts:913), which rejects unregistered providers (NO_ADAPTER),
 //     unknown models (UNKNOWN_MODEL) and unsupported efforts
 //     (UNSUPPORTED_REASONING_EFFORT) before any child exists. A preflight
-//     failure is 「不可用」: the child still spawns on the parent's route and
-//     the tool result carries the reason. Runtime-only model failures are the
-//     host's business: the child settles with stopReason 'error' and the
-//     subagent manager injects a settlement notice into the parent's inbox
+//     failure walks the chain 指派模型 → 备选模型 → 跟随主会话 (ticket 15):
+//     a configured fallback is preflighted with the same helper and the child
+//     spawns on it (with fallbackEffort) when it passes; only when no
+//     configured route survives does the child spawn on the parent's route.
+//     The tool result always names the route actually used and carries the
+//     full reason. Runtime-only model failures (ticket 16): the child still
+//     settles with stopReason 'error' and the subagent manager injects the
+//     settlement notice into the parent's inbox
 //     (@deepseek-ai/dsh-subagent manager.ts:1104-1141,
-//     continuation-messages.ts:106-176) — no retry, no duplicate child, and
-//     this plugin spawns nothing in response.
+//     continuation-messages.ts:106-176) — the plugin never intercepts that.
+//     On top of it the plugin watches the activation's own `result` promise
+//     (the host resolves it only AFTER the settlement notice: the manager's
+//     settle order is notify → lifecycle event → result), and respawns the
+//     specialist ONCE on the fallback route when the child ended in error,
+//     the fallback is configured, and its route preflight passes at respawn
+//     time. The respawned child is never watched again, so a second runtime
+//     failure stays terminal; a cancelled delegation (signal aborted) is not
+//     resurrected either.
 //   * The assignment is never checked against the 「子代理委派」 page's model
 //     whitelist: that Session policy gates only explicit per-call selection
 //     (model-selection.ts:100-128 `requestedAgentOptions`); configured values
@@ -128,10 +140,11 @@ export function enabledSpecialists(config) {
 /**
  * Read the live model assignment of one specialist from the volatile config
  * (fresh on every call, so a settings change applies to the next delegation).
- * Returns the normalized assignment ({enabled, model, effort, externalTools})
- * or undefined when the active scheme has no entry for the code — note that
- * normalizeAssignment coerces a malformed model ref back to 'inherit', so a
- * hand-edited scheme can never leak a broken route into the spawn spec.
+ * Returns the normalized assignment ({enabled, model, effort, fallbackModel,
+ * fallbackEffort, externalTools}) or undefined when the active scheme has no
+ * entry for the code — note that normalizeAssignment coerces a malformed model
+ * ref back to 'inherit', so a hand-edited scheme can never leak a broken route
+ * into the spawn spec.
  */
 export function specialistAssignment(config, code) {
   const scheme = liveActiveScheme(config);
@@ -156,12 +169,33 @@ export function assignmentAgentOptions(assignment) {
 }
 
 /**
- * Human-facing description of the route a delegation runs on, for the tool
- * result's `model` field: 「跟随主会话」 or `provider/model` with an effort
- * suffix when one was assigned.
+ * Map one assignment's fallback slot onto the same spawn `agentOptions` shape
+ * (ticket 15). 'inherit'/missing → undefined (no fallback configured); a
+ * concrete fallbackModel → {provider, model} with fallbackEffort semantics
+ * identical to assignmentAgentOptions. The slot is inactive whenever the
+ * primary model is 'inherit' — the chain 指派模型 → 备选模型 → 跟随主会话
+ * only ever starts from an assigned route (spec D: 跟随主会话 has nothing to
+ * fall back from, and the fallback fields are locked in the UI for it).
  */
-function describeAssignmentRoute(assignment) {
-  const options = assignmentAgentOptions(assignment);
+export function assignmentFallbackOptions(assignment) {
+  if (assignment?.model === undefined || assignment.model === 'inherit') return undefined;
+  const fallback = assignment?.fallbackModel;
+  if (fallback === undefined || fallback === 'inherit') return undefined;
+  return {
+    provider: fallback.provider,
+    model: fallback.model,
+    ...(assignment.fallbackEffort === 'default' || !assignment.fallbackEffort
+      ? {}
+      : { reasoningEffort: assignment.fallbackEffort }),
+  };
+}
+
+/**
+ * Human-facing description of one resolved spawn-options route, for the tool
+ * result's `model` field and the fallback notes: 「跟随主会话」 or
+ * `provider/model` with an effort suffix when one was assigned.
+ */
+function describeSpawnRoute(options) {
   if (options === undefined) return '跟随主会话';
   const base = `${options.provider}/${options.model}`;
   return options.reasoningEffort === undefined ? base : `${base} (effort ${options.reasoningEffort})`;
@@ -201,6 +235,51 @@ export async function preflightChildRoute(llm, parentOptions, requested, signal)
     { provider, model, ...(reasoningEffort === undefined ? {} : { reasoningEffort }) },
     signal,
   );
+}
+
+/**
+ * Preflight one route and collapse the outcome: null when the route is
+ * usable, otherwise its one-line failure reason (describeRouteFailure).
+ * Keeps the ticket-15 chain linear — each tier asks this, and the caller
+ * only decides where the child actually spawns.
+ */
+async function routeFailureReason(llm, parentOptions, requested, signal) {
+  try {
+    await preflightChildRoute(llm, parentOptions, requested, signal);
+    return null;
+  } catch (error) {
+    return describeRouteFailure(error);
+  }
+}
+
+/**
+ * The shape shared by the two route preflights (ticket 07 primary chain,
+ * ticket 16 respawn): without the host `llm` service nothing can be
+ * preflighted, and that unavailability counts as 「不可用」 for the route —
+ * a one-line guard that used to be duplicated at both call sites (ticket 18).
+ */
+function routeFallbackReason(llm, parentOptions, requested, signal) {
+  return llm === undefined
+    ? '路由预检不可用：llm 服务缺失'
+    : routeFailureReason(llm, parentOptions, requested, signal);
+}
+
+/**
+ * The three tier-note variants of the ticket-15 chain (fallback route taken;
+ * fallback configured but also unusable; no fallback slot) share one head and
+ * one tail — this builds them so the copy lives in exactly one place
+ * (ticket 18). The output is byte-identical to the previous inline templates.
+ */
+function buildFallbackNote({ primaryText, primaryReason, fallbackText, fallbackReason, visionCaveat }) {
+  const head = `分配的模型 ${primaryText} 现在用不了（${primaryReason}），`;
+  const tail = `${visionCaveat}。Results arrive later as a completion notice from the child.`;
+  if (fallbackText === undefined) {
+    return `${head}已改用主会话的模型${tail}`;
+  }
+  if (fallbackReason === undefined) {
+    return `${head}已改用备选模型 ${fallbackText}${tail}`;
+  }
+  return `${head}备选模型 ${fallbackText} 也不可用（${fallbackReason}），已改用主会话的模型${tail}`;
 }
 
 /**
@@ -309,15 +388,116 @@ async function spawnSpecialist({ delegation, parent, subagents, signal, speciali
 }
 
 /**
+ * The one-sentence caveat appended to a respawned child's task (ticket 16,
+ * spec D): the failed attempt may have left half-done changes behind, so the
+ * fresh child must re-check the current state before continuing.
+ */
+const RESPAWN_NOTE = '上次尝试运行中失败，可能有半成品改动，先检查现状再继续。';
+
+/**
+ * Ticket 16: watch one plugin-initiated delegation's terminal result and
+ * respawn the specialist ONCE on its fallback route when the child settles
+ * with stopReason 'error'.
+ *
+ * Seam (verified against the extracted host sources, node_modules/.dsh-host
+ * @deepseek-ai/dsh-subagent): `startActivation` returns a `SubagentActivation`
+ * whose `result` is a promise of the settle outcome (types.ts:49-66;
+ * stopReason ∈ 'completed'|'aborted'|'error'|'max-tokens'|'refusal',
+ * types.ts:241-255). The manager resolves it LAST in its settle path
+ * (notifySettlement → lifecycle event → result resolve, manager.ts:1104-1141),
+ * so when this watcher fires the host has already delivered the error notice
+ * to the parent — the plugin adds the respawn on top and never intercepts or
+ * swallows the notice. A `subagent/end` listener is deliberately NOT used:
+ * the promise needs no new event wiring and cannot double-fire.
+ *
+ * The three no-respawn boundaries (ticket 16 acceptance): the fallback slot
+ * is unconfigured (`assignmentFallbackOptions` undefined — also covers an
+ * 'inherit' primary, whose chain never starts); the fallback route preflight
+ * fails at respawn time (`routeFailureReason`, re-run fresh so a
+ * since-recovered route can still take the retry; a missing llm service
+ * counts as failed, same as the ticket-15 chain); or the respawned child
+ * fails again — the respawn spawn gets NO watcher of its own, so at most one
+ * respawn happens per delegation. An aborted parent signal (user cancelled
+ * the delegation) never resurrects a child either.
+ *
+ * The respawn walks the exact same assembly path as a normal delegation:
+ * `reserveChild` + `spawnSpecialist`, so the child picks up the role prompt
+ * section, the read-only allow mask from the assignment's `externalTools`,
+ * the leaf deny mask, the same label/first-line rule, and the name-collision
+ * suffix (the failed child's name is already in the ledger, so the respawn
+ * lands on `code-2`). The task is the original text plus RESPAWN_NOTE.
+ *
+ * Everything degrades: this runs detached from `execute` (which already
+ * returned its receipt), so any failure is swallowed — never an unhandled
+ * rejection, and the host's own settlement flow is untouched. Swallowed
+ * failures still reach the injected `logger` (ticket 18): a dropped respawn
+ * or a rejected `result` is observable, not silent. Without a `result`
+ * promise (minimal fake hosts) this is a no-op.
+ *
+ * The respawn reuses the caller's `spawnArgs` delegation-context object (the
+ * parent/subagents/signal/specialist/task/cwd clump stated once in `execute`)
+ * and overrides only childId, agentOptions and task.
+ */
+function armRuntimeRespawn({ config, getLlm, logger, started, spawnArgs }) {
+  const { delegation, signal, specialist, task } = spawnArgs;
+  const settle = started?.result;
+  if (typeof settle?.then !== 'function') return;
+  void settle
+    .then(async (result) => {
+      try {
+        if (result?.stopReason !== 'error') return;
+        if (signal?.aborted === true) return;
+        // Fresh assignment read: a settings change between the spawn and the
+        // settle applies here, exactly like the per-call reads of ticket 07.
+        const assignment = specialistAssignment(config, specialist.code);
+        const fallbackOptions = assignmentFallbackOptions(assignment);
+        if (fallbackOptions === undefined) return; // boundary: no fallback configured
+        const llm = typeof getLlm === 'function' ? getLlm() : undefined;
+        const fallbackReason = await routeFallbackReason(
+          llm,
+          parentRouteOf(spawnArgs.parent),
+          fallbackOptions,
+          signal,
+        );
+        if (fallbackReason !== null) return; // boundary: fallback route unusable now
+        const respawnId = `slim-${randomUUID()}`;
+        delegation.reserveChild(respawnId, specialist.code, assignment?.externalTools);
+        try {
+          await spawnSpecialist({
+            ...spawnArgs,
+            childId: respawnId,
+            agentOptions: fallbackOptions,
+            task: `${task}\n${RESPAWN_NOTE}`,
+          });
+        } finally {
+          delegation.releaseChild(respawnId);
+        }
+      } catch (error) {
+        // Degraded but not silent (ticket 18): the parent still got the
+        // host's own error notice; this line only makes the dropped respawn
+        // visible.
+        logger?.warn?.(`slim_delegate: runtime respawn dropped: ${error?.message ?? error}`);
+      }
+    })
+    .catch((error) => {
+      // The activation result rejects when capture fails; nothing to respawn
+      // on. Logged for observability, still never an unhandled rejection.
+      logger?.warn?.(
+        `slim_delegate: activation result rejected before respawn could observe it: ${error?.message ?? error}`,
+      );
+    });
+}
+
+/**
  * Build the `slim_delegate` tool definition. The `agent` enum reflects the
  * enabled specialists at attach time; `execute` re-reads the live config so a
  * specialist disabled mid-session is rejected with an actionable message.
  *
  * `getLlm` (ticket 07) resolves the host `llm` service at execute time for the
- * route preflight; when absent the preflight cannot run and an assigned model
- * falls back to the parent's route with a note (same disposition as a failed
- * preflight — the built-in tool throws instead, but for this tool the ticket
- * mandates spawn-anyway semantics for every precheck failure source).
+ * route preflights; when absent no route can be preflighted and an assigned
+ * model falls back to the parent's route with a note (same disposition as a
+ * failed preflight — the built-in tool throws instead, but for this tool the
+ * ticket mandates spawn-anyway semantics for every precheck failure source).
  *
  * With two or more specialists the `agent` parameter is a `oneOf` of const
  * branches (the tool-schema DSL allows descriptions beside `oneOf` but not
@@ -325,7 +505,7 @@ async function spawnSpecialist({ delegation, parent, subagents, signal, speciali
  * value its own description. A single enabled specialist compiles to a flat
  * one-entry `enum` carrying the duty in the property description.
  */
-export function createDelegateTool({ config, delegation, liveNow, getLlm, subagents }) {
+export function createDelegateTool({ config, delegation, liveNow, getLlm, subagents, logger }) {
   const enabled = enabledSpecialists(config);
   const agentProperty =
     enabled.length === 1
@@ -408,65 +588,91 @@ export function createDelegateTool({ config, delegation, liveNow, getLlm, subage
       }
       const specialist = SPECIALISTS[args.agent];
 
-      // Ticket 07: read the assignment fresh (per-call, so a settings change
-      // applies to the very next delegation) and resolve the spawn route.
+      // Ticket 07/15: read the assignment fresh (per-call, so a settings
+      // change applies to the very next delegation) and resolve the spawn
+      // route through the chain 指派模型 → 备选模型 → 跟随主会话: the
+      // primary route preflights exactly as ticket 07; when it is unusable
+      // and a fallback is configured, the fallback route preflights with the
+      // same helper; only when neither route survives does the child follow
+      // the parent's model.
       const assignment = specialistAssignment(config, args.agent);
-      let agentOptions = assignmentAgentOptions(assignment);
-      let modelText = describeAssignmentRoute(assignment);
+      const primaryOptions = assignmentAgentOptions(assignment);
+      const fallbackOptions = assignmentFallbackOptions(assignment);
+      let agentOptions = primaryOptions;
+      let modelText = describeSpawnRoute(primaryOptions);
       let note = 'Results arrive later as a completion notice from the child.';
-      // Ticket 10: when the observer's assignment falls back to the parent's
-      // route, the child may lose image input (the parent's model might not
-      // accept images either) — tell the parent up front instead of letting a
-      // read_image call fail inside the child. Other specialists never get
-      // the caveat: their duties don't involve reading images.
+      // Ticket 10: when the observer's assignment does not survive the chain
+      // onto its assigned route, the child may lose image input (neither the
+      // fallback nor the parent's model might accept images) — tell the
+      // parent up front instead of letting a read_image call fail inside the
+      // child. Other specialists never get the caveat: their duties don't
+      // involve reading images.
       const visionCaveat =
         args.agent === 'observer'
           ? '；且 child 需要读图时可能同样读不了（read_image 需要视觉模型），请考虑直接派给主会话或改派给 vision-capable 的模型。'
           : '';
-      if (agentOptions !== undefined) {
-        // Pre-spawn route preflight, same source of truth as the built-in
+      if (primaryOptions !== undefined) {
+        // Pre-spawn route preflights, same source of truth as the built-in
         // subagent tool. Any failure — llm service missing, resolveCallConfig
-        // rejecting the provider/model/effort — means 「不可用」: spawn anyway
-        // on the parent's route and carry the reason in the result. (Catalog
-        // membership is advisory in DSH, so only provider/model/effort
-        // resolution failures surface here; a model that fails only at
-        // runtime reaches the parent as the host's settlement notice with
-        // stopReason 'error' — dsh-subagent manager.ts:1104-1141 — and this
-        // tool neither retries nor spawns a replacement child.)
+        // rejecting the provider/model/effort — means 「不可用」 and walks one
+        // step down the chain. (Catalog membership is advisory in DSH, so
+        // only provider/model/effort resolution failures surface here; a
+        // model that fails only at runtime reaches the parent as the host's
+        // settlement notice with stopReason 'error' — dsh-subagent
+        // manager.ts:1104-1141 — and the armRuntimeRespawn watcher armed
+        // below adds one fallback respawn on top; the notice itself is never
+        // intercepted.)
+        const parentOptions = parentRouteOf(exec.agent);
         const llm = typeof getLlm === 'function' ? getLlm() : undefined;
-        if (llm === undefined) {
-          agentOptions = undefined;
-          modelText = '跟随主会话';
-          note =
-            `分配的模型 ${describeAssignmentRoute(assignment)} 现在用不了（路由预检不可用：llm 服务缺失），` +
-            `已改用主会话的模型${visionCaveat}。Results arrive later as a completion notice from the child.`;
-        } else {
-          try {
-            await preflightChildRoute(llm, parentRouteOf(exec.agent), agentOptions, exec.signal);
-          } catch (error) {
+        const primaryReason = await routeFallbackReason(llm, parentOptions, primaryOptions, exec.signal);
+        if (primaryReason !== null) {
+          const primaryText = describeSpawnRoute(primaryOptions);
+          if (fallbackOptions !== undefined && llm !== undefined) {
+            const fallbackText = describeSpawnRoute(fallbackOptions);
+            const fallbackReason = await routeFallbackReason(llm, parentOptions, fallbackOptions, exec.signal);
+            if (fallbackReason === null) {
+              // Tier 2: spawn on the configured fallback route.
+              agentOptions = fallbackOptions;
+              modelText = fallbackText;
+              note = buildFallbackNote({ primaryText, primaryReason, fallbackText, visionCaveat });
+            } else {
+              // Tier 3 with a fallback slot: configured but also unusable —
+              // follow the parent's model and carry the full chain reason.
+              agentOptions = undefined;
+              modelText = '跟随主会话';
+              note = buildFallbackNote({ primaryText, primaryReason, fallbackText, fallbackReason, visionCaveat });
+            }
+          } else {
+            // Tier 3 without a fallback slot (or with no llm service left to
+            // preflight it): follow the parent's model, primary reason only.
             agentOptions = undefined;
             modelText = '跟随主会话';
-            note =
-              `分配的模型 ${describeAssignmentRoute(assignment)} 现在用不了（${describeRouteFailure(error)}），` +
-              `已改用主会话的模型${visionCaveat}。Results arrive later as a completion notice from the child.`;
+            note = buildFallbackNote({ primaryText, primaryReason, visionCaveat });
           }
         }
       }
 
       const childId = `slim-${randomUUID()}`;
       delegation.reserveChild(childId, specialist.code, assignment?.externalTools);
+      // The shared spawn context (ticket 18): one object feeds both the
+      // original spawn and the ticket-16 respawn watcher, so the parent/
+      // subagents/signal/specialist/task/cwd clump is stated once.
+      const spawnArgs = {
+        delegation,
+        parent: exec.agent,
+        subagents,
+        signal: exec.signal,
+        specialist,
+        task: args.task,
+        cwd: args.cwd,
+      };
       try {
-        const started = await spawnSpecialist({
-          delegation,
-          parent: exec.agent,
-          subagents,
-          signal: exec.signal,
-          specialist,
-          task: args.task,
-          cwd: args.cwd,
-          childId,
-          agentOptions,
-        });
+        const started = await spawnSpecialist({ ...spawnArgs, childId, agentOptions });
+        // Ticket 16: arm the one-shot runtime-respawn watcher. The receipt
+        // below still returns immediately; the watcher fires only if the
+        // child later settles with stopReason 'error', and never on the
+        // respawned child itself.
+        armRuntimeRespawn({ config, getLlm, logger, started, spawnArgs });
         return {
           agent: specialist.code,
           subagent: started.name,
@@ -502,7 +708,7 @@ export function createDelegateTool({ config, delegation, liveNow, getLlm, subage
  * surface from its ledger.
  */
 function attachParentSurface(agent, config, delegation, subagents, liveNow, getLlm, onGone) {
-  const tool = createDelegateTool({ config, delegation, liveNow, getLlm, subagents });
+  const tool = createDelegateTool({ config, delegation, liveNow, getLlm, subagents, logger: agent.ctx.logger });
   // Sections register through the agent scope's own SystemPrompt service
   // (scoped registration; the service resolves orders centrally).
   const systemPrompt = agent.ctx.systemPrompt;

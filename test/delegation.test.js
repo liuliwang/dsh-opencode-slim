@@ -107,11 +107,18 @@ function makeAgent({ id = 'agent-main', parentless = true, providers = new Set([
  * wiring captured at attach time comes back separately as `registry`; any code
  * path that re-reads parent.ctx fails right here instead of only on the host.
  * `startActivation` emulates the host's sibling-name reservation: a name
- * already used by this parent rejects with DUPLICATE_AGENT_NAME.
+ * already used by this parent rejects with DUPLICATE_AGENT_NAME. Each spawn
+ * also returns a `SubagentActivation.result` promise (ticket 16 seam,
+ * dsh-subagent types.ts:49-66) that the test settles via the parallel
+ * `results` array — `results[i].resolve({ stopReason: 'error' })` emulates a
+ * runtime-failed child (the host resolves it only after the settlement
+ * notice, which these tests need not emulate: the plugin never reads the
+ * notice, only the result).
  */
 function makeParent() {
   const used = new Set();
   const specs = [];
+  const results = [];
   const registry = {
     async startActivation(spec) {
       specs.push(spec);
@@ -121,7 +128,9 @@ function makeParent() {
         });
       }
       used.add(spec.name);
-      return { childId: spec.childId, name: spec.name };
+      const settle = Promise.withResolvers();
+      results.push(settle);
+      return { childId: spec.childId, name: spec.name, result: settle.promise };
     },
   };
   const agent = {
@@ -133,7 +142,7 @@ function makeParent() {
       },
     },
   };
-  return { agent, specs, registry };
+  return { agent, specs, results, registry };
 }
 
 /** Standalone delegation bookkeeping for tool-level tests. */
@@ -818,7 +827,8 @@ test('ticket 07: no retry surface — runtime model failures stay on the host se
   // after a passing preflight) the host injects a settlement notice into the
   // parent's inbox (@deepseek-ai/dsh-subagent manager.ts:1104-1141 →
   // continuation-messages.ts:106-176). This plugin registers no settlement
-  // listener, so it can neither retry nor spawn a duplicate child.
+  // EVENT listener — ticket 16's one-shot respawn keys off the activation's
+  // own `result` promise instead, so the wiring adds no handler for it.
   const { ctx, state } = makePluginCtx();
   wireDelegation(ctx, configStub());
   assert.deepEqual(
@@ -871,4 +881,274 @@ test('ticket 10: the routing text tells the parent to hand observer concrete ima
   // Non-image duty lines stay untouched.
   const plain = buildRoutingText([{ code: 'explorer', readOnly: true, duty: '找问题' }]);
   assert.equal(plain.includes('read_image'), false);
+});
+
+// ---------------------------------------------------------------------------
+// Ticket 15: fallback model slot — the chain 指派模型 → 备选模型 → 跟随主会话
+
+/** LLM fake that rejects preflights for the listed providers with a stable code. */
+function makeSelectiveLlm(rejectProviders) {
+  const calls = [];
+  return {
+    calls,
+    resolveCallConfig: async (config) => {
+      calls.push(config);
+      if (rejectProviders.includes(config.provider)) {
+        throw Object.assign(new Error(`no adapter registered for provider "${config.provider}"`), { code: 'NO_ADAPTER' });
+      }
+      return config;
+    },
+  };
+}
+
+/** An assignment with both slots filled explicitly (defaults = no fallback). */
+const assignFb = (model, effort = 'default', fallbackModel = 'inherit', fallbackEffort = 'default') =>
+  ({ enabled: true, model, effort, fallbackModel, fallbackEffort, externalTools: 'all' });
+
+test('ticket 15: a failed assigned route spawns on the configured fallback, effort included', async () => {
+  const { agent, specs, registry } = makeParent();
+  const llm = makeSelectiveLlm(['gone']);
+  const { config, specialists } = assignmentStub();
+  specialists.explorer = assignFb({ provider: 'gone', model: 'x' }, 'high', { provider: 'pi-ai', model: 'fb-model' }, 'mid');
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
+  const result = await tool.execute({ agent: 'explorer', task: 't' }, { agent });
+  // Two preflights: the assigned route, then the fallback — same helper both times.
+  assert.deepEqual(llm.calls, [
+    { provider: 'gone', model: 'x', reasoningEffort: 'high' },
+    { provider: 'pi-ai', model: 'fb-model', reasoningEffort: 'mid' },
+  ], 'the fallback preflight carries fallbackEffort');
+  assert.deepEqual(specs[0].agentOptions, { provider: 'pi-ai', model: 'fb-model', reasoningEffort: 'mid' });
+  assert.equal(result.model, 'pi-ai/fb-model (effort mid)', 'the result names the fallback actually used');
+  assert.ok(result.note.includes('分配的模型 gone/x (effort high) 现在用不了'), 'the note leads with the assigned route and its failure');
+  assert.ok(result.note.includes('NO_ADAPTER'), 'the stable error code carries the reason');
+  assert.ok(result.note.includes('已改用备选模型 pi-ai/fb-model (effort mid)'), 'the note names the fallback route');
+  assert.equal(result.note.includes('已改用主会话的模型'), false, 'the parent route was not used');
+  assert.ok(result.note.includes('Results arrive later'), 'the arrival convention stays in the note');
+});
+
+test('ticket 15: 默认 fallbackEffort sends the fallback model only', async () => {
+  const { agent, specs, registry } = makeParent();
+  const llm = makeSelectiveLlm(['gone']);
+  const { config, specialists } = assignmentStub();
+  specialists.explorer = assignFb({ provider: 'gone', model: 'x' }, 'default', { provider: 'pi-ai', model: 'fb-model' }, 'default');
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
+  const result = await tool.execute({ agent: 'explorer', task: 't' }, { agent });
+  assert.deepEqual(specs[0].agentOptions, { provider: 'pi-ai', model: 'fb-model' });
+  assert.equal('reasoningEffort' in specs[0].agentOptions, false);
+  assert.equal(result.model, 'pi-ai/fb-model');
+});
+
+test('ticket 15: an unusable fallback follows the parent route and carries the full chain reason', async () => {
+  const { agent, specs, registry } = makeParent();
+  const llm = makeSelectiveLlm(['gone', 'also-gone']);
+  const { config, specialists } = assignmentStub();
+  specialists.explorer = assignFb({ provider: 'gone', model: 'x' }, 'default', { provider: 'also-gone', model: 'y' }, 'default');
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
+  const result = await tool.execute({ agent: 'explorer', task: 't' }, { agent });
+  assert.equal(llm.calls.length, 2, 'both tiers preflighted, nothing more');
+  assert.equal(specs.length, 1, 'the child still spawns');
+  assert.equal('agentOptions' in specs[0], false, 'no route survived: the parent route');
+  assert.equal(result.model, '跟随主会话');
+  assert.ok(result.note.includes('分配的模型 gone/x 现在用不了'), 'the assigned route and reason lead');
+  assert.ok(result.note.includes('NO_ADAPTER'), 'the assigned route reason leads');
+  assert.ok(result.note.includes('备选模型 also-gone/y 也不可用'), 'the fallback route and its own failure follow');
+  assert.ok(result.note.includes('已改用主会话的模型'));
+  assert.equal(result.note.includes('视觉'), false, 'no vision caveat outside observer');
+});
+
+test('ticket 15: an unconfigured fallback keeps the ticket-07 behavior', async () => {
+  const { agent, specs, registry } = makeParent();
+  const llm = makeSelectiveLlm(['gone']);
+  const { config, specialists } = assignmentStub();
+  specialists.explorer = assignFb({ provider: 'gone', model: 'x' }, 'default', 'inherit', 'default');
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
+  const result = await tool.execute({ agent: 'explorer', task: 't' }, { agent });
+  assert.equal(llm.calls.length, 1, 'only the assigned route preflights');
+  assert.equal('agentOptions' in specs[0], false);
+  assert.equal(result.model, '跟随主会话');
+  assert.ok(result.note.includes('已改用主会话的模型'));
+});
+
+test('ticket 15: an inherit primary assignment never reads the fallback fields', async () => {
+  const { agent, specs, registry } = makeParent();
+  const llm = makeSelectiveLlm(['gone']);
+  const { config, specialists } = assignmentStub();
+  // A hand-edited scheme could carry a fallback behind an inherit model; the
+  // chain ignores it entirely — no preflight, the plain default receipt.
+  specialists.fixer = assignFb('inherit', 'default', { provider: 'gone', model: 'x' }, 'mid');
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
+  const result = await tool.execute({ agent: 'fixer', task: 't' }, { agent });
+  assert.equal('agentOptions' in specs[0], false);
+  assert.equal(result.model, '跟随主会话');
+  assert.equal(result.note, 'Results arrive later as a completion notice from the child.');
+  assert.equal(llm.calls.length, 0, 'nothing preflights on an inherit primary');
+});
+
+test('ticket 15: the observer fallback-spawn note keeps the vision caveat', async () => {
+  const { agent, registry } = makeParent();
+  const llm = makeSelectiveLlm(['gone']);
+  const { config, specialists } = assignmentStub();
+  specialists.observer = assignFb({ provider: 'gone', model: 'v1' }, 'default', { provider: 'pi-ai', model: 'v2' }, 'default');
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
+  const result = await tool.execute({ agent: 'observer', task: 'look' }, { agent });
+  assert.equal(result.model, 'pi-ai/v2');
+  assert.ok(result.note.includes('视觉'), 'the observer caveat rides on the fallback route too');
+  assert.ok(result.note.includes('read_image'), 'the caveat names the affected tool');
+});
+
+// ---------------------------------------------------------------------------
+// Ticket 16: runtime failure → one respawn on the fallback route
+
+/**
+ * Wait for a detached respawn watcher to reach an observable state. The
+ * watcher chain is microtask-only against these fakes (the llm stubs settle
+ * immediately), so a small poll loop is deterministic enough for layer A;
+ * the deadline keeps a broken watcher from hanging the run.
+ */
+async function waitFor(cond, what, deadlineMs = 250) {
+  const deadline = Date.now() + deadlineMs;
+  while (cond() !== true) {
+    if (Date.now() > deadline) throw new Error(`respawn watcher never reached: ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
+}
+
+/** Brief fixed pause for the negative boundaries (nothing must spawn). */
+const pause = (ms = 25) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test('ticket 16: an error settle respawns once on the fallback route, suffixed name and caveat task', async () => {
+  const { agent, specs, results, registry } = makeParent();
+  const llm = makeLlm();
+  const { config, specialists } = assignmentStub();
+  specialists.explorer = assignFb({ provider: 'pi-ai', model: 'main-m' }, 'high', { provider: 'acme', model: 'fb-m' }, 'mid');
+  const delegation = stubDelegation();
+  const tool = createDelegateTool({ config, delegation, liveNow: () => true, getLlm: () => llm, subagents: registry });
+  const task = 'survey the runtime';
+  await tool.execute({ agent: 'explorer', task }, { agent });
+  assert.equal(specs.length, 1);
+  assert.deepEqual(specs[0].agentOptions, { provider: 'pi-ai', model: 'main-m', reasoningEffort: 'high' });
+
+  // The child ends in error at runtime (its route preflight had passed).
+  results[0].resolve({ stopReason: 'error' });
+  await waitFor(() => specs.length === 2, 'the respawn spawn');
+
+  // The respawn runs on the fallback route with fallbackEffort.
+  assert.deepEqual(specs[1].agentOptions, { provider: 'acme', model: 'fb-m', reasoningEffort: 'mid' });
+  // Name: the existing collision rule suffixes against the name ledger.
+  assert.equal(specs[1].name, 'explorer-2');
+  // Task: the original text plus the pinned「先检查现状」line.
+  assert.equal(
+    specs[1].prompt[0].text,
+    `${task}\n上次尝试运行中失败，可能有半成品改动，先检查现状再继续。`,
+  );
+  // The respawn preflighted the fallback route before spawning it.
+  assert.deepEqual(llm.calls[1], { provider: 'acme', model: 'fb-m', reasoningEffort: 'mid' });
+  // Same assembly path as a normal delegation: the respawn child went
+  // through reserveChild (role prompt + tool masks seam) and both
+  // reservations are released once spawned.
+  assert.equal(delegation.pending.size, 0, 'no reservation leaks');
+  assert.deepEqual([...delegation.takenNames('main-1')], ['explorer', 'explorer-2']);
+});
+
+test('ticket 16: no respawn when the fallback slot is unconfigured', async () => {
+  const { agent, specs, results, registry } = makeParent();
+  const llm = makeLlm();
+  const { config, specialists } = assignmentStub();
+  specialists.explorer = assignFb({ provider: 'pi-ai', model: 'm' }, 'default', 'inherit', 'default');
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
+  await tool.execute({ agent: 'explorer', task: 't' }, { agent });
+  results[0].resolve({ stopReason: 'error' });
+  await pause();
+  assert.equal(specs.length, 1, 'no fallback configured: the error stays terminal');
+  assert.equal(llm.calls.length, 1, 'no respawn-time preflight either');
+});
+
+test('ticket 16: no respawn when the fallback route preflight fails at respawn time', async () => {
+  const { agent, specs, results, registry } = makeParent();
+  const llm = makeSelectiveLlm(['acme']); // the primary passes, the fallback provider is unregistered
+  const { config, specialists } = assignmentStub();
+  specialists.explorer = assignFb({ provider: 'pi-ai', model: 'm' }, 'default', { provider: 'acme', model: 'fb' }, 'default');
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
+  await tool.execute({ agent: 'explorer', task: 't' }, { agent });
+  assert.equal(specs.length, 1);
+  results[0].resolve({ stopReason: 'error' });
+  // The watcher runs the fallback preflight before giving up — wait for
+  // that observable step, then confirm nothing spawned behind it.
+  await waitFor(() => llm.calls.length === 2, 'the respawn-time fallback preflight');
+  await pause();
+  assert.equal(specs.length, 1, 'failed fallback preflight: no respawn');
+});
+
+test('ticket 16: the respawned child failing again stays terminal (at most one respawn)', async () => {
+  const { agent, specs, results, registry } = makeParent();
+  const llm = makeLlm();
+  const { config, specialists } = assignmentStub();
+  specialists.observer = assignFb({ provider: 'pi-ai', model: 'v1' }, 'default', { provider: 'acme', model: 'v2' }, 'default');
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
+  await tool.execute({ agent: 'observer', task: 't' }, { agent });
+  results[0].resolve({ stopReason: 'error' });
+  await waitFor(() => specs.length === 2, 'the one respawn');
+  // The respawned child fails the same way: it was never armed with a
+  // watcher, so nothing reacts this time.
+  results[1].resolve({ stopReason: 'error' });
+  await pause();
+  assert.equal(specs.length, 2, 'no third spawn');
+  assert.equal(llm.calls.length, 2, 'no further preflight: primary + the one respawn fallback');
+});
+
+test('ticket 16: a completed settle never respawns', async () => {
+  const { agent, specs, results, registry } = makeParent();
+  const llm = makeLlm();
+  const { config, specialists } = assignmentStub();
+  specialists.fixer = assignFb({ provider: 'pi-ai', model: 'm' }, 'default', { provider: 'acme', model: 'fb' }, 'default');
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
+  await tool.execute({ agent: 'fixer', task: 't' }, { agent });
+  results[0].resolve({ stopReason: 'completed' });
+  await pause();
+  assert.equal(specs.length, 1, 'a normal completion needs no replacement');
+  assert.equal(llm.calls.length, 1);
+});
+
+// ---------------------------------------------------------------------------
+// Ticket 18: the watcher's degraded paths reach the injected logger
+
+test('ticket 18: a dropped respawn is logged through the injected logger', async () => {
+  const { agent, specs, results, registry } = makeParent();
+  const llm = makeLlm();
+  const { config, specialists } = assignmentStub();
+  specialists.explorer = assignFb({ provider: 'pi-ai', model: 'm' }, 'default', { provider: 'acme', model: 'fb' }, 'default');
+  const logs = [];
+  const logger = { warn: (line) => logs.push(line) };
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry, logger });
+  await tool.execute({ agent: 'explorer', task: 't' }, { agent });
+  assert.equal(specs.length, 1);
+  // The respawn spawn itself fails: the watcher must surface the drop
+  // through the injected logger instead of vanishing silently, and it must
+  // never become an unhandled rejection.
+  registry.startActivation = async () => {
+    throw new Error('spawn exploded at respawn time');
+  };
+  results[0].resolve({ stopReason: 'error' });
+  await waitFor(() => logs.length >= 1, 'the respawn-drop log line');
+  assert.equal(specs.length, 1, 'the failed respawn stays failed');
+  assert.match(logs[0], /spawn exploded at respawn time/, 'the log carries the underlying error');
+  await pause();
+  assert.equal(logs.length, 1, 'no duplicate log lines');
+});
+
+test('ticket 18: a rejected activation result is logged, still no unhandled rejection', async () => {
+  const { agent, specs, results, registry } = makeParent();
+  const llm = makeLlm();
+  const { config, specialists } = assignmentStub();
+  specialists.explorer = assignFb({ provider: 'pi-ai', model: 'm' }, 'default', { provider: 'acme', model: 'fb' }, 'default');
+  const logs = [];
+  const logger = { warn: (line) => logs.push(line) };
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry, logger });
+  await tool.execute({ agent: 'explorer', task: 't' }, { agent });
+  results[0].reject(new Error('capture failed before settle'));
+  await waitFor(() => logs.length >= 1, 'the result-rejection log line');
+  assert.match(logs[0], /capture failed before settle/, 'the log carries the rejection reason');
+  await pause();
+  assert.equal(specs.length, 1, 'nothing respawned on a rejected result');
+  assert.equal(logs.length, 1, 'no duplicate log lines');
 });
