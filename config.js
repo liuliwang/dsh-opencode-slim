@@ -290,6 +290,34 @@ export function applyAction(config, action) {
     if (normalizeAssignment(scheme.specialists[action.agent]).model === 'inherit') return null;
     return withSpecialistField(next, action.agent, 'effort', action.effort);
   }
+  if (action.type === 'selectFallbackModel') {
+    if (!AGENT_IDS.includes(action.agent)) return null;
+    const model = action.model;
+    if (model !== 'inherit' && !isModelRef(model)) return null;
+    const scheme = activeSchemeOf(next);
+    if (scheme === null) return null;
+    // The whole fallback group is locked while the primary model follows the
+    // main session (spec H, ticket 17): no fallback write may slip through
+    // in that state.
+    if (normalizeAssignment(scheme.specialists[action.agent]).model === 'inherit') return null;
+    // Shape-only validation on purpose (same as selectModel): the catalog
+    // gates which options the UI lists, but stored settings stay
+    // catalog-independent so schemes survive catalogs changing underneath
+    // them (spec B: plain stored values).
+    const written = model === 'inherit' ? 'inherit' : { provider: model.provider, model: model.model };
+    return withSpecialistField(next, action.agent, 'fallbackModel', written);
+  }
+  if (action.type === 'selectFallbackEffort') {
+    if (!AGENT_IDS.includes(action.agent)) return null;
+    if (typeof action.effort !== 'string' || action.effort === '') return null;
+    const scheme = activeSchemeOf(next);
+    if (scheme === null) return null;
+    const assignment = normalizeAssignment(scheme.specialists[action.agent]);
+    // Locked while the primary model follows the main session (group lock)
+    // or the fallback model itself follows (spec H): no write slips through.
+    if (assignment.model === 'inherit' || assignment.fallbackModel === 'inherit') return null;
+    return withSpecialistField(next, action.agent, 'fallbackEffort', action.effort);
+  }
   if (action.type === 'selectExternalTools') {
     // Only the read-only agents (侦察/顾问/观察) may narrow their tool set;
     // designer/fixer keep the fixed 全部 policy and are not writable.
@@ -360,8 +388,9 @@ export function planWrite(config, action) {
   if (action.type === 'setExternalPolicy') {
     return [{ op: 'set', path: ['externalToolPolicies'], value: next.externalToolPolicies }];
   }
-  // toggleSpecialist, renameScheme, selectModel, selectEffort and
-  // selectExternalTools only touch the schemes subtree.
+  // toggleSpecialist, renameScheme, selectModel, selectEffort,
+  // selectFallbackModel, selectFallbackEffort and selectExternalTools only
+  // touch the schemes subtree.
   return [{ op: 'set', path: ['schemes'], value: next.schemes }];
 }
 

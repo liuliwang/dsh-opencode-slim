@@ -447,6 +447,36 @@
       if (normalizeAssignment(effortScheme.specialists[action.agent]).model === 'inherit') return null;
       return withSpecialistField(next, action.agent, 'effort', action.effort);
     }
+    if (action.type === 'selectFallbackModel') {
+      if (AGENT_IDS.indexOf(action.agent) === -1) return null;
+      var fbModel = action.model;
+      if (fbModel !== 'inherit' && !isModelRef(fbModel)) return null;
+      var fbScheme = activeSchemeOf(next);
+      if (fbScheme === null) return null;
+      // The whole fallback group is locked while the primary model follows
+      // the main session (spec H, ticket 17): no fallback write may slip
+      // through in that state.
+      if (normalizeAssignment(fbScheme.specialists[action.agent]).model === 'inherit') return null;
+      // Shape-only validation on purpose (same as selectModel): the catalog
+      // gates which options the UI lists, but stored settings stay
+      // catalog-independent so schemes survive catalogs changing underneath
+      // them (spec B: plain stored values).
+      var fbWritten = fbModel === 'inherit'
+        ? 'inherit'
+        : { provider: fbModel.provider, model: fbModel.model };
+      return withSpecialistField(next, action.agent, 'fallbackModel', fbWritten);
+    }
+    if (action.type === 'selectFallbackEffort') {
+      if (AGENT_IDS.indexOf(action.agent) === -1) return null;
+      if (typeof action.effort !== 'string' || action.effort === '') return null;
+      var fbeScheme = activeSchemeOf(next);
+      if (fbeScheme === null) return null;
+      var fbeAssignment = normalizeAssignment(fbeScheme.specialists[action.agent]);
+      // Locked while the primary model follows the main session (group lock)
+      // or the fallback model itself follows (spec H): no write slips through.
+      if (fbeAssignment.model === 'inherit' || fbeAssignment.fallbackModel === 'inherit') return null;
+      return withSpecialistField(next, action.agent, 'fallbackEffort', action.effort);
+    }
     if (action.type === 'selectExternalTools') {
       // Only the read-only agents (侦察/顾问/观察) may narrow their tool set;
       // designer/fixer keep the fixed 全部 policy and are not writable.
@@ -522,8 +552,9 @@
     if (action.type === 'setExternalPolicy') {
       return [{ op: 'set', path: ['externalToolPolicies'], value: next.externalToolPolicies }];
     }
-    // toggleSpecialist, renameScheme, selectModel, selectEffort and
-    // selectExternalTools only touch the schemes subtree.
+    // toggleSpecialist, renameScheme, selectModel, selectEffort,
+    // selectFallbackModel, selectFallbackEffort and selectExternalTools only
+    // touch the schemes subtree.
     return [{ op: 'set', path: ['schemes'], value: next.schemes }];
   }
 
@@ -1061,12 +1092,14 @@
     specialistsFirstDescription: '默认只走专家委派：通用「子智能体」工具不再可用。需要继承当前会话上下文用 fork，大规模并行扇出用 workflow。关掉后恢复原样子智能体工具。',
     modelColumn: '模型',
     effortColumn: '推理强度',
+    fallbackModelColumn: '备选模型',
+    fallbackEffortColumn: '备选强度',
     toolsColumn: '外部工具',
     followMain: '跟随主会话',
     follow: '跟随',
     defaultEffort: '默认',
     modelUnavailableTag: '当前不可用',
-    modelUnavailableHint: '这个模型现在用不了。派任务时会改用主会话的模型，这里的设置会保留。',
+    modelUnavailableHint: '这个模型现在用不了。派任务时会改用备选模型（没配备选时改用主会话的模型），这里的设置会保留。',
     visionTag: '视觉',
     observerVisionHint: '这个模型不接收图片，看图任务会改用主会话的模型',
     followMainVisionHint: '主会话模型接收图片，看图任务可以直接派给它',
@@ -1091,7 +1124,7 @@
     revokePolicy: '取消确认',
     policyWarning: '确认后，这个服务的全部工具都会提供给只读智能体，包括其中的写操作工具。',
     toolsMenuTrigger: '选择外部工具',
-    footnote: '「跟随主会话」：主会话用哪个模型，它就用哪个。外部工具指在 DSH 里连接的 MCP 服务。',
+    footnote: '「跟随主会话」：主会话用哪个模型，它就用哪个。备选模型：指派的模型启动前用不了时才用。外部工具指在 DSH 里连接的 MCP 服务。',
     reloaded: '设置已更新，已为你重新载入',
     loading: '正在加载设置…',
     unavailable: '设置暂时不可用。',
@@ -1137,12 +1170,14 @@
     specialistsFirstDescription: 'Only specialist delegation by default: the generic subagent tool is unavailable. Use fork to continue this conversation in a fresh agent, or workflow to fan out at scale. Turning this off restores the original subagent tools.',
     modelColumn: 'Model',
     effortColumn: 'Effort',
+    fallbackModelColumn: 'Fallback model',
+    fallbackEffortColumn: 'Fallback effort',
     toolsColumn: 'External tools',
     followMain: 'Follow main session',
     follow: 'Follow',
     defaultEffort: 'Default',
     modelUnavailableTag: 'Currently unavailable',
-    modelUnavailableHint: "This model is unavailable right now. Tasks fall back to the main session's model; your settings are kept.",
+    modelUnavailableHint: "This model is unavailable right now. Tasks fall back to the fallback model (or the main session's model when none is set); your settings are kept.",
     visionTag: 'Vision',
     observerVisionHint: "This model does not accept images; image tasks fall back to the main session's model.",
     followMainVisionHint: "The main session's model accepts images; image tasks can go straight to it.",
@@ -1167,7 +1202,7 @@
     revokePolicy: 'Undo',
     policyWarning: 'Confirming gives the read-only agents every tool of this service, including tools that write.',
     toolsMenuTrigger: 'Choose external tools',
-    footnote: '"Follow main session": it uses whatever model the main session uses. External tools are MCP services connected in DSH.',
+    footnote: '"Follow main session": it uses whatever model the main session uses. The fallback model is used only when the assigned model cannot start. External tools are MCP services connected in DSH.',
     reloaded: 'Settings were updated elsewhere; reloaded for you.',
     loading: 'Loading settings…',
     unavailable: 'Settings are unavailable right now.',
@@ -1367,6 +1402,57 @@
           }
         }
       }
+      // Fallback model/effort cells (ticket 17). The whole fallback group
+      // locks to 「跟随」 while the primary model follows the main session
+      // (spec H); the fallback effort additionally locks while the fallback
+      // model itself follows, exactly mirroring the primary effort control.
+      // The fallback model dropdown shares the primary model list (spec H:
+      // same catalog view, 「跟随主会话」 first, grouped models with the
+      // 「当前不可用」 tag) — entries are only rebuilt when the group unlocks.
+      var fallbackLocked = a.model === 'inherit';
+      var fallbackModelEntries = fallbackLocked ? null : modelEntries;
+      var fallbackModelLabel;
+      if (fallbackLocked) {
+        fallbackModelLabel = copy.follow;
+      } else if (a.fallbackModel === 'inherit') {
+        fallbackModelLabel = copy.followMain;
+      } else {
+        var knownFallback = view !== null
+          ? findCatalogModel(view, a.fallbackModel.provider, a.fallbackModel.model)
+          : null;
+        fallbackModelLabel = knownFallback !== null
+          ? knownFallback.name
+          : a.fallbackModel.provider + ' · ' + a.fallbackModel.model;
+      }
+      var fallbackEffortLocked = fallbackLocked || a.fallbackModel === 'inherit';
+      var fallbackEffortEntries = null;
+      if (!fallbackEffortLocked) {
+        fallbackEffortEntries = [{ kind: 'option', key: 'default', value: 'default', label: copy.defaultEffort, tag: null }];
+        var fallbackTiers = view !== null ? effortTiers(view, a.fallbackModel).tiers : [];
+        for (var fe = 0; fe < fallbackTiers.length; fe++) {
+          fallbackEffortEntries.push({
+            kind: 'option',
+            key: fallbackTiers[fe].id,
+            value: fallbackTiers[fe].id,
+            label: fallbackTiers[fe].name,
+            tag: null,
+          });
+        }
+      }
+      var fallbackEffortLabel;
+      if (fallbackEffortLocked) {
+        fallbackEffortLabel = copy.follow;
+      } else if (a.fallbackEffort === 'default') {
+        fallbackEffortLabel = copy.defaultEffort;
+      } else {
+        fallbackEffortLabel = a.fallbackEffort;
+        if (view !== null) {
+          var fallbackKnown = effortTiers(view, a.fallbackModel).tiers;
+          for (var fk = 0; fk < fallbackKnown.length; fk++) {
+            if (fallbackKnown[fk].id === a.fallbackEffort) fallbackEffortLabel = fallbackKnown[fk].name;
+          }
+        }
+      }
       agents.push({
         agent: agent,
         name: copy.agentName(agent),
@@ -1385,6 +1471,14 @@
         effortKey: a.effort,
         effortLabel: effortLabel,
         effortEntries: effortEntries,
+        fallbackLocked: fallbackLocked,
+        fallbackModelKey: a.fallbackModel === 'inherit' ? 'inherit' : a.fallbackModel.provider + '/' + a.fallbackModel.model,
+        fallbackModelLabel: fallbackModelLabel,
+        fallbackModelEntries: fallbackModelEntries,
+        fallbackEffortLocked: fallbackEffortLocked,
+        fallbackEffortKey: a.fallbackEffort,
+        fallbackEffortLabel: fallbackEffortLabel,
+        fallbackEffortEntries: fallbackEffortEntries,
         externalLabel: externalLabel,
         externalMode: externalMode,
         externalDisabled: externalDisabled,
@@ -1586,11 +1680,14 @@
         var agent = props.agent;
         var t = props.t;
         var muted = props.masterEnabled === false || agent.enabled === false ? ' ' + CSS_PREFIX + '-muted' : '';
-        // Ticket 04: the model and effort cells are live dropdowns. Both are
-        // 置灰 while the agent is disabled (ticket checklist); the effort
-        // control additionally cannot open while the model follows the main
-        // session (spec H). The catalog status line doubles as the dropdown's
-        // empty text so a loading/broken catalog explains itself in place.
+        // Ticket 04 + 17: the model, effort and fallback cells are live
+        // dropdowns. All are 置灰 while the agent is disabled (ticket
+        // checklist); the effort control additionally cannot open while the
+        // model follows the main session (spec H), and the fallback pair has
+        // the two-stage lock of spec H (group lock under a following model,
+        // effort lock under a following fallback model). The catalog status
+        // line doubles as the dropdown's empty text so a loading/broken
+        // catalog explains itself in place.
         var emptyText = props.catalogStatus === 'error' ? t('catalogError') : t('catalogLoading');
         var cells = [
           jsx.jsxs('div', { className: CSS_PREFIX + '-cell', children: [
@@ -1623,6 +1720,45 @@
               onPick: typeof props.onSelectEffort === 'function' ? props.onSelectEffort : undefined,
             }, 'dropdown'),
           ] }, 'cell-effort'),
+          // Ticket 17: the fallback pair (备选模型 / 备选强度), columns per the
+          // spec H order. Same Dropdown control and accessibility behavior as
+          // the primary route; the model cell additionally cannot open while
+          // the primary model follows the main session (group lock), and the
+          // effort cell cannot open while the fallback model itself follows.
+          jsx.jsxs('div', { className: CSS_PREFIX + '-cell', children: [
+            jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('fallbackModelColumn') }, 'cap'),
+            jsx.jsx(Dropdown, {
+              entries: agent.fallbackModelEntries !== null && agent.fallbackModelEntries !== undefined
+                ? agent.fallbackModelEntries
+                : [],
+              currentKey: agent.fallbackModelKey,
+              currentLabel: agent.fallbackModelLabel,
+              label: t('fallbackModelColumn'),
+              menuLabel: agent.name + ' · ' + t('fallbackModelColumn'),
+              idPrefix: NS + '-fallback-model-option-' + agent.agent + '-',
+              emptyText: emptyText,
+              disabled: agent.enabled === false || agent.fallbackLocked === true,
+              bad: false,
+              onPick: typeof props.onSelectFallbackModel === 'function' ? props.onSelectFallbackModel : undefined,
+            }, 'dropdown'),
+          ] }, 'cell-fallback-model'),
+          jsx.jsxs('div', { className: CSS_PREFIX + '-cell', children: [
+            jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('fallbackEffortColumn') }, 'cap'),
+            jsx.jsx(Dropdown, {
+              entries: agent.fallbackEffortEntries !== null && agent.fallbackEffortEntries !== undefined
+                ? agent.fallbackEffortEntries
+                : [],
+              currentKey: agent.fallbackEffortKey,
+              currentLabel: agent.fallbackEffortLabel,
+              label: t('fallbackEffortColumn'),
+              menuLabel: agent.name + ' · ' + t('fallbackEffortColumn'),
+              idPrefix: NS + '-fallback-effort-option-' + agent.agent + '-',
+              emptyText: emptyText,
+              disabled: agent.enabled === false || agent.fallbackEffortLocked === true,
+              bad: false,
+              onPick: typeof props.onSelectFallbackEffort === 'function' ? props.onSelectFallbackEffort : undefined,
+            }, 'dropdown'),
+          ] }, 'cell-fallback-effort'),
           jsx.jsxs('div', { className: CSS_PREFIX + '-cell', children: [
             jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('toolsColumn') }, 'cap'),
             // Ticket 05: designer/fixer show the fixed 全部 (not clickable);
@@ -2383,6 +2519,8 @@
               onToggle: function (next) { props.actions.toggleSpecialist(agent.agent, next); },
               onSelectModel: function (value) { props.actions.selectModel(agent.agent, value); },
               onSelectEffort: function (value) { props.actions.selectEffort(agent.agent, value); },
+              onSelectFallbackModel: function (value) { props.actions.selectFallbackModel(agent.agent, value); },
+              onSelectFallbackEffort: function (value) { props.actions.selectFallbackEffort(agent.agent, value); },
               onToggleExternalTools: function (serviceId, checked) {
                 // The toggle→config mapping is a pure derivation (parity
                 // mirror): compute the next explicit list from the row's
@@ -2927,6 +3065,12 @@
             },
             selectEffort: function (agent, effort) {
               perform({ type: 'selectEffort', agent: agent, effort: effort });
+            },
+            selectFallbackModel: function (agent, model) {
+              perform({ type: 'selectFallbackModel', agent: agent, model: model });
+            },
+            selectFallbackEffort: function (agent, effort) {
+              perform({ type: 'selectFallbackEffort', agent: agent, effort: effort });
             },
             selectExternalTools: function (agent, value) {
               perform({ type: 'selectExternalTools', agent: agent, value: value });

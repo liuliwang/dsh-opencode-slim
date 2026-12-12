@@ -189,6 +189,22 @@ const ACTIONS = [
   { type: 'selectEffort', agent: 'explorer', effort: 7 },
   { type: 'selectEffort', agent: 'chief', effort: 'high' },
   { type: 'selectEffort' },
+  // ticket 17: fallback slot writes — same shape-only validation as the
+  // primary route; locked while the primary model follows (group lock), and
+  // the fallback effort additionally while the fallback model itself follows.
+  { type: 'selectFallbackModel', agent: 'explorer', model: 'inherit' },
+  { type: 'selectFallbackModel', agent: 'observer', model: { provider: 'p', model: 'm' } },
+  { type: 'selectFallbackModel', agent: 'fixer', model: { provider: 1, model: 'm' } },
+  { type: 'selectFallbackModel', agent: 'fixer', model: 'openai/gpt-6' },
+  { type: 'selectFallbackModel', agent: 'chief', model: 'inherit' },
+  { type: 'selectFallbackModel', agent: 'explorer' },
+  { type: 'selectFallbackModel' },
+  { type: 'selectFallbackEffort', agent: 'explorer', effort: 'high' },
+  { type: 'selectFallbackEffort', agent: 'explorer', effort: 'default' },
+  { type: 'selectFallbackEffort', agent: 'explorer', effort: '' },
+  { type: 'selectFallbackEffort', agent: 'explorer', effort: 7 },
+  { type: 'selectFallbackEffort', agent: 'chief', effort: 'high' },
+  { type: 'selectFallbackEffort' },
   // ticket 05: explicit external-tools list writes — read-only agents accept
   // them (spec D), designer/fixer/chief and garbage shapes are rejected. The
   // value is a service-id list, stored verbatim (shape-checked only).
@@ -491,6 +507,62 @@ test('selectEffort is rejected while the model follows the main session, in both
     assert.equal(back.schemes[0].specialists.explorer.effort, 'high');
     // …and now the effort write locks again.
     assert.equal(half.applyAction(back, { type: 'selectEffort', agent: 'explorer', effort: 'high' }), null);
+  }
+});
+
+// ── ticket 17: fallback slot write parity ───────────────────────────────────
+
+test('selectFallbackModel/selectFallbackEffort agree in both halves and respect the two locks', () => {
+  for (const half of [mirrored, host]) {
+    const tag = `${half === mirrored ? 'mirror' : 'host'}`;
+    // Group lock: no fallback write while the primary model follows, even
+    // onto a stored fallback pair.
+    const stored = half.normalizeConfig({
+      schemes: [{
+        id: 'base',
+        specialists: {
+          explorer: { model: 'inherit', fallbackModel: { provider: 'openai', model: 'gpt-5' }, fallbackEffort: 'high' },
+        },
+      }],
+      activeScheme: 'base',
+    });
+    assert.equal(half.applyAction(stored, { type: 'selectFallbackModel', agent: 'explorer', model: 'inherit' }), null, tag);
+    assert.equal(half.applyAction(stored, { type: 'selectFallbackModel', agent: 'explorer', model: { provider: 'p', model: 'm' } }), null, tag);
+    assert.equal(half.applyAction(stored, { type: 'selectFallbackEffort', agent: 'explorer', effort: 'max' }), null, tag);
+    // Unlock with a concrete primary model. The stored fallback PAIR means
+    // the effort half is writable at once — only a fallback model still on
+    // 跟随主会话 keeps the second lock closed (checked on a fresh seed below).
+    const withModel = half.applyAction(stored, { type: 'selectModel', agent: 'explorer', model: { provider: 'openai', model: 'gpt-6' } });
+    const activeOf = (config) => half.activeSchemeOf(config).specialists;
+    const withEffortEarly = half.applyAction(withModel, { type: 'selectFallbackEffort', agent: 'explorer', effort: 'low' });
+    assert.equal(activeOf(withEffortEarly).explorer.fallbackEffort, 'low', tag);
+    const withFallback = half.applyAction(withEffortEarly, { type: 'selectFallbackModel', agent: 'explorer', model: { provider: 'anthropic', model: 'claude' } });
+    same(activeOf(withFallback).explorer.fallbackModel, { provider: 'anthropic', model: 'claude' }, tag);
+    const withEffort = half.applyAction(withFallback, { type: 'selectFallbackEffort', agent: 'explorer', effort: 'max' });
+    same(activeOf(withEffort).explorer, {
+      enabled: true,
+      model: { provider: 'openai', model: 'gpt-6' },
+      effort: 'default',
+      fallbackModel: { provider: 'anthropic', model: 'claude' },
+      fallbackEffort: 'max',
+      externalTools: 'all',
+    }, tag);
+    // Second stage on a fresh seed: the group unlocked, but with the fallback
+    // model itself still on 跟随主会话 the effort half stays locked.
+    const unlockedFresh = half.applyAction(half.defaultConfig(), { type: 'selectModel', agent: 'explorer', model: { provider: 'openai', model: 'gpt-6' } });
+    assert.equal(half.applyAction(unlockedFresh, { type: 'selectFallbackEffort', agent: 'explorer', effort: 'max' }), null, tag);
+    assert.equal(half.applyAction(unlockedFresh, { type: 'selectFallbackModel', agent: 'explorer', model: { provider: 'p', model: 'm' } }).schemes[0].specialists.explorer.fallbackModel.provider, 'p', tag);
+    // Back to 跟随主会话 on the primary: both fallback writes lock again and
+    // the stored fallback slot survives intact (设置保留).
+    const back = half.applyAction(withEffort, { type: 'selectModel', agent: 'explorer', model: 'inherit' });
+    assert.equal(activeOf(back).explorer.fallbackEffort, 'max', tag);
+    assert.equal(half.applyAction(back, { type: 'selectFallbackModel', agent: 'explorer', model: 'inherit' }), null, tag);
+    assert.equal(half.applyAction(back, { type: 'selectFallbackEffort', agent: 'explorer', effort: 'high' }), null, tag);
+    // planWrite routes both actions through the schemes subtree in both halves.
+    const ops = half.planWrite(withModel, { type: 'selectFallbackModel', agent: 'explorer', model: { provider: 'p', model: 'm' } });
+    same(ops.map((op) => op.path), [['schemes']], tag);
+    const effortOps = half.planWrite(withFallback, { type: 'selectFallbackEffort', agent: 'explorer', effort: 'mid' });
+    same(effortOps.map((op) => op.path), [['schemes']], tag);
   }
 });
 

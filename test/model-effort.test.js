@@ -274,13 +274,13 @@ test('unavailable current model: red flag + exact hint for all three glossary co
     const row = agentPage(config, 'explorer', zhDict, { status: 'ready', value: view });
     assert.equal(row.modelUnavailable, true, name);
     assert.equal(row.modelUnavailableHint, zhDict.modelUnavailableHint, name);
-    // The zh hint is the ticket copy, verbatim.
-    assert.equal(row.modelUnavailableHint, '这个模型现在用不了。派任务时会改用主会话的模型，这里的设置会保留。', name);
+    // The zh hint is the spec H copy, verbatim.
+    assert.equal(row.modelUnavailableHint, '这个模型现在用不了。派任务时会改用备选模型（没配备选时改用主会话的模型），这里的设置会保留。', name);
     // Settings preserved: the stored pair and effort stay untouched.
     same(row.model, ref, name);
     assert.equal(row.effortKey, 'default', name);
     const enRow = agentPage(config, 'explorer', enDict, { status: 'ready', value: view });
-    assert.equal(enRow.modelUnavailableHint, "This model is unavailable right now. Tasks fall back to the main session's model; your settings are kept.", name);
+    assert.equal(enRow.modelUnavailableHint, "This model is unavailable right now. Tasks fall back to the fallback model (or the main session's model when none is set); your settings are kept.", name);
   }
   // inherit never flags, and a healthy model never flags.
   const inheritRow = agentPage(undefined, 'explorer', zhDict, { status: 'ready', value: view });
