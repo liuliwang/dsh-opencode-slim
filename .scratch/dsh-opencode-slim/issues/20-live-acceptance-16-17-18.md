@@ -1,6 +1,6 @@
 # Ticket 20: 16/17/18 实机增量验收
 
-- Status: in-progress
+- Status: done
 - Owner: lead
 - Labels: ready-for-agent
 - Created: 2026-12-12
@@ -22,8 +22,8 @@
 
 - [x] 实机探针：delegation.js 插桩（不进提交）→ set_plugin 热重挂 → schedule_create 自动真会话派委派任务 → 读探针 → 清理插桩
 - [x] 探针结论回填本票 Comments
-- [ ] 用户 GUI 目检清单（17/18 文案点）
-- [ ] 目检绿后 integration/slim 合 main（一次收 16/17/18/19 四票）
+- [x] 用户 GUI 目检清单（17/18 文案点）
+- [x] 目检绿后 integration/slim 合 main（一次收 16/17/18/19 四票）
 
 ## Comments
 
@@ -37,4 +37,5 @@
   1. 票 17：专家设置区为两列下拉布局；锁定「当前会话使用中」的专家行仍不可改但可见模型文案；
   2. 票 18：设置页脚注出现新文案（含 vision caveat 与「检查现状再继续」语义的表述见票 16/18 票面引用文案）；术语行显示「侦察」等中文专家名（不再出现 explorer/oracle 英文裸名）；
   3. 切换任一专家模型下拉，保存后刷新页面，选择被保留。
+- 2026-12-12 lead: 用户 GUI 目检完成，三点全绿。验收闭环：探针（e2db83f）+ 目检 → merge 318d16f 进 integration/slim → Status 置 done → integration/slim 整体合 main（16/17/18/19/20 五票一次上去）。
 
