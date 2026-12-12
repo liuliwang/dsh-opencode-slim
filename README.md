@@ -1,103 +1,129 @@
 # dsh-opencode-slim
 
-A DeepSeek Harness (DSH) plugin that brings OpenCode-style agent delegation to DSH sessions: a lead agent hands bounded tasks to five specialist agents (`explorer` 侦察 / `oracle` 顾问 / `designer` 设计 / `fixer` 修复 / `observer` 观察), runs each on its own model and reasoning effort, and gates what read-only specialists may touch — all configured from one settings section. Port of the OpenCode plugin [oh-my-opencode-slim](https://github.com/alvinunreal/oh-my-opencode-slim). By default it also hides the host's generic `subagent` tool, so ordinary delegation goes through the specialists (`subagent_fork` and `workflow` stay available).
+English · 简体中文
 
-Canonical terminology lives in [GLOSSARY.md](./GLOSSARY.md). Upstream lineage and license obligations are recorded in [NOTICE](./NOTICE).
+**面向 DeepSeek Harness 的五专家委派** —— 把有边界的任务交给 侦察 `explorer` / 顾问 `oracle` / 设计 `designer` / 修复 `fixer` / 观察 `observer`，每位专家用各自的模型与推理强度，带只读门禁，全部配置集中在一个设置分区。
 
-Package shape: zero runtime dependencies, no build step, plain JavaScript. The host half is native ESM; the client half is a classic script the DSH web client materializes with the host's own React seeds.
+一个 DeepSeek Harness（DSH）插件，把 OpenCode 风格的智能体委派带进 DSH 会话：会话的主智能体把有边界的工作委派给五名专家，各自运行在指定的供应商、模型与推理强度上，并限制只读专家能碰什么。每位专家还带一个单槽备选模型；整支团队的配置集中在 DSH 设置对话框的一个分区——「智能体团队」。
 
-## Install on this machine
+默认开启智能体团队优先：宿主通用的 `subagent` 工具被隐藏，普通委派只走专家；`subagent_fork`（在全新智能体里延续当前对话）和 `workflow`（脚本级扇出）保持可用，因为没有专家覆盖这两种场景。委派不递归——每名专家子代理都是叶子。包形态：无构建步骤、纯 JavaScript、唯一运行时依赖（`zod`）。移植自 OpenCode 插件 [oh-my-opencode-slim](https://github.com/alvinunreal/oh-my-opencode-slim)。
 
-The profile's `node_modules\dsh-opencode-slim` is an NTFS junction (a link, not a copy), so the installed plugin always reflects one source directory.
+![「智能体团队」设置分区示意稿](./design/slim-delegation/img/settings.png)
 
-1. Keep the source directory where it is — the junction depends on it. Current source of truth: `D:\BaiduSyncdisk\AI works\dsh-opencode-slim` (branch `integration/slim`).
-2. If a previous install exists (it pointed at an older worktree), remove it first — the plugin manager refuses to re-link the same package name from a new directory:
+*「智能体团队」设置分区 · 示意稿（与当前实现同步）*
+
+术语以 [GLOSSARY.md](./GLOSSARY.md) 为准；上游血统与许可义务记录在 [NOTICE](./NOTICE)。
+
+## ✨ 亮点
+
+- **每位专家独立的模型、强度与备选链** — 每个智能体各自指派 供应商+模型+推理强度，外加一个单槽备选模型；每次派任务前按 指派模型 → 备选模型 → 跟随主会话 预检，运行期才失败时自动在备选上重派一次同一任务。
+- **只读门禁** — 侦察/顾问/观察 的子代理只能看到允许清单：检查与搜索类工具，加上你允许的 MCP 服务的查询类工具。写入、执行、浏览器、配置、消息与委派类工具永远过不来。
+- **智能体团队优先** — 隐藏宿主通用 `subagent` 工具，让普通委派默认走专家；`subagent_fork` 与 `workflow` 保留给专家覆盖不了的场合。
+- **点按即存即生效** — 设置乐观写入、立即生效，包括已经打开的会话；保存失败可见回滚并提示「更改未保存，请重试」，绝不静默重试。
+- **视觉感知** — 接受图片输入的模型在下拉里标「视觉」；观察行的模型不支持图片时显示灰注记；`modlens_read_image` 仍是文字转写兜底。
+
+## 本机安装
+
+配置目录里的 `node_modules\dsh-opencode-slim` 是一个 NTFS junction（链接而非拷贝），已安装插件始终反映同一个源目录。
+
+1. 把本仓库克隆或放置到你机器上的任意目录；装好后不要再移动或重命名它——junction 依赖确切路径。下文的 `<repo>` 即该目录。
+2. 若存在旧安装（指向别的目录），先移除——插件管理器拒绝把同一个包名从新目录重新链接：
 
    ```
    plugin_manager remove_bundle dsh-opencode-slim
    ```
 
-3. Install from the directory path:
+3. 从目录路径安装：
 
    ```
-   plugin_manager install_bundle --target "D:\BaiduSyncdisk\AI works\dsh-opencode-slim"
+   plugin_manager install_bundle --target "<repo>"
    ```
 
-4. **Restart DSH.** The install reports `application: restart-required`; the Loader row in [cordis.patch.yml](./cordis.patch.yml), the plugins-page entry from [locale](./locale), the served client half, and the settings section only materialize after a restart.
+4. **重启 DSH。** 安装结果为 `application: restart-required`；[cordis.patch.yml](./cordis.patch.yml) 的 Loader 行、[locale](./locale) 的插件页条目、被服务的客户端半与设置分区都要重启后才出现。
 
-Updates afterwards: ordinary edits in the source directory followed by a **DSH restart** — no reinstall, no build. Uninstall with `plugin_manager remove_bundle dsh-opencode-slim`, then restart.
+之后的更新：在源目录里改完代码，**重启 DSH** 即可——无需重装、无需构建。卸载用 `plugin_manager remove_bundle dsh-opencode-slim`，然后重启。
 
-## Settings section 「智能体委派」
+## 使用委派
 
-The section sits between 「模型」 and 「内置插件」 and follows the DSH interface language (中文 / English).
+在**无父会话**（header 无 `parentSession`）且 启用智能体团队 开着、至少一名专家启用时，委派自动激活。被委派的子代理拿不到这套界面——委派不递归。
 
-- **总开关** — turns the whole feature off. Off means: new sessions get neither the `slim_delegate` tool nor the routing section, and live lead sessions lose the tool on the next settings write (it is restored in the same session when switched back on — no restart).
-- **专家委派优先** — on by default, only meaningful while 总开关 is on. While on, the lead session's own `subagent` tool is masked off (invisible from the next tool assembly) and the routing section steers delegation to `slim_delegate`; `subagent_fork` (continue this conversation in a fresh agent) and `workflow` (script-level fan-out) stay available because no specialist covers those cases. Off restores `subagent`. Flipping applies to open lead sessions live, and a lead session created while delegation was off is mounted — tool, routing section and mask — the moment it is switched back on.
-- **方案行** — scheme dropdown (the factory scheme 「默认」 is pinned first and cannot be renamed or deleted, but its contents are editable), plus 新建 / 重命名 / 删除. 新建 copies the current scheme and switches to it; names must be 1–40 characters and unique case-insensitively; deleting the current scheme falls back to 「默认」; deleting any other scheme leaves the selection where it is.
-- **每个智能体一行**：
-  - **启用** switch — a disabled agent keeps its settings but cannot be delegated to and its controls grey out.
-  - **模型** — defaults to 「跟随主会话」 (`inherit`); otherwise a concrete provider+model from the session's model catalog, grouped by provider. A model that is currently unavailable (provider not routable, catalog failure record, or no longer listed) shows red with the hint 「这个模型现在用不了。派任务时会改用主会话的模型，这里的设置会保留。」 — the setting is kept, delegation falls back to the main session's model. The catalog refreshes live when providers update; no reopen needed.
-  - **推理强度** — 「默认」 or one of the selected model's declared tiers; locked to 「跟随」 while the model is 「跟随主会话」.
-  - **外部工具** (read-only rows only: 侦察/顾问/观察) — 「全部」 / 「已选 N 个」 / 「无」 / 「未连接」. The popover lists currently connected MCP services as checkboxes; a service without query-class tools is greyed with 「没有可用工具」. designer/fixer always show 「全部」 and are not clickable.
-- Changes save immediately with a revision fence; an external change surfaces 「设置已更新，已为你重新载入」.
-- **输入框模型菜单里的委派行** — the session input box's model menu (the `conversation.input.model.options` slot) gains a 「智能体委派」 summary row: the enabled count (「已启用 5/5 名专家」, or 「已停用」) plus a master switch you can flip without opening the settings page. The row is live — it re-renders with settings and disappears from menus when the host slot is unavailable.
+主会话会得到：
 
-## Using delegation
+- **路由说明**（`slim:delegation`）— 约 300 token 的已启用专家清单（职责与只读/读写标记），紧跟在宿主内置 `subagent` 工具说明之后。
+- **`slim_delegate` 工具** — `agent`（已启用专家枚举，各带一句职责描述）、`task`（自包含：目标、范围、路径、期望返回；子代理要读图/PDF 时传完整文件路径）、可选 `cwd`。子代理在**全新上下文**中启动，带专家的系统提示词，以专家命名（重名加 `-2` 后缀），标签「智能体名 · 任务首行」。工具立即返回回执——代号、子代理名、实际使用的模型（或 跟随主会话）、回退说明，以及「结果稍后以完成通知形式送达」的提示。多个委派可并发。
+- **沿备选链的模型路由** — 明确指派的 供应商/模型+强度 会传给 spawn；跟随主会话 不带模型选项；「默认」强度只传模型不传档位。spawn 前做路由预检：指派模型 → 备选模型（已配置且可用）→ 跟随主会话，回执解释任何替换。只在运行期失败的模型会以错误通知浮出——若备选模型已配置且通过预检，同一任务自动在备选上重派一次（全新子代理、名字加后缀，任务附「先检查现状：上次尝试可能留下半成品改动」）；无备选、预检不过或二次失败就到此为止。两条通知都会到达主会话。指派不受宿主单会话模型白名单限制。
+- **视觉感知** — 设置页向宿主 llm 服务询问哪些模型接受图片输入，并在模型下拉里标「视觉」；观察行的指派模型确定拒收图片时显示灰注记「当前模型不支持图片输入」，观察委派回落到不支持视觉的主会话模型时回执会提醒。不报告 `inputModalities` 的适配器按未知处理——无标记、无注记、一切照常。兜底路径：在无视觉的主会话且未配置任何支持视觉的模型时，`modlens_read_image` 仍可用（以文字转写代替原生视觉，依赖用户安装的 modlens 插件）。
 
-Delegation activates automatically in a **parent-less session** (no `parentSession` in its header) when the master switch is on and at least one specialist is enabled. Delegated children never get the surface — delegation does not recurse.
+所有插件派生的子代理都是叶子：可以汇报、可以给其他智能体发消息，但不能自己再派（无论智能体团队优先 开关与否，`subagent`、`subagent_fork`、`workflow` 在每个子代理里都被隐藏）。这套界面从不出现在主会话的子代理里。
 
-A lead session receives:
+会话中途的改动实时生效：指派与启用集合在每次委派时重读；MCP 连接/断开影响下一次委派；切换 智能体团队优先 在下一次设置写入时恢复或隐藏 `subagent`；委派关闭期间创建的主会话，在 启用智能体团队 重新打开的瞬间挂载——工具、路由说明与掩码一并到位。
 
-- **Routing section** (`slim:delegation`) — a compact (~300 token) list of the enabled specialists with duties and read-only/write markers, placed right after the host's built-in `subagent` tool section.
-- **`slim_delegate` tool** — `agent` (enum of enabled specialists, each described by its duty sentence), `task` (self-contained: goal, scope, paths, expected return; pass full file paths when the child must read images/PDFs), optional `cwd`. The child spawns in a **fresh context** with the specialist's system prompt, named after the specialist (`-2` suffix on collision), labelled 「智能体名 · 任务首行」. The tool returns a receipt immediately; the child's final answer arrives as a completion notice. Several delegations can run concurrently.
-- **Model assignment** — an explicitly assigned provider/model+effort is passed to the spawn; `inherit` passes nothing; 「默认」 effort passes the model without an effort. A pre-spawn route check mirrors the built-in `subagent` tool: if the assigned model cannot start, the child still spawns on the main session's model and the receipt says why. A model that fails only at runtime surfaces as an error notice to the main session — no retry, no duplicate child. Assignment bypasses the host's per-session model whitelist.
-- **Vision awareness** (ticket 10) — the settings page asks the host's llm service which models accept image input and marks them 「视觉」 in the model dropdown. The observer row shows a muted note when its assigned model (or the default it follows) is known to reject images; when an observer delegation falls back to the main session's model, the receipt warns that `read_image` may be unavailable in the child. Adapters that don't report `inputModalities` read as unknown — no tag, no note, everything still works. Fallback path: on a non-vision main session with no vision-capable model configured, the `modlens_read_image` tool still works (it returns a text transcription instead of native vision and depends on the user's modlens plugin installation).
-All plugin-spawned children are leaves: they may report back and message other agents, but they cannot spawn agents of their own (`subagent`, `subagent_fork`, and `workflow` are masked in every child — whether 专家委派优先 is on or off). The surface never appears in a child of a lead session.
+## 设置参考——「智能体团队」
 
-- **Mid-session changes** — assignments and the enabled set are re-read on every delegation; MCP connect/disconnect affects the next delegation.
+分区位于 DSH 设置对话框「模型」与「内置插件」之间，由插件自行渲染，遵循 DSH 界面语言（中文 / English）。
 
-## What read-only specialists may do
+![输入框模型菜单的智能体团队行示意稿](./design/slim-delegation/img/conversation.png)
 
-侦察/顾问/观察 children get an **allow mask** (anything not on it is invisible to the model, and tools registered later stay invisible):
+*输入框模型菜单中的「智能体团队」行 · 示意稿（与当前实现同步）*
 
-- the plugin's built-in read-only candidates (read/glob/grep-style inspection, web search, and similar query-class surfaces — the maintained list is `READ_ONLY_TOOL_CANDIDATES` in [delegation.js](./delegation.js)), intersected with what is actually registered at spawn time;
-- query-class MCP tools (names starting `get_ list_ search_ read_ query_ find_ fetch_ describe_ lookup_`) of the services the agent's 外部工具 setting allows — `all` = every connected service, a list = those services, empty = none;
-- two services are treated as query-only wholesale (`ALWAYS_QUERY_SERVICES` in [config.js](./config.js): `context7`, `sequential-thinking`).
+| 设置项 | 含义与行为 |
+| --- | --- |
+| 智能体团队名称 | 保存的模型分配方案，可备多套随时切换。「默认」置顶、不可改名不可删除（内容可改）；新建 复制当前方案并切换；名称 1–40 字符、忽略大小写去重；删除当前方案回落「默认」，删除其他方案不动当前选择。 |
+| 启用智能体团队 | 总开关。关闭后新会话不再获得委派工具与路由说明；已打开的主会话在下一次设置写入时同步失去（重新打开即恢复，无需重启）。设置保留。 |
+| 智能体团队优先 | 默认开，仅在总开关开着时有意义。开启时主会话自身的 `subagent` 工具被隐藏，普通委派只走专家；关闭即恢复 `subagent`。`subagent_fork` 与 `workflow` 不受影响。对已打开的会话实时生效。 |
+| 启用（每个智能体） | 停用的智能体保留设置但不能被委派，控件置灰，并从工具枚举与输入框计数中消失。 |
+| 模型 | 首项「跟随主会话」（默认），其余按供应商分组。当前不可用的模型标「当前不可用」；选中不可用模型时下拉标红并提示「该模型当前不可用，派任务时会改用备选或主会话模型」，设置保留。「跟随主会话」派任务时不带模型选项。指派不受宿主单会话模型白名单限制。 |
+| 推理强度 | 首项「默认」，其余为该模型声明的档位；模型为「跟随主会话」时锁定「跟随」。「默认」只传模型、不传档位。 |
+| 备选模型 / 备选强度 | 每个智能体的单槽备选链。结构与主选一致，首项均为「跟随主会话」（默认）；主指派为「跟随主会话」时整组锁定「跟随」（该次派任务不读备选字段）。 |
+| 外部工具（只读智能体） | 只读智能体可用的 MCP 面宽，四态：「全部 / 已选 N 个 / 无 / 未连接」。「全部」= 每个已连接服务的查询类工具；勾选列表按已连接服务分组，没有查询类工具的服务置灰「没有可用工具」；没有任何已连接服务时整项禁用。设计/修复固定「全部」，不可点。 |
+| 输入框入口行 | 会话输入框的模型菜单中新增「智能体团队」行：显示「已启用 n/N 名专家」或「已停用」，带总开关可直接开合；实时重渲染，宿主槽位不可用时整行消失。 |
 
-They can never see write/execute/browser/config/scheduling/messaging/delegation tools, and mutating MCP tools never pass the mask. designer/fixer children keep the main agent's toolset (they may write files and run commands; they still cannot delegate further).
+页面横切行为：
 
-## Known limitations
+- 保存即生效（乐观写入）：点按立即生效，包括已打开的会话；写入失败回滚显示并提示「更改未保存，请重试」，不会静默重试。
+- 外部改动（配置文件被另一处修改）→「设置已更新，已为你重新载入」。
+- 模型目录只在适配器更新时刷新，刷新不清空已有内容（不闪变）；观察卡在其模型不支持图片输入时显示灰注记。
 
-- Targets DSH **0.2.2-rc.5** internal interfaces: the settings-section API, the model-menu options slot, the tools DSL, typert remote-service markers, and the subagent spawn options. A DSH upgrade can break the plugin until it is adjusted.
-- MCP tools register only after their service connects and unregister on disconnect, so the external-tools list and the read-only mask are always computed live per read/delegation.
-- The 「全部是查询类」 service list and the built-in read-only candidate list are maintained constants; widening them is a one-line change each.
-- The 「视觉」 tag is only as good as the llm adapters' `inputModalities` reporting: an adapter that omits it leaves its models untagged (treated as unknown, never assumed non-vision).
-- The client half carries a verbatim copy of the host-half pure config layer (the two run in separate realms); `test/parity.test.js` keeps them byte-identical.
-- The settings page is rendered by the plugin (no auto-generated form): if the host's settings UI changes shape, the section may need adjusting.
+## 只读智能体能碰什么
 
-## Source and license
+侦察/顾问/观察 的子代理拿到一张**允许清单**（不在清单上的东西对模型不可见，之后注册的工具同样不可见）：
 
-- Derived from [alvinunreal/oh-my-opencode-slim](https://github.com/alvinunreal/oh-my-opencode-slim), itself derived from [code-yeongyu/oh-my-opencode](https://github.com/code-yeongyu/oh-my-opencode) — see [NOTICE](./NOTICE).
-- This package: MIT, see [LICENSE](./LICENSE).
+- 插件内置的只读候选（read/glob/grep 式检查、网络搜索及类似查询类界面——维护清单是 [delegation.js](./delegation.js) 里的 `READ_ONLY_TOOL_CANDIDATES`），与 spawn 时刻实际注册的工具取交集；
+- 该智能体 外部工具 设置所允许服务的查询类 MCP 工具（名称以 `get_ list_ search_ read_ query_ find_ fetch_ describe_ lookup_` 开头）——「全部」= 每个已连接服务，列表 = 这些服务，空 = 无；
+- 两个服务整体按纯查询处理（[config.js](./config.js) 的 `ALWAYS_QUERY_SERVICES`：`context7`、`sequential-thinking`）。
 
-## Development
+写入/执行/浏览器/配置/调度/消息/委派类工具它们永远看不到，带副作用的 MCP 工具也过不了掩码。设计/修复 的子代理保留主智能体的工具集（可以写文件、跑命令，但同样不能再委派）。
+
+## FAQ
+
+- **为什么我的会话里没有 `slim_delegate`？** 委派只在「无父会话 + 启用智能体团队 开着 + 至少一名专家启用」时挂载；被委派的子代理永远拿不到这套界面。智能体团队优先 开着时，宿主的 `subagent` 工具被隐藏——`subagent_fork` 与 `workflow` 仍在。
+- **模型下拉变红了，派任务会发生什么？** 指派的模型当前不可用。spawn 前的预检会切换到备选模型（已配置且可用时），否则用主会话的模型；回执会解释替换，你的设置保留。
+- **模型跑到一半失败怎么办？** 子代理以错误通知结束。若备选模型已配置且通过预检，同一任务自动在备选上重派一次（全新子代理、名字加后缀，并附「先检查现状：上次尝试可能留下半成品改动」）；无备选、预检不过或二次失败就到此为止。两条通知都会到达主会话。
+- **专家还能继续往下委派吗？** 不能。插件派生的每个子代理都是叶子：无论 智能体团队优先 开关与否，`subagent`、`subagent_fork`、`workflow` 在每个子代理里都被隐藏。
+- **改设置要重启 DSH 吗？** 不用——设置实时生效，包括已经打开的会话。只有插件代码变化（安装、卸载、普通更新）才需要重启。
+- **为什么观察者读不了我的截图？** 它指派的模型不报告图片输入，行内显示灰注记「当前模型不支持图片输入」；观察委派回落到不支持视觉的主会话模型时回执也会提醒。此时 `modlens_read_image` 仍可用——以文字转写代替原生视觉（依赖 modlens 插件）。
+
+## 已知限制
+
+- 面向 DSH **0.2.2-rc.5** 的内部接口：设置分区 API、模型菜单 options 槽位、tools DSL、typert 远程服务标记、subagent spawn 选项。DSH 升级可能使插件失效，直至适配。
+- 备选链依赖同样的内部接口：运行期重派依赖宿主的子代理错误终态事件，宿主的 subagent 消息接口不提供会话中途的模型覆盖——同样随版本锚定。
+- MCP 工具在其服务连接后才注册、断开即注销，因此外部工具列表与只读掩码总在每次读取/委派时现算。
+- 「全部是查询类」服务清单（`ALWAYS_QUERY_SERVICES`）与内置只读候选清单是维护常量；各自扩一行即可。
+- 「视觉」标记完全依赖 llm 适配器的 `inputModalities` 报告：不报告的适配器其模型不标（按未知处理，绝不假设为非视觉）。
+- 客户端半逐字携带宿主半纯配置层的镜像（两者跑在独立 realm）；`test/parity.test.js` 保证逐字节一致。
+- 设置页由插件自行渲染（非自动生成表单）：宿主设置 UI 变形时，分区可能需要跟着调。
+
+## 来源与许可
+
+- 派生自 [alvinunreal/oh-my-opencode-slim](https://github.com/alvinunreal/oh-my-opencode-slim)，后者派生自 [code-yeongyu/oh-my-opencode](https://github.com/code-yeongyu/oh-my-opencode) —— 见 [NOTICE](./NOTICE)。
+- 本包：MIT，见 [LICENSE](./LICENSE)。
+
+## 开发
 
 ```sh
-npm install      # dev deps only (react, react-dom, happy-dom); runtime deps: none
-npm test         # node --test test/ — one command, all layers (318 tests)
+npm install      # dev 依赖（react, react-dom, happy-dom）+ 唯一运行时依赖 zod
+npm test         # node --test test/ — 一条命令跑全部层
+npm run check    # 提交门禁：全部 .js 语法检查 + 全量测试
 ```
 
-Test layers:
-
-- `test/manifest.test.js` — manifest, patch file, locale meta, license docs.
-- `test/host-half.test.js` + `test/delegation.test.js` — A-layer fake-host tests: `index.js` loaded as native ESM exactly as the Cordis loader does, delegation catalog/prompts/tool schema/spawn bookkeeping/live-config selectors/child rules.
-- `test/parity.test.js` — runs the host `config.js` pure layer and the verbatim client-half mirror over a shared input battery and asserts byte-identical results.
-- `test/*-ui.test.js` + `test/helpers/` — B-layer interface tests: `client.js` evaluated as a **classic script in a `node:vm` context**, materialized with a `fakeRequire` that resolves only the host React seeds, driven in happy-dom through `act`.
-
-Dev notes:
-
-- **DOM: happy-dom.** Pure JavaScript (no native build on Windows), sufficient for mount → render → click → text. React seeds match the host's React 18.3.1 via the `react@^18.3.1` dev dependency.
-- **Registry.** Development installs used the default `registry.npmjs.org`; if unreachable, rerun with `--registry=https://registry.npmmirror.com`.
-- **`__test` convention.** The client factory may expose `__test` with pure, host-independent pieces for the harness; the loader ignores unknown keys. Keep `__test` free of host-coupled side effects.
-- **Top-level purity.** The harness withholds `document` while evaluating `client.js`; all side effects must run inside the factory at materialization (that is also when the `<style data-plugin="dsh-opencode-slim">` tag is injected and evicted).
-- **Client language.** `client.js` is hand-written classic-script JavaScript (no bundler, no import/export, no JSX). Host React seeds: `react`, `react/jsx-runtime`.
+pre-commit hook（`core.hooksPath` → `scripts/hooks`）跑同一道门禁。维护者细节——测试分层与客户端半约束——在 [docs/development.md](./docs/development.md)；编码标准见 [CODING_STANDARDS.md](./CODING_STANDARDS.md)。

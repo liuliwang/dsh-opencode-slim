@@ -1,0 +1,40 @@
+# 开发与测试
+
+README 只保留最简开发入口；本文是维护者视角的细节。
+
+## 命令
+
+```sh
+npm install      # dev 依赖（react, react-dom, happy-dom）+ 唯一运行时依赖 zod
+npm test         # prepare-test-env + node --test test/，一条命令跑全部层
+npm run check    # 提交门禁：全部 .js 语法检查 + 全量测试
+```
+
+- `npm run check` 依次执行 `scripts/check-syntax.mjs`（对所有 JS 做语法检查）、`scripts/prepare-test-env.mjs`、`node --test test/`。
+- pre-commit hook 经 `git config core.hooksPath scripts/hooks` 生效，`scripts/hooks/pre-commit` 跑的就是同一道门禁。
+- Registry 备注：开发安装默认 `registry.npmjs.org`；不可达时加 `--registry=https://registry.npmmirror.com` 重跑。
+- 测试数量不要写死进文档（会漂移），以 `npm test` 的输出为准。
+
+## 测试分层地图
+
+19 个测试文件（`test/*.test.js`）+ `test/helpers/`（fake-require、plugin-ctx 的 inject-guard fake、dom、host-module-hook）：
+
+- `manifest.test.js` — 清单、patch 文件（[cordis.patch.yml](../cordis.patch.yml)）、locale 元数据、许可文档。
+- `host-half.test.js`、`delegation.test.js` — A 层 fake-host：`index.js` 按 Cordis loader 的方式以原生 ESM 加载；覆盖委派目录、提示词、工具 schema、spawn 记账、live-config 选择器与子代理规则。
+- `config.test.js` — 纯配置层（宿主半与客户端半共享逻辑的唯一事实源）。
+- `typert.test.js` — typert face：endpoints、codecs、registry 声明（含 watch 可取消流等标注）。
+- `scheme.test.js` / `model-effort.test.js` / `external-tools.test.js` / `readonly-tools.test.js` — 领域纯函数：方案 CRUD 与回落、档位锁定与备选链、外部工具四态、只读掩码。
+- `parity.test.js` — 宿主 `config.js` 纯层与客户端逐字镜像跑同一输入电池，断言逐字节一致。
+- `client-interface.test.js` / `scheme-ui.test.js` / `model-effort-ui.test.js` / `fallback-settings-ui.test.js` / `external-tools-ui.test.js` — B 层客户端 UI：`client.js` 以 **classic script 在 `node:vm` 上下文**求值，`fakeRequire` 只解析宿主 React 种子，在 happy-dom 里经 `act` 驱动。
+- `external-tools-wire.test.js` — 外部工具的 wire/typert face（registry 端点声明与客户端内联端点的一致性）。
+- `import-discipline.test.js` — 宿主半导入纪律：先静态导入 test/helpers/host-module-hook.js，宿主模块一律 `await import()`。
+- `inject-realm.test.js` — inject 声明覆盖扫描 + inject-guard fake（见 CODING_STANDARDS.md 的服务流动规则）。
+- `repo-hygiene.test.js` — git 索引卫生：artifact 与凭据形文件（`tmp-debug/`、`ui-mock/`、`host-diag.log` 等）不入库。
+
+## 客户端半约束
+
+- **DOM：happy-dom。** 纯 JavaScript（Windows 上无原生构建），足以覆盖 mount → render → click → text。React 种子经 `react@^18.3.1` dev 依赖与宿主 React 18.3.1 对齐。
+- **`__test` 约定。** 客户端工厂可在 `__test` 上暴露纯的、与宿主无关的部件供测试取用；loader 忽略未知键。保持 `__test` 无宿主耦合副作用。
+- **Top-level purity。** 求值 `client.js` 时 harness 会扣住 `document`；一切副作用都必须在物化时的工厂内运行（`<style data-plugin="dsh-opencode-slim">` 标签的注入与清除也在此时发生）。
+- **Client language。** `client.js` 是手写 classic-script JavaScript（无打包器、无 import/export、无 JSX）。宿主 React 种子：`react`、`react/jsx-runtime`。
+- **zod 的两副面孔。** 宿主半 `typert.js` 以 ESM 直接 `import zod`（package.json 声明 `zod ^4.6.6`）；客户端半把 zod 当宿主共享模块懒解析，缺失时惰性降级——codec 工厂不构建，页面只校验「create 是函数」且从不调用。
