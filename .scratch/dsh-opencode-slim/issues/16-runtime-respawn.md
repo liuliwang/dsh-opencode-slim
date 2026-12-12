@@ -4,7 +4,7 @@
 
 **Blocked by:** 15（备选模型字段与委派回退链）
 
-**Status:** done (implemented by fixer-2 @ce1bb1d on slim/16-runtime-respawn, 2026-12-12；331 tests green（全仓，含 15/07 既有测试）；监听面选型见 Comments 实现核实；设置页 UI 归 17)
+**Status:** done (implemented by fixer-2 @ce1bb1d on slim/16-runtime-respawn, merged to integration/slim @33713e1, lead 复核+复跑 331 tests green, 2026-12-12；监听面选型见 Comments 实现核实；设置页 UI 归 17；Desktop 实机验证归 09)
 
 - [x] 子代理以 error 终局、备选已配置且预检通过 → 自动重派一次，用备选模型与备选强度；重派子代理走既有的全新上下文组装（提示词、工具掩码、vision caveat 等与正常委派一致）。
 - [x] 重派任务文本附「先检查现状」说明。
