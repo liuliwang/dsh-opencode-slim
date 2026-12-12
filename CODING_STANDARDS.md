@@ -19,7 +19,7 @@ Review 时必读。规则按可判定性分两类：机械规则已由测试固�
 - 声明 `export const inject = ['…']` 后，只在插件自身上下文（apply/wireDelegation 收到的 `ctx`）读取这些服务。
 - 机械强制：`test/inject-realm.test.js`（声明覆盖源码扫描 + inject 子上下文函数体扫描 + agent 域白名单）与 `test/helpers/plugin-ctx.js` 的 inject-guard 保真 fake（child 未声明读法抛错）。
 - fake host 的对齐纪律：`test/helpers/plugin-ctx.js` 只提供声明过的服务；给 fake 增加任何未声明服务都是倒退。
-- 原理与实证：R7 / R7b（`research/dsh-buildfree-plugin.md`），实机探针 2026-12-10。
+- 原理与实证：R7 / R7b（`docs/research/dsh-buildfree-plugin.md`），实机探针 2026-12-10。
 
 ## 机械规则
 
