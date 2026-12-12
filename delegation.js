@@ -52,13 +52,19 @@
 //     spawns on it (with fallbackEffort) when it passes; only when no
 //     configured route survives does the child spawn on the parent's route.
 //     The tool result always names the route actually used and carries the
-//     full reason. Runtime-only model failures are the host's business: the
-//     child settles with stopReason 'error' and the subagent manager injects
-//     a settlement notice into the parent's inbox
+//     full reason. Runtime-only model failures (ticket 16): the child still
+//     settles with stopReason 'error' and the subagent manager injects the
+//     settlement notice into the parent's inbox
 //     (@deepseek-ai/dsh-subagent manager.ts:1104-1141,
-//     continuation-messages.ts:106-176) — no retry, no duplicate child, and
-//     this plugin spawns nothing in response (runtime re-delegation is
-//     ticket 16).
+//     continuation-messages.ts:106-176) — the plugin never intercepts that.
+//     On top of it the plugin watches the activation's own `result` promise
+//     (the host resolves it only AFTER the settlement notice: the manager's
+//     settle order is notify → lifecycle event → result), and respawns the
+//     specialist ONCE on the fallback route when the child ended in error,
+//     the fallback is configured, and its route preflight passes at respawn
+//     time. The respawned child is never watched again, so a second runtime
+//     failure stays terminal; a cancelled delegation (signal aborted) is not
+//     resurrected either.
 //   * The assignment is never checked against the 「子代理委派」 page's model
 //     whitelist: that Session policy gates only explicit per-call selection
 //     (model-selection.ts:100-128 `requestedAgentOptions`); configured values
@@ -352,6 +358,96 @@ async function spawnSpecialist({ delegation, parent, subagents, signal, speciali
 }
 
 /**
+ * The one-sentence caveat appended to a respawned child's task (ticket 16,
+ * spec D): the failed attempt may have left half-done changes behind, so the
+ * fresh child must re-check the current state before continuing.
+ */
+const RESPAWN_NOTE = '上次尝试运行中失败，可能有半成品改动，先检查现状再继续。';
+
+/**
+ * Ticket 16: watch one plugin-initiated delegation's terminal result and
+ * respawn the specialist ONCE on its fallback route when the child settles
+ * with stopReason 'error'.
+ *
+ * Seam (verified against the extracted host sources, node_modules/.dsh-host
+ * @deepseek-ai/dsh-subagent): `startActivation` returns a `SubagentActivation`
+ * whose `result` is a promise of the settle outcome (types.ts:49-66;
+ * stopReason ∈ 'completed'|'aborted'|'error'|'max-tokens'|'refusal',
+ * types.ts:241-255). The manager resolves it LAST in its settle path
+ * (notifySettlement → lifecycle event → result resolve, manager.ts:1104-1141),
+ * so when this watcher fires the host has already delivered the error notice
+ * to the parent — the plugin adds the respawn on top and never intercepts or
+ * swallows the notice. A `subagent/end` listener is deliberately NOT used:
+ * the promise needs no new event wiring and cannot double-fire.
+ *
+ * The three no-respawn boundaries (ticket 16 acceptance): the fallback slot
+ * is unconfigured (`assignmentFallbackOptions` undefined — also covers an
+ * 'inherit' primary, whose chain never starts); the fallback route preflight
+ * fails at respawn time (`routeFailureReason`, re-run fresh so a
+ * since-recovered route can still take the retry; a missing llm service
+ * counts as failed, same as the ticket-15 chain); or the respawned child
+ * fails again — the respawn spawn gets NO watcher of its own, so at most one
+ * respawn happens per delegation. An aborted parent signal (user cancelled
+ * the delegation) never resurrects a child either.
+ *
+ * The respawn walks the exact same assembly path as a normal delegation:
+ * `reserveChild` + `spawnSpecialist`, so the child picks up the role prompt
+ * section, the read-only allow mask from the assignment's `externalTools`,
+ * the leaf deny mask, the same label/first-line rule, and the name-collision
+ * suffix (the failed child's name is already in the ledger, so the respawn
+ * lands on `code-2`). The task is the original text plus RESPAWN_NOTE.
+ *
+ * Everything degrades: this runs detached from `execute` (which already
+ * returned its receipt), so any failure is swallowed — never an unhandled
+ * rejection, and the host's own settlement flow is untouched. Without a
+ * `result` promise (minimal fake hosts) this is a no-op.
+ */
+function armRuntimeRespawn({ config, delegation, parent, subagents, signal, specialist, task, cwd, getLlm, started }) {
+  const settle = started?.result;
+  if (typeof settle?.then !== 'function') return;
+  void settle
+    .then(async (result) => {
+      try {
+        if (result?.stopReason !== 'error') return;
+        if (signal?.aborted === true) return;
+        // Fresh assignment read: a settings change between the spawn and the
+        // settle applies here, exactly like the per-call reads of ticket 07.
+        const assignment = specialistAssignment(config, specialist.code);
+        const fallbackOptions = assignmentFallbackOptions(assignment);
+        if (fallbackOptions === undefined) return; // boundary: no fallback configured
+        const llm = typeof getLlm === 'function' ? getLlm() : undefined;
+        const fallbackReason =
+          llm === undefined
+            ? '路由预检不可用：llm 服务缺失'
+            : await routeFailureReason(llm, parentRouteOf(parent), fallbackOptions, signal);
+        if (fallbackReason !== null) return; // boundary: fallback route unusable now
+        const respawnId = `slim-${randomUUID()}`;
+        delegation.reserveChild(respawnId, specialist.code, assignment?.externalTools);
+        try {
+          await spawnSpecialist({
+            delegation,
+            parent,
+            subagents,
+            signal,
+            specialist,
+            task: `${task}\n${RESPAWN_NOTE}`,
+            cwd,
+            childId: respawnId,
+            agentOptions: fallbackOptions,
+          });
+        } finally {
+          delegation.releaseChild(respawnId);
+        }
+      } catch {
+        /* degrade: a failed respawn must never surface as an unhandled rejection */
+      }
+    })
+    .catch(() => {
+      /* the activation result rejects when capture fails; nothing to respawn on */
+    });
+}
+
+/**
  * Build the `slim_delegate` tool definition. The `agent` enum reflects the
  * enabled specialists at attach time; `execute` re-reads the live config so a
  * specialist disabled mid-session is rejected with an actionable message.
@@ -482,8 +578,9 @@ export function createDelegateTool({ config, delegation, liveNow, getLlm, subage
         // only provider/model/effort resolution failures surface here; a
         // model that fails only at runtime reaches the parent as the host's
         // settlement notice with stopReason 'error' — dsh-subagent
-        // manager.ts:1104-1141 — and this tool neither retries nor spawns a
-        // replacement child: runtime re-delegation is ticket 16.)
+        // manager.ts:1104-1141 — and the armRuntimeRespawn watcher armed
+        // below adds one fallback respawn on top; the notice itself is never
+        // intercepted.)
         const parentOptions = parentRouteOf(exec.agent);
         const llm = typeof getLlm === 'function' ? getLlm() : undefined;
         const primaryReason =
@@ -536,6 +633,22 @@ export function createDelegateTool({ config, delegation, liveNow, getLlm, subage
           cwd: args.cwd,
           childId,
           agentOptions,
+        });
+        // Ticket 16: arm the one-shot runtime-respawn watcher. The receipt
+        // below still returns immediately; the watcher fires only if the
+        // child later settles with stopReason 'error', and never on the
+        // respawned child itself.
+        armRuntimeRespawn({
+          config,
+          delegation,
+          parent: exec.agent,
+          subagents,
+          signal: exec.signal,
+          specialist,
+          task: args.task,
+          cwd: args.cwd,
+          getLlm,
+          started,
         });
         return {
           agent: specialist.code,
