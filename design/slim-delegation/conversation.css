@@ -1,0 +1,49 @@
+/* 对话页两屏共用样式（conversation.html = 启用态，conversation-off.html = 停用态）。
+   插件行几何与 token 对齐 client.js composerrow（13px/18px 主标签 + 12px 次状态 + 40×24 开关）。 */
+body { margin: 0; }
+
+/* ── 宿主对话面近似底衬（仅为评审上下文，非交付对象）── */
+.conv { position: relative; width: 100%; height: 100vh; box-sizing: border-box; display: flex; flex-direction: column; background: var(--dsh-bg); color: var(--dsh-fg); font: 400 14px/1.5 var(--dsh-font); color-scheme: light dark; --conv-muted: light-dark(#62676e, #adb2b8); --conv-accent-text: light-dark(#3260cd, #7aa2f7); --conv-accent-badge: light-dark(#3260cd, #3b66d8); --conv-shadow: light-dark(0 8px 24px rgba(0, 0, 0, 0.12), 0 8px 24px rgba(0, 0, 0, 0.4)); }
+.conv .msgs { flex: 1; overflow: auto; width: 100%; max-width: 860px; margin: 0 auto; box-sizing: border-box; padding: 36px 48px 16px; display: flex; flex-direction: column; gap: 20px; }
+.conv .msg { display: flex; gap: 12px; }
+.conv .avatar { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--dsh-hover); color: var(--conv-muted); font-size: 12px; display: flex; align-items: center; justify-content: center; margin-top: 2px; }
+.conv .who { font-size: 12px; color: var(--conv-muted); margin-bottom: 2px; }
+.conv .bubble-user { background: var(--dsh-card); border: 1px solid var(--dsh-line); border-radius: 12px; padding: 8px 12px; display: inline-block; }
+.conv .msg-user { flex-direction: row-reverse; }
+.conv .msg-user .avatar { background: var(--conv-accent-badge); color: #ffffff; }
+.conv .msg-user .side { text-align: right; }
+.conv .placeholder { color: var(--conv-muted); }
+
+.conv .composer-wrap { flex: none; display: flex; justify-content: center; padding: 0 48px 28px; }
+.conv .composer { position: relative; width: 760px; box-sizing: border-box; background: var(--dsh-card); border: 1px solid var(--dsh-line); border-radius: 16px; padding: 14px 14px 12px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04); }
+.conv .composer-input { min-height: 24px; font-size: 14px; color: var(--conv-muted); }
+.conv .composer-bottom { display: flex; align-items: center; justify-content: space-between; margin-top: 30px; }
+.conv .model-btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border-radius: 8px; border: 0; background: none; cursor: pointer; font-size: 13px; color: var(--conv-muted); }
+.conv .model-btn:hover { background: var(--dsh-hover); }
+.conv .chev { font-size: 12px; }
+.conv .send { width: 32px; height: 32px; border-radius: 50%; border: 0; background: var(--conv-accent-badge); color: #ffffff; font-size: 14px; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+
+/* ── 宿主「模型/选项」菜单（展开态，整卡锚在 composer 上方）── */
+.conv .menu { position: absolute; left: 0; bottom: calc(100% + 10px); width: 320px; box-sizing: border-box; background: var(--dsh-card); border: 1px solid var(--dsh-line); border-radius: 16px; box-shadow: var(--conv-shadow); padding: 6px; z-index: 30; }
+.conv .msection { font-size: 12px; color: var(--conv-muted); padding: 8px 10px 4px; }
+.conv .mdiv { height: 1px; background: var(--dsh-line); margin: 6px 4px; }
+.conv .mitem { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; padding: 0 10px; border-radius: 8px; font-size: 13px; color: var(--dsh-fg); }
+.conv .mitem:hover { background: var(--dsh-hover); }
+.conv .mcheck { color: var(--conv-accent-text); font-size: 12px; }
+.conv .mname { white-space: nowrap; }
+/* 宿主自带「Team 模式」开关项（36×20 宿主规格开关） */
+.conv .hostrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; padding: 0 10px; font-size: 13px; }
+.conv .hsw { position: relative; flex: none; width: 36px; height: 20px; border-radius: 10px; background: var(--dsh-accent); }
+.conv .hsw .knob { position: absolute; top: 2px; right: 2px; width: 16px; height: 16px; border-radius: 50%; background: #ffffff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2); }
+
+/* ── 插件行（评审对象）── */
+.conv .pluginrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 34px; padding: 6px 10px; box-sizing: border-box; border-radius: 8px; user-select: none; }
+.conv .pluginrow:hover { background: var(--dsh-hover); }
+.conv .pluginrowtext { display: flex; align-items: baseline; min-width: 0; }
+.conv .pluginrowlabel { font-size: 13px; line-height: 18px; color: var(--dsh-fg); white-space: nowrap; }
+.conv .pluginrowmeta { font-size: 12px; line-height: 18px; color: var(--conv-muted); margin-left: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 插件 Switch 组件（与设置页同款 40×24）：默认停用态，.on 为启用态 */
+.conv .psw { position: relative; flex: none; width: 40px; height: 24px; border-radius: 12px; border: 0; padding: 0; cursor: pointer; background: var(--dsh-hover); }
+.conv .psw .knob { position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%; background: #ffffff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2); }
+.conv .psw.on { background: var(--dsh-accent); }
+.conv .psw.on .knob { left: 18px; }

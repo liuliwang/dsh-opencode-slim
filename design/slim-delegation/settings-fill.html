@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=768">
+<meta name="dsh-design" content="dshplugin 768x800">
+<title>填充模式 · 智能体团队</title>
+<link rel="stylesheet" href="dsh-shell.css">
+<!-- 视口 <768px 时宿主设置面板铺满视口：标题行 + 横向分区条 + 分区内容（此处演示该形态，并展示「?」说明浮层展开态） -->
+<style>
+.slimfill { position: relative; display: flex; flex-direction: column; width: 768px; height: 800px; box-sizing: border-box; background: var(--dsh-card); color: var(--dsh-fg); font: 400 14px/1.5 var(--dsh-font); color-scheme: light dark; --slimfill-muted: light-dark(#62676e, #adb2b8); }
+.slimfill .slimfill-top { flex: none; height: 54px; padding: 0 16px; display: flex; align-items: center; justify-content: space-between; font-size: 16px; font-weight: 500; }
+.slimfill .slimfill-x { width: 28px; height: 28px; border-radius: var(--dsh-radius-sm); display: flex; align-items: center; justify-content: center; color: var(--dsh-muted); }
+.slimfill .slimfill-i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; display: block; }
+.slimfill .slimfill-strip { flex: none; height: 48px; padding: 0 12px; display: flex; align-items: center; gap: 4px; border-top: 1px solid var(--dsh-line); border-bottom: 1px solid var(--dsh-line); overflow: hidden; }
+.slimfill .slimfill-cell { height: 36px; padding: 0 12px; border-radius: var(--dsh-radius-sm); display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--slimfill-muted); white-space: nowrap; }
+.slimfill .slimfill-cell.on { background: var(--dsh-hover); color: var(--dsh-fg); }
+.slimfill .slimfill-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 12px 16px 16px; background: var(--dsh-card); }
+</style>
+</head>
+<body>
+<div class="slimfill">
+  <div class="slimfill-top"><span>设置</span><span class="slimfill-x"><svg class="slimfill-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></span></div>
+  <div class="slimfill-strip">
+    <span class="slimfill-cell">账号与余额</span>
+    <span class="slimfill-cell">通用设置</span>
+    <span class="slimfill-cell">模型</span>
+    <span class="slimfill-cell">内置插件</span>
+    <span class="slimfill-cell">Agent 预设</span>
+    <span class="slimfill-cell on">智能体团队</span>
+  </div>
+  <div class="slimfill-body">
+    <c-slim-settings pop="1"></c-slim-settings>
+  </div>
+</div>
+</body>
+</html>

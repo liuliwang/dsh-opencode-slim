@@ -1,0 +1,256 @@
+<div class="slim-set">
+  <header class="slim-head">
+    <h2 class="slim-h2">智能体团队</h2>
+    <p class="slim-intro">给每个智能体指定模型，改完立即生效。</p>
+  </header>
+
+  <section class="slim-card slim-page" aria-label="页级设置">
+    <div class="slim-prow">
+      <div class="slim-pinfo">
+        <div class="slim-pt">智能体团队名称</div>
+        <div class="slim-pd">保存好的模型分配，可备多套随时切换</div>
+      </div>
+      <div class="slim-pacts">
+        <button type="button" class="slim-dd slim-dd-s"><span>默认</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <button type="button" class="slim-ib" aria-label="新建方案" title="新建"><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button type="button" class="slim-ib slim-off" aria-label="重命名方案（默认方案不可重命名）" title="重命名" disabled><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg></button>
+        <button type="button" class="slim-ib slim-off" aria-label="删除方案（默认方案不可删除）" title="删除" disabled><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13"/></svg></button>
+      </div>
+    </div>
+    <div class="slim-prow">
+      <div class="slim-pinfo">
+        <div class="slim-pt">启用智能体团队</div>
+        <div class="slim-pd">关掉后全部停用，设置保留</div>
+      </div>
+      <button type="button" class="slim-sw on" role="switch" aria-checked="true" aria-label="启用智能体团队"><span class="slim-knob"></span></button>
+    </div>
+    <div class="slim-prow slim-rel">
+      <div class="slim-pinfo">
+        <div class="slim-pt">智能体团队优先<button type="button" class="slim-q" aria-label="智能体团队优先的详细说明"><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.2a2.5 2.5 0 1 1 3.5 2.3c-.8.4-1.1 1-1.1 1.7"/><path d="M12 16.8v.1"/></svg></button></div>
+        <div class="slim-pd">默认只走智能体团队，隐藏通用「子智能体」工具</div>
+      </div>
+      <button type="button" class="slim-sw on" role="switch" aria-checked="true" aria-label="智能体团队优先"><span class="slim-knob"></span></button>
+      <div class="slim-pop" data-if="pop" role="note">
+        打开后只走智能体团队，通用「子智能体」工具不再可用。要继承当前会话上下文，用 <code>subagent_fork</code>；要大规模并行扇出，用 <code>workflow</code>。关掉后恢复子智能体工具。
+      </div>
+    </div>
+  </section>
+
+  <div class="slim-sechead">子智能体设置</div>
+
+  <article class="slim-card slim-agent">
+    <div class="slim-arow">
+      <div class="slim-aid"><span class="slim-aname">侦察</span><span class="slim-acode">explorer</span></div>
+      <span class="slim-aduty">读代码查资料</span><span class="slim-chip">只读</span>
+      <span class="slim-space"></span>
+      <button type="button" class="slim-sw on" role="switch" aria-checked="true" aria-label="启用侦察"><span class="slim-knob"></span></button>
+    </div>
+    <div class="slim-grid">
+      <div class="slim-cell">
+        <span class="slim-cap">模型</span>
+        <button type="button" class="slim-dd"><span>跟随主会话</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+      </div>
+      <div class="slim-cell">
+        <span class="slim-cap">推理强度</span>
+        <button type="button" class="slim-dd slim-lock"><span>跟随</span></button>
+      </div>
+      <div class="slim-cell">
+        <span class="slim-cap">外部工具</span>
+        <button type="button" class="slim-dd"><span>全部</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+      </div>
+    </div>
+    <div class="slim-sub">
+      <div class="slim-cell">
+        <span class="slim-cap">备选模型</span>
+        <button type="button" class="slim-dd slim-lock"><span>跟随</span></button>
+      </div>
+      <div class="slim-cell">
+        <span class="slim-cap">备选强度</span>
+        <button type="button" class="slim-dd slim-lock"><span>跟随</span></button>
+      </div>
+    </div>
+  </article>
+
+  <article class="slim-card slim-agent">
+    <div class="slim-arow">
+      <div class="slim-aid"><span class="slim-aname">顾问</span><span class="slim-acode">oracle</span></div>
+      <span class="slim-aduty">方案取舍、评风险</span><span class="slim-chip">只读</span>
+      <span class="slim-space"></span>
+      <button type="button" class="slim-sw on" role="switch" aria-checked="true" aria-label="启用顾问"><span class="slim-knob"></span></button>
+    </div>
+    <div class="slim-grid">
+      <div class="slim-cell">
+        <span class="slim-cap">模型</span>
+        <button type="button" class="slim-dd"><span>DeepSeek V4.1</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+      </div>
+      <div class="slim-cell">
+        <span class="slim-cap">推理强度</span>
+        <button type="button" class="slim-dd"><span>默认</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+      </div>
+      <div class="slim-cell">
+        <span class="slim-cap">外部工具</span>
+        <button type="button" class="slim-dd"><span>全部</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+      </div>
+    </div>
+    <div class="slim-sub">
+      <div class="slim-cell">
+        <span class="slim-cap">备选模型</span>
+        <button type="button" class="slim-dd"><span>GLM-4.7</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+      </div>
+      <div class="slim-cell">
+        <span class="slim-cap">备选强度</span>
+        <button type="button" class="slim-dd"><span>默认</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+      </div>
+    </div>
+  </article>
+
+  <article class="slim-card slim-agent">
+    <div class="slim-arow">
+      <div class="slim-aid"><span class="slim-aname">设计</span><span class="slim-acode">designer</span></div>
+      <span class="slim-aduty">写界面和交互</span>
+      <span class="slim-space"></span>
+      <button type="button" class="slim-sw on" role="switch" aria-checked="true" aria-label="启用设计"><span class="slim-knob"></span></button>
+    </div>
+    <div class="slim-grid">
+      <div class="slim-cell">
+        <span class="slim-cap">模型</span>
+        <button type="button" class="slim-dd"><span>GLM-4.7</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+      </div>
+      <div class="slim-cell">
+        <span class="slim-cap">推理强度</span>
+        <button type="button" class="slim-dd"><span>默认</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+      </div>
+      <div class="slim-cell">
+        <span class="slim-cap">外部工具</span>
+        <button type="button" class="slim-dd slim-fix"><span>全部</span></button>
+      </div>
+    </div>
+    <div class="slim-sub">
+      <div class="slim-cell">
+        <span class="slim-cap">备选模型</span>
+        <button type="button" class="slim-dd"><span>跟随主会话</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+      </div>
+      <div class="slim-cell">
+        <span class="slim-cap">备选强度</span>
+        <button type="button" class="slim-dd slim-lock"><span>跟随</span></button>
+      </div>
+    </div>
+  </article>
+
+  <article class="slim-card slim-agent">
+    <div class="slim-arow">
+      <div class="slim-aid"><span class="slim-aname">修复</span><span class="slim-acode">fixer</span></div>
+      <span class="slim-aduty">修问题、改代码</span>
+      <span class="slim-space"></span>
+      <button type="button" class="slim-sw on" role="switch" aria-checked="true" aria-label="启用修复"><span class="slim-knob"></span></button>
+    </div>
+    <div class="slim-grid">
+      <div class="slim-cell">
+        <span class="slim-cap">模型</span>
+        <button type="button" class="slim-dd slim-err"><span>Kimi K2.5</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+      </div>
+      <div class="slim-cell">
+        <span class="slim-cap">推理强度</span>
+        <button type="button" class="slim-dd"><span>高</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+      </div>
+      <div class="slim-cell">
+        <span class="slim-cap">外部工具</span>
+        <button type="button" class="slim-dd slim-fix"><span>全部</span></button>
+      </div>
+      <div class="slim-alert">该模型当前不可用，派任务时会改用备选或主会话模型</div>
+    </div>
+    <div class="slim-sub">
+      <div class="slim-cell">
+        <span class="slim-cap">备选模型</span>
+        <button type="button" class="slim-dd"><span>MiniMax M2</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+      </div>
+      <div class="slim-cell">
+        <span class="slim-cap">备选强度</span>
+        <button type="button" class="slim-dd"><span>默认</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+      </div>
+    </div>
+  </article>
+
+  <article class="slim-card slim-agent">
+    <div class="slim-arow">
+      <div class="slim-aid"><span class="slim-aname">观察</span><span class="slim-acode">observer</span></div>
+      <span class="slim-aduty">看图：截图与图表</span><span class="slim-chip">只读</span>
+      <span class="slim-space"></span>
+      <button type="button" class="slim-sw on" role="switch" aria-checked="true" aria-label="启用观察"><span class="slim-knob"></span></button>
+    </div>
+    <div class="slim-grid">
+      <div class="slim-cell">
+        <span class="slim-cap">模型</span>
+        <button type="button" class="slim-dd"><span>Qwen4-Max</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+      </div>
+      <div class="slim-cell">
+        <span class="slim-cap">推理强度</span>
+        <button type="button" class="slim-dd"><span>默认</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+      </div>
+      <div class="slim-cell">
+        <span class="slim-cap">外部工具</span>
+        <button type="button" class="slim-dd"><span>已选 3 个</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+      </div>
+      <div class="slim-vnote">当前模型不支持图片输入</div>
+    </div>
+    <div class="slim-sub">
+      <div class="slim-cell">
+        <span class="slim-cap">备选模型</span>
+        <button type="button" class="slim-dd"><span>跟随主会话</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+      </div>
+      <div class="slim-cell">
+        <span class="slim-cap">备选强度</span>
+        <button type="button" class="slim-dd slim-lock"><span>跟随</span></button>
+      </div>
+    </div>
+  </article>
+</div>
+
+<style>
+.slim-set { display: flex; flex-direction: column; gap: 12px; color: var(--dsh-fg); font: 400 14px/1.5 var(--dsh-font); color-scheme: light dark; --slim-muted: light-dark(#62676e, #adb2b8); --slim-red: light-dark(#c93b32, #e5786d); --slim-popshadow: light-dark(0 8px 24px rgba(0, 0, 0, 0.12), 0 8px 24px rgba(0, 0, 0, 0.4)); }
+.slim-set .slim-i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; display: block; }
+.slim-set .slim-h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.slim-set .slim-intro { margin: 2px 0 0; font-size: 13px; color: var(--slim-muted); }
+.slim-set .slim-card { border: 1px solid var(--dsh-line); border-radius: var(--dsh-radius-lg); background: var(--dsh-card); box-sizing: border-box; }
+.slim-set .slim-page { display: flex; flex-direction: column; }
+.slim-set .slim-prow { display: flex; align-items: center; gap: 16px; padding: 12px 16px; min-width: 0; }
+.slim-set .slim-prow + .slim-prow { border-top: 1px solid var(--dsh-line); }
+.slim-set .slim-pinfo { flex: 1 1 auto; min-width: 0; }
+.slim-set .slim-pt { font-size: 14px; font-weight: 500; display: flex; align-items: center; gap: 6px; }
+.slim-set .slim-pd { margin-top: 2px; font-size: 12px; color: var(--slim-muted); }
+.slim-set .slim-pacts { display: flex; align-items: center; gap: 8px; flex: none; }
+.slim-set .slim-q { width: 24px; height: 24px; padding: 0; border: 0; background: none; color: var(--slim-muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; border-radius: 50%; }
+.slim-set .slim-q .slim-i { width: 14px; height: 14px; }
+.slim-set .slim-ib { width: 28px; height: 28px; border: 1px solid var(--dsh-line); border-radius: var(--dsh-radius-sm); background: none; color: var(--dsh-fg); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
+.slim-set .slim-ib .slim-i { width: 14px; height: 14px; }
+.slim-set .slim-ib.slim-off { opacity: 0.4; cursor: default; }
+.slim-set .slim-dd { height: 30px; border: 1px solid var(--dsh-line); border-radius: var(--dsh-radius-sm); background: var(--dsh-bg); color: var(--dsh-fg); display: inline-flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 8px 0 10px; font-size: 13px; font-family: inherit; cursor: pointer; min-width: 0; width: 100%; box-sizing: border-box; }
+.slim-set .slim-dd > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slim-set .slim-dd .slim-i { width: 12px; height: 12px; color: var(--slim-muted); }
+.slim-set .slim-dd-s { width: auto; min-width: 96px; padding-right: 6px; }
+.slim-set .slim-dd.slim-lock { cursor: default; color: var(--slim-muted); justify-content: flex-start; }
+.slim-set .slim-dd.slim-fix { cursor: default; color: var(--slim-muted); justify-content: flex-start; }
+.slim-set .slim-dd.slim-err { border-color: var(--slim-red); }
+.slim-set .slim-sw { position: relative; flex: none; width: 40px; height: 24px; border-radius: 12px; border: 0; padding: 0; cursor: pointer; background: var(--dsh-hover); }
+.slim-set .slim-sw.on { background: var(--dsh-accent); }
+.slim-set .slim-knob { position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%; background: #ffffff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2); }
+.slim-set .slim-sw.on .slim-knob { left: 18px; }
+.slim-set .slim-sechead { margin: 0 2px; font-size: 12px; color: var(--slim-muted); }
+.slim-set .slim-agent { display: flex; flex-direction: column; gap: 10px; padding: 12px 16px; }
+.slim-set .slim-arow { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.slim-set .slim-aid { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.slim-set .slim-aname { font-size: 14px; font-weight: 600; white-space: nowrap; }
+.slim-set .slim-acode { font: 400 12px/1 var(--dsh-font-code); color: var(--slim-muted); }
+.slim-set .slim-aduty { font-size: 12px; color: var(--slim-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.slim-set .slim-chip { flex: none; font-size: 12px; line-height: 1; color: var(--slim-muted); border: 1px solid var(--dsh-line); border-radius: 4px; padding: 2px 6px; }
+.slim-set .slim-space { flex: 1 1 auto; }
+.slim-set .slim-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px 12px; }
+.slim-set .slim-sub { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; padding-left: 14px; margin-left: 2px; border-left: 1px solid var(--dsh-line); }
+.slim-set .slim-cell { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.slim-set .slim-cap { font-size: 12px; color: var(--slim-muted); }
+.slim-set .slim-alert { grid-column: 1 / -1; font-size: 12px; color: var(--slim-red); }
+.slim-set .slim-vnote { grid-column: 1 / -1; font-size: 12px; color: var(--slim-muted); }
+.slim-set .slim-rel { position: relative; }
+.slim-set .slim-pop { position: absolute; right: 16px; top: calc(100% + 4px); z-index: 5; width: 400px; box-sizing: border-box; border: 1px solid var(--dsh-line); border-radius: var(--dsh-radius-md); background: var(--dsh-card); box-shadow: var(--slim-popshadow); padding: 10px 14px; font-size: 13px; color: var(--dsh-fg); }
+.slim-set .slim-pop code { font: 400 12px var(--dsh-font-code); background: var(--dsh-hover); border-radius: 4px; padding: 1px 4px; }
+</style>

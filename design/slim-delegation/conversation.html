@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="dsh-design" content="dshplugin 1280x800">
+<title>对话页 · 智能体团队（启用）</title>
+<link rel="stylesheet" href="dsh-shell.css">
+<link rel="stylesheet" href="conversation.css">
+</head>
+<body>
+<div class="conv">
+  <div class="msgs">
+    <div class="msg msg-user">
+      <div class="avatar">我</div>
+      <div class="side">
+        <div class="who">我</div>
+        <div class="bubble-user">帮我把当前的团队配置整理成一句说明。</div>
+      </div>
+    </div>
+    <div class="msg">
+      <div class="avatar">DS</div>
+      <div class="side">
+        <div class="who">DeepSeek</div>
+        <div class="placeholder">好的：当前启用智能体团队，5 名专家全部在线，模型跟随主会话。（占位消息，仅作底衬）</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="composer-wrap">
+    <div class="composer">
+      <div class="menu">
+        <div class="msection">模型</div>
+        <div class="mitem"><span class="mname">DeepSeek V4.1 Flash</span><span class="mcheck">✓</span></div>
+        <div class="mitem"><span class="mname">GLM-4.7</span></div>
+        <div class="mitem"><span class="mname">Kimi K2.5</span></div>
+        <div class="mitem"><span class="mname">MiniMax M2</span></div>
+        <div class="mdiv"></div>
+        <div class="hostrow"><span>Team 模式</span><span class="hsw"><span class="knob"></span></span></div>
+        <div class="mdiv"></div>
+        <div class="pluginrow">
+          <span class="pluginrowtext">
+            <span class="pluginrowlabel">智能体团队</span>
+            <span class="pluginrowmeta">已启用 5/5 名专家</span>
+          </span>
+          <button class="psw on" type="button" aria-label="启用智能体团队"><span class="knob"></span></button>
+        </div>
+      </div>
+      <div class="composer-input">给 DeepSeek 发送消息…</div>
+      <div class="composer-bottom">
+        <button class="model-btn" type="button">DeepSeek V4.1 Flash <span class="chev">▾</span></button>
+        <button class="send" type="button" aria-label="发送">↑</button>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

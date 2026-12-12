@@ -10,17 +10,18 @@
 | 侦察 / 顾问 / 设计 / 修复 / 观察 | `explorer` / `oracle` / `designer` / `fixer` / `observer` | 智能体的代号，沿用参考项目 |
 | 只读智能体 | read-only specialist | 侦察、顾问、观察。不能改文件 |
 | 读写智能体 | read-write specialist | 设计、修复。工具与主智能体相同 |
-| 智能体委派 | delegation | 主智能体把任务交给子智能体的行为；分专家委派与通用委派两种，插件默认只提供前者 |
+| 智能体委派 | delegation | 主智能体把任务交给子智能体的行为；分专家委派与通用委派两种，插件默认只提供前者。界面名 2026-12-12 起改为「智能体团队」，见下行 |
+| 智能体团队 | agent team | 设置页分区与对话页入口行的界面名（由「智能体委派」改名）；行为仍按「智能体委派」定义 |
 | 专家委派 | specialist delegation | 通过 `slim_delegate` 把任务交给五类智能体之一；插件管辖的唯一委派出口 |
 | 通用委派 | general delegation | 通过宿主的 `subagent` / `subagent_fork` / `workflow` 起子代理；插件不接管，「专家委派优先」开启时隐藏 `subagent` |
-| 专家委派优先 | specialists-first | 默认开的设置开关：委派说明偏向专家委派，并隐藏 `subagent`；`subagent_fork` 与 `workflow` 保留 |
+| 专家委派优先 | specialists-first | 默认开的设置开关：委派说明偏向专家委派，并隐藏 `subagent`；`subagent_fork` 与 `workflow` 保留。设置页标签 2026-12-12 起为「智能体团队优先」 |
 | 委派说明 | routing section | 主会话系统提示词里的一段短文字，告诉主智能体什么时候委派给谁 |
-| 指派 | assignment | 某一个智能体的设置：是否启用、模型、推理强度、备选模型、外部工具 |
-| 多智能体方案（简称「方案」） | scheme | 一套起过名字、保存下来的「每个智能体用什么」的搭配 |
+| 指派 | assignment | 某一个智能体的设置：是否启用、模型、推理强度、备选模型、备选强度、外部工具 |
+| 多智能体方案（简称「方案」） | scheme | 一套起过名字、保存下来的「每个智能体用什么」的搭配。设置页标签 2026-12-12 起为「智能体团队名称」 |
 | 跟随主会话 | inherit | 模型选项：主会话用哪个模型，这个智能体就用哪个 |
 | 备选模型 | fallback model | 指派的模型在启动前不可用时改用的备用模型；默认「跟随主会话」。运行期失败重派等行为细节见 spec D 节 |
 | 推理强度 | reasoning effort | 模型的档位，如 low / medium / high；「默认」= 供应商默认 |
 | 外部工具 | external tools | 在 DSH 里连接的 MCP 服务提供的工具 |
 | 查询类工具 | query-only tool | 只读取、不改动任何数据的工具（按工具名判定，见「只读白名单」） |
 | 不可用 | unavailable | 用户选的模型现在用不了（供应商不可路由、目录里有失败记录、或模型已不在目录中） |
-| 总开关 | master switch | 设置页上的「启用智能体委派」 |
+| 总开关 | master switch | 设置页上的「启用智能体团队」（2026-12-12 前的标签为「启用智能体委派」） |
