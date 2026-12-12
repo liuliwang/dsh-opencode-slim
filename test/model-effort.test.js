@@ -84,7 +84,12 @@ test('selectEffort writes effort; the lock rejects it while the model is inherit
   const withModel = C.applyAction(undefined, { type: 'selectModel', agent: 'explorer', model: { provider: 'openai', model: 'gpt-6' } });
   const written = C.applyAction(withModel, { type: 'selectEffort', agent: 'explorer', effort: 'high' });
   same(written.schemes[0].specialists.explorer, {
-    enabled: true, model: { provider: 'openai', model: 'gpt-6' }, effort: 'high', externalTools: 'all',
+    enabled: true,
+    model: { provider: 'openai', model: 'gpt-6' },
+    effort: 'high',
+    fallbackModel: 'inherit',
+    fallbackEffort: 'default',
+    externalTools: 'all',
   });
 });
 

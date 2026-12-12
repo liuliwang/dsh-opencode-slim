@@ -178,7 +178,14 @@
   }
 
   function defaultAssignment() {
-    return { enabled: true, model: 'inherit', effort: 'default', externalTools: 'all' };
+    return {
+      enabled: true,
+      model: 'inherit',
+      effort: 'default',
+      fallbackModel: 'inherit',
+      fallbackEffort: 'default',
+      externalTools: 'all',
+    };
   }
 
   function factoryScheme() {
@@ -201,6 +208,11 @@
     out.enabled = typeof out.enabled === 'boolean' ? out.enabled : true;
     out.model = isModelRef(out.model) ? out.model : 'inherit';
     out.effort = typeof out.effort === 'string' ? out.effort : 'default';
+    // Ticket 15 fallback slot: 'inherit' (= no fallback, current behavior) or
+    // a model ref; a bad value is repaired back to 'inherit', never dropped —
+    // stored schemes keep every field they were written with.
+    out.fallbackModel = isModelRef(out.fallbackModel) ? out.fallbackModel : 'inherit';
+    out.fallbackEffort = typeof out.fallbackEffort === 'string' ? out.fallbackEffort : 'default';
     var tools = out.externalTools;
     var validList = Array.isArray(tools) && tools.every(function (item) { return typeof item === 'string'; });
     out.externalTools = tools === 'all' || validList ? (tools === 'all' ? 'all' : tools.slice()) : 'all';

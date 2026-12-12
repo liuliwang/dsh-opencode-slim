@@ -38,6 +38,16 @@ const AssignmentSchema = z.object({
     ])
     .default('inherit'),
   effort: z.string().default('default'),
+  // Ticket 15 fallback slot: 'inherit' (= no fallback configured) or a model
+  // ref the delegation preflight may fall back to. Same normalization as the
+  // primary route (config.js normalizeAssignment).
+  fallbackModel: z
+    .union([
+      z.const('inherit'),
+      z.object({ provider: z.string().required(), model: z.string().required() }),
+    ])
+    .default('inherit'),
+  fallbackEffort: z.string().default('default'),
   externalTools: z.union([z.const('all'), z.array(z.string())]).default('all'),
 });
 
