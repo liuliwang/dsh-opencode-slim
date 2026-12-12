@@ -319,8 +319,8 @@ test('an unavailable assigned model shows the spec H hint naming the fallback (z
   const { view } = await mountSection(page, zhDict);
   const alert = getByRole(view.container, 'alert');
   assert.equal(alert.textContent, zhDict.modelUnavailableHint);
-  assert.equal(alert.textContent.includes('备选模型'), true, 'the hint names the fallback slot');
-  assert.equal(view.container.textContent.includes('备选模型：指派的模型启动前用不了时改用；运行期失败时用它重派一次。'), true, 'the footnote carries the spec H fallback sentence');
+  assert.equal(alert.textContent.includes('备选'), true, 'the hint names the fallback slot');
+  assert.equal(view.container.textContent.includes('备选模型：指派的模型启动前用不了时改用'), false, 'the footnote is gone (spec H 2026-12-12)');
   await view.unmount();
 });
 
@@ -334,11 +334,11 @@ test('bilingual: English labels, hint, and footnote follow the en dictionary', a
   assert.equal(getAllByRole(view.container, 'button', { name: enDict.fallbackEffortColumn }).length, 5);
   const alert = getByRole(view.container, 'alert');
   assert.equal(alert.textContent, enDict.modelUnavailableHint);
-  assert.equal(alert.textContent.includes('fallback model'), true);
+  assert.equal(alert.textContent.includes('fallback'), true);
   assert.equal(
-    view.container.textContent.includes('The fallback model is used when the assigned model cannot start, and a runtime failure respawns once on it.'),
-    true,
-    'the footnote carries the spec H fallback sentence',
+    view.container.textContent.includes('The fallback model is used when the assigned model cannot start'),
+    false,
+    'the footnote is gone (spec H 2026-12-12)',
   );
   // The locked label localizes too (a fresh default row in English).
   const locked = pageOf(T.defaultConfig(), enDict, readyCatalog());

@@ -55,7 +55,7 @@
       '.' + CSS_PREFIX + '-cellcaption{margin:0;color:var(--dsw-alias-label-caption);font-size:12px;line-height:18px}',
       '.' + CSS_PREFIX + '-cellvalue{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
       '.' + CSS_PREFIX + '-muted .' + CSS_PREFIX + '-cells{opacity:.4}',
-      '.' + CSS_PREFIX + '-footnote{margin:0;color:var(--dsw-alias-label-caption);font-size:12px;line-height:18px}',
+      // spec H 2026-12-12: the -footnote rule is gone with the footnote copy.
       '.' + CSS_PREFIX + '-switch{position:relative;width:36px;height:20px;border-radius:999px;border:none;padding:0;background:var(--dsw-alias-bg-module-platform);cursor:pointer;transition:background .15s;flex:none}',
       '.' + CSS_PREFIX + '-switch::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:999px;background:var(--dsw-alias-switch-thumb,#fff);transition:transform .15s}',
       '.' + CSS_PREFIX + '-switch.is-on{background:var(--dsw-alias-brand-primary)}',
@@ -145,6 +145,13 @@
       '.' + CSS_PREFIX + '-prow{position:relative;display:flex;align-items:center;gap:12px;padding:14px 0}',
       '.' + CSS_PREFIX + '-prow + .' + CSS_PREFIX + '-prow{border-top:1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.2))}',
       '.' + CSS_PREFIX + '-pinfo{flex:1;min-width:0}',
+      '.' + CSS_PREFIX + '-pdescrow{display:flex;align-items:center;gap:6px}',
+      '.' + CSS_PREFIX + '-help{position:relative;display:inline-flex;flex:none}',
+      '.' + CSS_PREFIX + '-helpbtn{flex:none;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;padding:0;border-radius:50%;border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.35));background:transparent;color:var(--dsw-alias-label-secondary,inherit);font-size:11px;line-height:1;cursor:pointer}',
+      '.' + CSS_PREFIX + '-helpbtn:hover{color:var(--dsw-alias-label-primary,inherit);border-color:var(--dsw-alias-border-l3,rgba(127,127,127,.5))}',
+      '.' + CSS_PREFIX + '-helpbtn:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}',
+      '.' + CSS_PREFIX + '-helppop{position:absolute;top:calc(100% + 6px);left:0;z-index:30;max-width:420px;padding:12px 14px;border-radius:10px;border:1px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-primary,inherit);font-size:12px;line-height:19px;box-shadow:var(--dsw-alias-shadow-overlay,0 8px 24px rgba(0,0,0,.16));text-align:left;white-space:normal}',
+      '.' + CSS_PREFIX + '-helpcode{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;padding:1px 5px;border-radius:5px;background:var(--dsw-alias-bg-embed,rgba(127,127,127,.14))}',
       '.' + CSS_PREFIX + '-pacts{position:relative;display:flex;align-items:center;gap:8px;flex:none}',
       '.' + CSS_PREFIX + '-sechead{margin:0;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px;font-weight:500}',
       // ticket 21: the specialist card stacks vertically — a name row over a
@@ -1089,11 +1096,11 @@
   // ── locale dictionaries ──────────────────────────────────────────────────
 
   var zh = {
-    nav: '智能体委派',
-    title: '智能体委派',
-    intro: '给每个智能体指定用什么模型。改完自动保存，马上生效。',
-    schemeLabel: '多智能体方案',
-    schemeDescription: '一套保存好的模型分配。可以准备多套，随时切换。',
+    nav: '智能体团队',
+    title: '智能体团队',
+    intro: '给每个智能体指定模型，改完立即生效。',
+    schemeLabel: '智能体团队名称',
+    schemeDescription: '保存好的模型分配，可备多套随时切换。',
     schemeNameDefault: '默认',
     schemeNew: '新建',
     schemeRename: '重命名',
@@ -1109,10 +1116,12 @@
     schemeNameHintLong: '名称不能超过 40 个字符',
     schemeNameHintDuplicate: '已存在同名方案',
     schemeMenuTrigger: '选择方案',
-    masterLabel: '启用智能体委派',
-    masterDescription: '打开后，主会话可以把任务派给这些智能体。关掉后全部停用，设置会保留。',
-    specialistsFirstLabel: '专家委派优先',
-    specialistsFirstDescription: '默认只走专家委派：通用「子智能体」工具不再可用。需要继承当前会话上下文用 fork，大规模并行扇出用 workflow。关掉后恢复原样子智能体工具。',
+    masterLabel: '启用智能体团队',
+    masterDescription: '关掉后全部停用，设置保留。',
+    specialistsFirstLabel: '智能体团队优先',
+    specialistsFirstDescription: '默认只走智能体团队，隐藏通用「子智能体」工具。',
+    specialistsFirstHelp: '打开后只走智能体团队，通用「子智能体」工具不再可用。要继承当前会话上下文，用 `subagent_fork`；要大规模并行扇出，用 `workflow`。关掉后恢复子智能体工具。',
+    specialistsFirstHelpLabel: '智能体团队优先说明',
     modelColumn: '模型',
     effortColumn: '推理强度',
     fallbackModelColumn: '备选模型',
@@ -1122,7 +1131,7 @@
     follow: '跟随',
     defaultEffort: '默认',
     modelUnavailableTag: '当前不可用',
-    modelUnavailableHint: '这个模型现在用不了。派任务时会改用备选模型（没配备选时改用主会话的模型），这里的设置会保留。',
+    modelUnavailableHint: '该模型当前不可用，派任务时会改用备选或主会话模型',
     visionTag: '视觉',
     observerVisionHint: '这个模型不接收图片，看图任务会改用主会话的模型',
     followMainVisionHint: '主会话模型接收图片，看图任务可以直接派给它',
@@ -1147,11 +1156,10 @@
     revokePolicy: '取消确认',
     policyWarning: '确认后，这个服务的全部工具都会提供给只读智能体，包括其中的写操作工具。',
     toolsMenuTrigger: '选择外部工具',
-    footnote: '「跟随主会话」：主会话用哪个模型，它就用哪个。备选模型：指派的模型启动前用不了时改用；运行期失败时用它重派一次。外部工具指在 DSH 里连接的 MCP 服务。',
     reloaded: '设置已更新，已为你重新载入',
     loading: '正在加载设置…',
     unavailable: '设置暂时不可用。',
-    composerRowLabel: '智能体委派',
+    composerRowLabel: '智能体团队',
     composerRowOff: '已停用',
     composerRowCount: '已启用 {n}/{total} 名专家',
     'agent.explorer.name': '侦察',
@@ -1176,11 +1184,11 @@
   };
 
   var en = {
-    nav: 'Agent delegation',
-    title: 'Agent delegation',
-    intro: 'Choose a model for each specialist. Changes save automatically and take effect immediately.',
-    schemeLabel: 'Agent schemes',
-    schemeDescription: 'A saved set of model assignments. Prepare several and switch anytime.',
+    nav: 'Agent team',
+    title: 'Agent team',
+    intro: 'Pick a model for each agent. Changes apply immediately.',
+    schemeLabel: 'Agent team name',
+    schemeDescription: 'Saved model assignments. Keep several and switch anytime.',
     schemeNameDefault: 'Default',
     schemeNew: 'New',
     schemeRename: 'Rename',
@@ -1196,10 +1204,12 @@
     schemeNameHintLong: 'Name cannot exceed 40 characters',
     schemeNameHintDuplicate: 'A scheme with this name already exists',
     schemeMenuTrigger: 'Choose a scheme',
-    masterLabel: 'Enable agent delegation',
-    masterDescription: 'When on, the main session can hand tasks to these specialists. Turning it off disables all of them; settings are kept.',
-    specialistsFirstLabel: 'Prefer specialists',
-    specialistsFirstDescription: 'Only specialist delegation by default: the generic subagent tool is unavailable. Use fork to continue this conversation in a fresh agent, or workflow to fan out at scale. Turning this off restores the original subagent tools.',
+    masterLabel: 'Enable agent team',
+    masterDescription: 'Turn it off to disable every agent; settings are kept.',
+    specialistsFirstLabel: 'Agent team first',
+    specialistsFirstDescription: 'By default only the agent team runs; the generic "Subagents" tools are hidden.',
+    specialistsFirstHelp: 'When on, only the agent team runs and the generic "Subagents" tools are unavailable. To inherit the current session context, use `subagent_fork`; for large parallel fan-out, use `workflow`. Turning it off brings the subagent tools back.',
+    specialistsFirstHelpLabel: 'About agent team first',
     modelColumn: 'Model',
     effortColumn: 'Effort',
     fallbackModelColumn: 'Fallback model',
@@ -1209,7 +1219,7 @@
     follow: 'Follow',
     defaultEffort: 'Default',
     modelUnavailableTag: 'Currently unavailable',
-    modelUnavailableHint: "This model is unavailable right now. Tasks fall back to the fallback model (or the main session's model when none is set); your settings are kept.",
+    modelUnavailableHint: 'This model is currently unavailable. Tasks will use the fallback or the main session model.',
     visionTag: 'Vision',
     observerVisionHint: "This model does not accept images; image tasks fall back to the main session's model.",
     followMainVisionHint: "The main session's model accepts images; image tasks can go straight to it.",
@@ -1234,11 +1244,10 @@
     revokePolicy: 'Undo',
     policyWarning: 'Confirming gives the read-only agents every tool of this service, including tools that write.',
     toolsMenuTrigger: 'Choose external tools',
-    footnote: '"Follow main session": it uses whatever model the main session uses. The fallback model is used when the assigned model cannot start, and a runtime failure respawns once on it. External tools are MCP services connected in DSH.',
     reloaded: 'Settings were updated elsewhere; reloaded for you.',
     loading: 'Loading settings…',
     unavailable: 'Settings are unavailable right now.',
-    composerRowLabel: 'Agent delegation',
+    composerRowLabel: 'Agent team',
     composerRowOff: 'Off',
     composerRowCount: '{n}/{total} specialists on',
     'agent.explorer.name': 'Explorer',
@@ -2051,6 +2060,78 @@
       }
 
       /**
+       * The 「?」 help popover (ticket 22, spec H row 3): a tiny round trigger
+       * button plus an absolutely-positioned dialog that explains the
+       * specialists-first preference. Backticked tool names render as <code>.
+       * Same focus recipe as the dropdown: the dialog takes focus on open,
+       * Esc closes and refocuses the trigger (and swallows the key so host
+       * hotkeys never see it), outside mousedown closes, the trigger toggles.
+       */
+      function HelpPopover(props) {
+        var openState = react.useState(false);
+        var open = openState[0];
+        var setOpen = openState[1];
+        var rootRef = react.useRef(null);
+        var btnRef = react.useRef(null);
+        var popRef = react.useRef(null);
+
+        react.useEffect(function () {
+          if (!open) return undefined;
+          var onKey = function (event) {
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              event.stopPropagation();
+              setOpen(false);
+              if (btnRef.current !== null) btnRef.current.focus();
+            }
+          };
+          var onOutside = function (event) {
+            if (rootRef.current !== null && rootRef.current.contains(event.target)) return;
+            setOpen(false);
+          };
+          if (popRef.current !== null) popRef.current.focus();
+          document.addEventListener('keydown', onKey, true);
+          document.addEventListener('mousedown', onOutside, true);
+          return function () {
+            document.removeEventListener('keydown', onKey, true);
+            document.removeEventListener('mousedown', onOutside, true);
+          };
+        }, [open]);
+
+        // Split on backticks: odd segments render as inline <code>.
+        var segments = String(props.text || '').split('`');
+        var parts = [];
+        for (var i = 0; i < segments.length; i++) {
+          parts.push(i % 2 === 1
+            ? jsx.jsx('code', { className: CSS_PREFIX + '-helpcode', children: segments[i] }, 'code-' + i)
+            : segments[i]);
+        }
+
+        return jsx.jsxs('span', { ref: rootRef, className: CSS_PREFIX + '-help', children: [
+          jsx.jsx('button', {
+            ref: btnRef,
+            type: 'button',
+            className: CSS_PREFIX + '-helpbtn',
+            'aria-label': props.label,
+            'aria-haspopup': 'dialog',
+            'aria-expanded': open ? 'true' : 'false',
+            onClick: function () { setOpen(!open); },
+            children: '?',
+          }, 'helpbtn'),
+          open
+            ? jsx.jsx('div', {
+                ref: popRef,
+                role: 'dialog',
+                className: CSS_PREFIX + '-helppop',
+                tabIndex: -1,
+                'aria-label': props.label,
+                children: parts,
+              }, 'helppop')
+            : null,
+        ] }, 'help');
+      }
+
+      /**
        * The external-tools checkbox list (ticket 05): a trigger button showing
        * the current label plus a popover of one checkbox row per connected
        * service (spec H). Rows whose service has no query-class tools render
@@ -2367,7 +2448,7 @@
           if (this.state.error !== null) {
             var message = String((this.state.error && this.state.error.message) || this.state.error);
             return jsx.jsxs('div', { className: CSS_PREFIX + '-settings', children: [
-              jsx.jsx('h3', { className: CSS_PREFIX + '-title', children: '智能体委派' }, 'title'),
+              jsx.jsx('h3', { className: CSS_PREFIX + '-title', children: '智能体团队' }, 'title'),
               jsx.jsx('p', { className: CSS_PREFIX + '-intro', children: '渲染出错（诊断信息）：' }, 'diag-lead'),
               jsx.jsx('pre', { className: CSS_PREFIX + '-error', children: message }, 'diag'),
             ] }, 'boundary');
@@ -2551,7 +2632,10 @@
           jsx.jsxs('div', { className: CSS_PREFIX + '-prow' + (page.masterEnabled === false ? ' ' + CSS_PREFIX + '-muted' : ''), children: [
             jsx.jsxs('div', { className: CSS_PREFIX + '-pinfo', children: [
               jsx.jsx('p', { className: CSS_PREFIX + '-rowtitle', children: t('specialistsFirstLabel') }, 'label'),
-              jsx.jsx('p', { className: CSS_PREFIX + '-rowdesc', children: t('specialistsFirstDescription') }, 'desc'),
+              jsx.jsxs('div', { className: CSS_PREFIX + '-pdescrow', children: [
+                jsx.jsx('p', { className: CSS_PREFIX + '-rowdesc', children: t('specialistsFirstDescription') }, 'desc'),
+                jsx.jsx(HelpPopover, { label: t('specialistsFirstHelpLabel'), text: t('specialistsFirstHelp') }, 'help'),
+              ] }, 'descrow'),
             ] }, 'info'),
             jsx.jsx('div', { className: CSS_PREFIX + '-pacts', children: [
               jsx.jsx(Switch, {
@@ -2605,7 +2689,9 @@
           })(page.agents[i]);
         }
 
-        children.push(jsx.jsx('p', { className: CSS_PREFIX + '-footnote', children: t('footnote') }, 'footnote'));
+        // spec H 2026-12-12: the footnote is gone — 跟随主会话 is
+        // self-explained by the locked state, the fallback by the red alert,
+        // external tools by the button states.
 
         return jsx.jsxs('div', { className: CSS_PREFIX + '-settings', children: children }, 'root');
       }

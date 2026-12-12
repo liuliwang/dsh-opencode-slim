@@ -265,7 +265,7 @@ test('unavailable current model: red trigger, tagged option gone, exact hint, se
   assert.equal(labelOf(trigger), 'ghost · x', 'the stored pair still labels the trigger');
   const alert = getByRole(view.container, 'alert');
   assert.equal(alert.tagName, 'P');
-  assert.equal(alert.textContent, '这个模型现在用不了。派任务时会改用备选模型（没配备选时改用主会话的模型），这里的设置会保留。');
+  assert.equal(alert.textContent, '该模型当前不可用，派任务时会改用备选或主会话模型');
   // The dropdown still opens (the user may want to pick another model); the
   // unavailable pair is simply not among the options.
   await openModelDropdown(view, 'explorer');
@@ -303,7 +303,7 @@ test('the red flag and hint render in English under the en locale', async () => 
   assert.equal(modelTrigger(view, 'explorer', enDict).className.includes('is-bad'), true);
   assert.equal(
     getByRole(view.container, 'alert').textContent,
-    "This model is unavailable right now. Tasks fall back to the fallback model (or the main session's model when none is set); your settings are kept.",
+    'This model is currently unavailable. Tasks will use the fallback or the main session model.',
   );
   // Effort labels localize too.
   const config2 = configWith('oracle', { model: { provider: 'openai', model: 'gpt-6' } });
@@ -546,7 +546,7 @@ test('an unavailable stored model shows the red flag and the exact hint after th
   const { page } = await wiredPlugin(initial);
   const row = agentRow(page(), 'explorer');
   assert.equal(row.modelUnavailable, true);
-  assert.equal(row.modelUnavailableHint, '这个模型现在用不了。派任务时会改用备选模型（没配备选时改用主会话的模型），这里的设置会保留。');
+  assert.equal(row.modelUnavailableHint, '该模型当前不可用，派任务时会改用备选或主会话模型');
   same(row.model, { provider: 'ghost', model: 'x' }, 'settings preserved');
   // The other rows never flag.
   for (const agent of T.AGENT_IDS.filter((entry) => entry !== 'explorer')) {

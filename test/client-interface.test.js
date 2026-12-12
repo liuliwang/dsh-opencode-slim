@@ -13,7 +13,7 @@ import { jsx } from 'react/jsx-runtime';
 
 import { loadClientHalf, materialize } from './helpers/client-module.js';
 import { fakeRequire } from './helpers/fake-require.js';
-import { dom, mount, getByRole, getAllByRole, click } from './helpers/dom.js';
+import { dom, mount, getByRole, getAllByRole, click, press, mouseDown } from './helpers/dom.js';
 
 const PLUGIN_ID = 'dsh-opencode-slim';
 
@@ -260,10 +260,11 @@ test('dictionaries carry every rendered key, non-empty, in zh and en', () => {
     'schemeNamePlaceholder', 'schemeConfirm', 'schemeCancel',
     'schemeNameHintEmpty', 'schemeNameHintLong', 'schemeNameHintDuplicate', 'schemeMenuTrigger',
     'masterLabel', 'masterDescription', 'specialistsFirstLabel', 'specialistsFirstDescription',
+    'specialistsFirstHelp', 'specialistsFirstHelpLabel',
     'modelColumn', 'effortColumn', 'fallbackModelColumn', 'fallbackEffortColumn', 'toolsColumn',
     'followMain', 'follow', 'defaultEffort', 'allTools', 'noneTools', 'selectedCount',
     'notConnected', 'notConnectedError', 'noUsableTools', 'notConnectedGuide', 'notConnectedHostNote',
-    'footnote', 'reloaded', 'loading', 'unavailable',
+    'reloaded', 'loading', 'unavailable',
     'composerRowLabel', 'composerRowOff', 'composerRowCount',
     'visionShortNote', 'agentsSectionHead',
     ...T.AGENT_IDS.flatMap((agent) => [`agent.${agent}.name`, `agent.${agent}.duty`, `agent.${agent}.brief`]),
@@ -276,15 +277,25 @@ test('dictionaries carry every rendered key, non-empty, in zh and en', () => {
   }
 });
 
-test('zh copy matches the ticket wording and the spec duty sentences', () => {
-  assert.equal(zhDict.title, '智能体委派');
-  assert.equal(zhDict.nav, '智能体委派');
-  assert.equal(zhDict.intro, '给每个智能体指定用什么模型。改完自动保存，马上生效。');
-  assert.equal(zhDict.masterLabel, '启用智能体委派');
-  assert.equal(zhDict.specialistsFirstLabel, '专家委派优先');
+test('zh copy matches the spec H 2026-12-12 wording verbatim', () => {
+  assert.equal(zhDict.title, '智能体团队');
+  assert.equal(zhDict.nav, '智能体团队');
+  assert.equal(zhDict.intro, '给每个智能体指定模型，改完立即生效。');
+  assert.equal(zhDict.schemeLabel, '智能体团队名称');
+  assert.equal(zhDict.schemeDescription, '保存好的模型分配，可备多套随时切换。');
+  assert.equal(zhDict.masterLabel, '启用智能体团队');
+  assert.equal(zhDict.masterDescription, '关掉后全部停用，设置保留。');
+  assert.equal(zhDict.specialistsFirstLabel, '智能体团队优先');
+  assert.equal(zhDict.specialistsFirstDescription, '默认只走智能体团队，隐藏通用「子智能体」工具。');
+  assert.equal(zhDict.specialistsFirstHelpLabel, '智能体团队优先说明');
+  assert.equal(
+    zhDict.specialistsFirstHelp,
+    '打开后只走智能体团队，通用「子智能体」工具不再可用。要继承当前会话上下文，用 `subagent_fork`；要大规模并行扇出，用 `workflow`。关掉后恢复子智能体工具。',
+  );
+  assert.equal(zhDict.modelUnavailableHint, '该模型当前不可用，派任务时会改用备选或主会话模型');
   assert.equal(zhDict.reloaded, '设置已更新，已为你重新载入');
   assert.equal(zhDict.schemeNameDefault, '默认');
-  assert.equal(zhDict.composerRowLabel, '智能体委派');
+  assert.equal(zhDict.composerRowLabel, '智能体团队');
   assert.equal(zhDict.composerRowOff, '已停用');
   assert.equal(zhDict.composerRowCount, '已启用 {n}/{total} 名专家');
   assert.equal(zhDict.followMain, '跟随主会话');
@@ -319,10 +330,10 @@ test('zh copy matches the ticket wording and the spec duty sentences', () => {
 });
 
 test('en copy: section title, specialist names, and key phrases', () => {
-  assert.equal(enDict.title, 'Agent delegation');
+  assert.equal(enDict.title, 'Agent team');
   assert.equal(enDict.schemeNameDefault, 'Default');
   assert.equal(enDict.followMain, 'Follow main session');
-  assert.equal(enDict.composerRowLabel, 'Agent delegation');
+  assert.equal(enDict.composerRowLabel, 'Agent team');
   assert.equal(enDict.composerRowOff, 'Off');
   assert.equal(enDict.composerRowCount, '{n}/{total} specialists on');
   same(
@@ -427,11 +438,11 @@ test('zh page renders every row of ticket 02 in order with live switches', async
   const { view } = await mountSection(pageOf(T.defaultConfig(), zhDict, connectedServices()), zhDict);
   const text = view.container.textContent;
 
-  assert.equal(getByRole(view.container, 'heading', { name: '智能体委派' }).textContent, '智能体委派');
-  assert.ok(text.includes('给每个智能体指定用什么模型。改完自动保存，马上生效。'));
+  assert.equal(getByRole(view.container, 'heading', { name: '智能体团队' }).textContent, '智能体团队');
+  assert.ok(text.includes('给每个智能体指定模型，改完立即生效。'));
   assert.ok(text.includes(zhDict.schemeDescription));
   assert.ok(text.includes(zhDict.masterDescription), 'master row carries its description');
-  assert.ok(text.includes(zhDict.footnote));
+  assert.ok(!text.includes('备选模型：指派的模型启动前用不了时改用'), 'the footnote is gone (spec H 2026-12-12)');
 
   // Scheme row (ticket 03): dropdown trigger showing 默认 plus 新建/重命名/删除.
   // On the protected factory scheme the latter two are disabled (spec B).
@@ -451,7 +462,7 @@ test('zh page renders every row of ticket 02 in order with live switches', async
   const schemeButtons = getAllByRole(view.container, 'button').filter((el) => el.getAttribute('role') !== 'switch');
   assert.deepEqual(
     schemeButtons.map((el) => el.getAttribute('aria-label') ?? el.textContent).map((s) => s.slice(0, 4)),
-    ['多智能体', '新建', '重命名', '删除',
+    ['智能体团', '新建', '重命名', '删除', '智能体团', // the second 智能体团 is the ticket 22 help trigger
       ...['侦察', '顾问', '设计', '修复', '观察'].flatMap(() => ['模型', '推理强度', '外部工具', '备选模型', '备选强度'])],
   );
 
@@ -491,8 +502,8 @@ test('zh page renders every row of ticket 02 in order with live switches', async
   assert.ok(text.includes('备选模型'), 'fallback model column caption');
   assert.ok(text.includes('备选强度'), 'fallback effort column caption');
   assert.ok(text.includes('外部工具'), 'tools column caption');
-  // 5 agent cells + 1 footnote mention (「跟随主会话」：主会话用哪个模型…).
-  assert.ok((text.match(/跟随主会话/g) ?? []).length === 6, 'every agent shows the inherited model');
+  // 5 agent cells; the footnote is gone, nothing else says 跟随主会话.
+  assert.ok((text.match(/跟随主会话/g) ?? []).length === 5, 'every agent shows the inherited model');
   // 5 agent cells + 1 master-description mention (关掉后全部停用…).
   assert.ok((text.match(/全部/g) ?? []).length === 6, 'every agent shows the all-tools default');
 
@@ -599,10 +610,40 @@ test('ticket 21: the two long vision warnings collapse to the short gray note; t
   await ok.view.unmount();
 });
 
+test('ticket 22: the preference help popover opens, closes on Esc / outside mousedown, and manages focus', async () => {
+  const { view } = await mountSection(pageOf(T.defaultConfig(), zhDict, connectedServices()), zhDict);
+  const trigger = getByRole(view.container, 'button', { name: zhDict.specialistsFirstHelpLabel });
+  assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+  assert.equal(trigger.getAttribute('aria-haspopup'), 'dialog');
+  assert.equal(getAllByRole(view.container, 'dialog').length, 0, 'no popover before it opens');
+
+  await click(trigger);
+  const popover = getByRole(view.container, 'dialog', { name: zhDict.specialistsFirstHelpLabel });
+  assert.ok(popover.textContent.includes('subagent_fork'), 'the popover carries the fork tip');
+  assert.ok(popover.textContent.includes('workflow'), 'and the workflow tip');
+  assert.equal(popover.querySelector('code')?.textContent, 'subagent_fork', 'backticked tool names render as code');
+  assert.equal(trigger.getAttribute('aria-expanded'), 'true');
+  assert.equal(dom.document.activeElement, popover, 'focus moves into the dialog on open');
+
+  await press(popover, 'Escape');
+  assert.equal(getAllByRole(view.container, 'dialog').length, 0, 'Esc closes the popover');
+  assert.equal(dom.document.activeElement, trigger, 'focus returns to the trigger');
+
+  await click(trigger);
+  assert.equal(getAllByRole(view.container, 'dialog').length, 1, 'it opens again');
+  await mouseDown(getByRole(view.container, 'heading', { name: '智能体团队' }));
+  assert.equal(getAllByRole(view.container, 'dialog').length, 0, 'an outside mousedown closes it');
+
+  await click(trigger);
+  await click(trigger); // toggling the trigger again closes it too
+  assert.equal(getAllByRole(view.container, 'dialog').length, 0, 'the trigger toggles it closed');
+  await view.unmount();
+});
+
 test('en page renders the same structure with English copy', async () => {
   const { view } = await mountSection(pageOf(T.defaultConfig(), enDict), enDict);
   const text = view.container.textContent;
-  assert.equal(getByRole(view.container, 'heading', { name: 'Agent delegation' }).textContent, 'Agent delegation');
+  assert.equal(getByRole(view.container, 'heading', { name: 'Agent team' }).textContent, 'Agent team');
   assert.ok(text.includes('Explorer explorer'), 'row title shows name plus code');
   assert.ok(text.includes('Follow main session'));
   assert.equal(getByRole(view.container, 'button', { name: enDict.schemeLabel }).textContent.includes('Default'), true);
@@ -629,8 +670,8 @@ test('master off: every other control greys out but every setting stays visible'
   }
   // Greyed rows keep their content (设置保留): cells still show their values.
   const text = view.container.textContent;
-  // 6 = 5 cells + the footnote mention; 6 = 5 cells + master description.
-  assert.ok((text.match(/跟随主会话/g) ?? []).length === 6);
+  // 5 cells + the master description (关掉后全部停用); the footnote is gone.
+  assert.ok((text.match(/跟随主会话/g) ?? []).length === 5);
   assert.ok((text.match(/全部/g) ?? []).length === 6);
   for (const el of switches.slice(1)) {
     assert.ok(el.closest('[class*="-muted"]') !== null, 'the row is visually muted');
@@ -678,7 +719,7 @@ test('reload notice renders as a polite status region when set', async () => {
 test('loading and unavailable states render the status copy', async () => {
   for (const [status, expected] of [['loading', '正在加载设置…'], ['unavailable', '设置暂时不可用。']]) {
     const { view } = await mountSection({ status }, zhDict);
-    assert.equal(view.container.textContent, `智能体委派${expected}`);
+    assert.equal(view.container.textContent, `智能体团队${expected}`);
     assert.equal(getAllByRole(view.container, 'switch').length, 0, 'no controls before the form is ready');
     await view.unmount();
   }
@@ -814,7 +855,7 @@ function renderRow(page, dict, actions) {
 test('composer row renders the enabled count and mirrors the master switch', () => {
   const actions = recordingComposerActions();
   const row = renderRow(pageOf(T.defaultConfig(), zhDict), zhDict, actions);
-  assert.match(row.text, /智能体委派/);
+  assert.match(row.text, /智能体团队/);
   assert.match(row.text, /已启用 5\/5 名专家/);
   assert.equal(row.switches.length, 1);
   assert.equal(row.switches[0].props.checked, true);
@@ -827,7 +868,7 @@ test('composer row says 已停用 when delegation is off', () => {
   const actions = recordingComposerActions();
   const off = T.applyAction(T.defaultConfig(), { type: 'toggleMaster', value: false });
   const row = renderRow(pageOf(off, zhDict), zhDict, actions);
-  assert.match(row.text, /智能体委派/);
+  assert.match(row.text, /智能体团队/);
   assert.match(row.text, /已停用/);
   assert.equal(row.switches[0].props.checked, false);
 });
@@ -840,7 +881,7 @@ test('composer row hides until the page is ready', () => {
 
 test('composer row renders the English summary copy', () => {
   const row = renderRow(pageOf(T.defaultConfig(), enDict), enDict, recordingComposerActions());
-  assert.match(row.text, /Agent delegation/);
+  assert.match(row.text, /Agent team/);
   assert.match(row.text, /5\/5 specialists on/);
 });
 
