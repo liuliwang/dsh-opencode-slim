@@ -265,7 +265,8 @@ test('dictionaries carry every rendered key, non-empty, in zh and en', () => {
     'notConnected', 'notConnectedError', 'noUsableTools', 'notConnectedGuide', 'notConnectedHostNote',
     'footnote', 'reloaded', 'loading', 'unavailable',
     'composerRowLabel', 'composerRowOff', 'composerRowCount',
-    ...T.AGENT_IDS.flatMap((agent) => [`agent.${agent}.name`, `agent.${agent}.duty`]),
+    'visionShortNote', 'agentsSectionHead',
+    ...T.AGENT_IDS.flatMap((agent) => [`agent.${agent}.name`, `agent.${agent}.duty`, `agent.${agent}.brief`]),
   ];
   for (const dict of [zhDict, enDict]) {
     for (const key of keys) {
@@ -300,6 +301,21 @@ test('zh copy matches the ticket wording and the spec duty sentences', () => {
     ],
     'names and duties must follow the spec C directory verbatim',
   );
+  // Ticket 21: the one-line duty briefs shown on the card name row, verbatim
+  // from the ticket; the full duty sentences stay in the dictionary.
+  same(
+    T.AGENT_IDS.map((agent) => [agent, zhDict[`agent.${agent}.brief`]]),
+    [
+      ['explorer', '读代码查资料'],
+      ['oracle', '方案取舍、评风险'],
+      ['designer', '写界面和交互'],
+      ['fixer', '修问题、改代码'],
+      ['observer', '看图：截图与图表'],
+    ],
+    'short duty briefs must follow the ticket 21 wording verbatim',
+  );
+  assert.equal(zhDict.visionShortNote, '当前模型不支持图片输入');
+  assert.equal(zhDict.agentsSectionHead, '子智能体设置');
 });
 
 test('en copy: section title, specialist names, and key phrases', () => {
@@ -313,6 +329,13 @@ test('en copy: section title, specialist names, and key phrases', () => {
     T.AGENT_IDS.map((agent) => enDict[`agent.${agent}.name`]),
     ['Explorer', 'Oracle', 'Designer', 'Fixer', 'Observer'],
   );
+  same(
+    T.AGENT_IDS.map((agent) => enDict[`agent.${agent}.brief`]),
+    ['Read code and docs', 'Decide calls, review risks', 'Build UI and flows', 'Fix bugs, change code', 'Read images: shots and charts'],
+    'en short duty briefs are drafted to match the zh rhythm',
+  );
+  assert.equal(enDict.visionShortNote, 'The current model does not accept images');
+  assert.equal(enDict.agentsSectionHead, 'Specialist settings');
 });
 
 // ── pure page derivation ────────────────────────────────────────────────────
@@ -419,17 +442,17 @@ test('zh page renders every row of ticket 02 in order with live switches', async
   assert.equal(getByRole(view.container, 'button', { name: '新建' }).disabled, false, '新建 stays enabled');
   assert.equal(getByRole(view.container, 'button', { name: '重命名' }).disabled, true, 'the factory scheme cannot be renamed');
   assert.equal(getByRole(view.container, 'button', { name: '删除' }).disabled, true, 'the factory scheme cannot be deleted');
-  // Button inventory (ticket 04 + 05 + 17): the scheme card contributes the
-  // scheme dropdown trigger + 新建/重命名/删除; every agent row contributes a
-  // model, an effort, a fallback model, a fallback effort, and an
-  // external-tools dropdown trigger (the read-write rows' tools trigger is
+  // Button inventory (ticket 04 + 05 + 17 + 21): the page card contributes the
+  // scheme dropdown trigger + 新建/重命名/删除; every agent card contributes a
+  // model, an effort, an external-tools, a fallback model, and a fallback
+  // effort trigger in grid order (the read-write rows' tools trigger is
   // disabled but still a button). Switches carry role="switch" and are
   // excluded by the filter.
   const schemeButtons = getAllByRole(view.container, 'button').filter((el) => el.getAttribute('role') !== 'switch');
   assert.deepEqual(
     schemeButtons.map((el) => el.getAttribute('aria-label') ?? el.textContent).map((s) => s.slice(0, 4)),
     ['多智能体', '新建', '重命名', '删除',
-      ...['侦察', '顾问', '设计', '修复', '观察'].flatMap(() => ['模型', '推理强度', '备选模型', '备选强度', '外部工具'])],
+      ...['侦察', '顾问', '设计', '修复', '观察'].flatMap(() => ['模型', '推理强度', '外部工具', '备选模型', '备选强度'])],
   );
 
   // Switches: master first, then 专家委派优先, then the five specialists in the
@@ -446,19 +469,20 @@ test('zh page renders every row of ticket 02 in order with live switches', async
     assert.equal(el.disabled, false);
   }
 
-  // Row order in the text flow: 中文名 代号 then the duty sentence.
+  // Row order in the text flow: 中文名 代号 then the one-line duty brief
+  // (ticket 21 card name row).
   let cursor = -1;
-  for (const [name, duty] of [
-    ['侦察 explorer', '读代码、读文档、查资料'],
-    ['顾问 oracle', '拿主意：方案取舍'],
+  for (const [name, brief] of [
+    ['侦察 explorer', '读代码查资料'],
+    ['顾问 oracle', '方案取舍、评风险'],
     ['设计 designer', '写界面和交互'],
     ['修复 fixer', '修问题、改代码'],
-    ['观察 observer', '看图：截图、PDF、图表'],
+    ['观察 observer', '看图：截图与图表'],
   ]) {
     const at = text.indexOf(name);
     assert.ok(at > cursor, `${name} must follow the directory order`);
     cursor = at;
-    assert.ok(text.indexOf(duty, at) !== -1, `${name} carries its duty sentence`);
+    assert.ok(text.indexOf(brief, at) !== -1, `${name} carries its duty brief`);
   }
 
   // The display-only cells keep their captions and current values.
@@ -474,6 +498,105 @@ test('zh page renders every row of ticket 02 in order with live switches', async
 
   assert.equal(view.container.querySelectorAll('[role="status"]').length, 0, 'no reload notice on a fresh page');
   await view.unmount();
+});
+
+test('ticket 21: one page card carries the scheme/master/preference rows, then the specialist heading', async () => {
+  const { view } = await mountSection(pageOf(T.defaultConfig(), zhDict, connectedServices()), zhDict);
+  const root = view.container;
+
+  // The page card holds all three settings rows; the scheme row keeps its
+  // dropdown and the 新建/重命名/删除 buttons, the other two rows keep the
+  // master and preference switches. Row separators are CSS (-prow + -prow).
+  const pageCard = root.querySelector('[class*="-pagecard"]');
+  assert.ok(pageCard, 'the page card exists');
+  const prows = [...pageCard.querySelectorAll('[class*="-prow"]')];
+  assert.equal(prows.length, 3, 'three rows: scheme, master, specialists-first');
+  assert.ok(prows[0].querySelector('[class*="-trigger"]'), 'the scheme dropdown sits in row 1');
+  for (const name of ['新建', '重命名', '删除']) {
+    assert.ok(prows[0].contains(getByRole(prows[0], 'button', { name })), `${name} sits in row 1`);
+  }
+  assert.equal(prows[1].querySelectorAll('[role="switch"]').length, 1, 'row 2: the master switch');
+  assert.equal(prows[2].querySelectorAll('[role="switch"]').length, 1, 'row 3: the preference switch');
+
+  // The specialist heading introduces the per-agent cards; the page card and
+  // the agent cards stay separate (-pagecard is not matched by -card).
+  const heads = [...root.querySelectorAll('[class*="-sechead"]')];
+  assert.equal(heads.length, 1, 'exactly one section heading');
+  assert.equal(heads[0].textContent, zhDict.agentsSectionHead);
+  const cards = [...root.querySelectorAll('[class*="-card"]')];
+  assert.equal(cards.length, 5, 'five specialist cards');
+  await view.unmount();
+});
+
+test('ticket 21: every specialist card is a name row over a 3-cell grid and a 2-cell sub row', async () => {
+  const { view } = await mountSection(pageOf(T.defaultConfig(), zhDict, connectedServices()), zhDict);
+  const root = view.container;
+  const cards = [...root.querySelectorAll('[class*="-card"]')];
+  assert.equal(cards.length, 5);
+  cards.forEach((card, i) => {
+    const agent = T.AGENT_IDS[i];
+    // Name row: 中文名 + 代号 + one-line brief, and the 只读 badge on the
+    // three read-only agents only.
+    const arow = card.querySelector('[class*="-arow"]');
+    assert.ok(arow, `${agent}: name row`);
+    assert.ok(arow.textContent.includes(zhDict[`agent.${agent}.name`]), `${agent}: name`);
+    assert.ok(arow.textContent.includes(agent), `${agent}: id code`);
+    assert.ok(arow.textContent.includes(zhDict[`agent.${agent}.brief`]), `${agent}: duty brief`);
+    const readOnly = T.READ_ONLY_AGENT_IDS.includes(agent);
+    assert.equal(card.querySelectorAll('[class*="-chip"]').length, readOnly ? 1 : 0, `${agent}: badge presence`);
+    if (readOnly) {
+      assert.equal(card.querySelector('[class*="-chip"]').textContent, zhDict.readOnlyBadge);
+    }
+    // Grid: 模型 / 推理强度 / 外部工具 in that column order, one cell each.
+    const grid = card.querySelector('[class*="-agrid"]');
+    assert.ok(grid, `${agent}: grid`);
+    const cells = [...grid.children];
+    assert.equal(cells.length, 3, `${agent}: three grid cells`);
+    assert.deepEqual(
+      cells.map((cell) => cell.querySelector('[class*="-cellcaption"]').textContent),
+      ['模型', '推理强度', '外部工具'],
+    );
+    // Sub row: 备选模型 / 备选强度, two cells.
+    const sub = card.querySelector('[class*="-asub"]');
+    assert.ok(sub, `${agent}: sub row`);
+    const subCells = [...sub.children];
+    assert.equal(subCells.length, 2, `${agent}: two sub cells`);
+    assert.deepEqual(
+      subCells.map((cell) => cell.querySelector('[class*="-cellcaption"]').textContent),
+      ['备选模型', '备选强度'],
+    );
+  });
+  await view.unmount();
+});
+
+test('ticket 21: the two long vision warnings collapse to the short gray note; the positive one stays verbatim', async () => {
+  // Render-layer rule: the derive level keeps emitting the full sentences
+  // (model-effort.test.js asserts them); the card swaps the two soft
+  // warnings for the one-liner and renders the standing note verbatim.
+  const longPage = pageOf(T.defaultConfig(), zhDict, connectedServices());
+  longPage.agents[4].visionNote = zhDict.observerVisionHint;
+  const { view } = await mountSection(longPage, zhDict);
+  let text = view.container.textContent;
+  assert.ok(text.includes(zhDict.visionShortNote), 'the short note renders');
+  assert.ok(!text.includes(zhDict.observerVisionHint), 'the long hint is not rendered verbatim');
+  await view.unmount();
+
+  const offPage = pageOf(T.defaultConfig(), zhDict, connectedServices());
+  offPage.agents[4].visionNote = zhDict.followMainVisionOffHint;
+  const off = await mountSection(offPage, zhDict);
+  text = off.view.container.textContent;
+  assert.ok(text.includes(zhDict.visionShortNote));
+  assert.ok(!text.includes(zhDict.followMainVisionOffHint));
+  await off.view.unmount();
+
+  const okPage = pageOf(T.defaultConfig(), zhDict, connectedServices());
+  okPage.agents[4].visionNote = zhDict.followMainVisionHint;
+  const ok = await mountSection(okPage, zhDict);
+  assert.ok(
+    ok.view.container.textContent.includes(zhDict.followMainVisionHint),
+    'the positive standing sentence stays verbatim',
+  );
+  await ok.view.unmount();
 });
 
 test('en page renders the same structure with English copy', async () => {
@@ -510,7 +633,7 @@ test('master off: every other control greys out but every setting stays visible'
   assert.ok((text.match(/跟随主会话/g) ?? []).length === 6);
   assert.ok((text.match(/全部/g) ?? []).length === 6);
   for (const el of switches.slice(1)) {
-    assert.ok(el.parentElement.className.includes('-muted'), 'the row is visually muted');
+    assert.ok(el.closest('[class*="-muted"]') !== null, 'the row is visually muted');
   }
   await view.unmount();
 });
@@ -522,10 +645,10 @@ test('single agent off: only that row mutes, its settings stay, others stay live
   const oracle = getByRole(view.container, 'switch', { name: '顾问' });
   assert.equal(explorer.getAttribute('aria-checked'), 'false');
   assert.equal(explorer.disabled, false, 'the specialist switch stays operable when just that agent is off');
-  assert.ok(explorer.parentElement.className.includes('-muted'));
+  assert.ok(explorer.closest('[class*="-muted"]') !== null);
   assert.equal(oracle.getAttribute('aria-checked'), 'true');
   assert.equal(oracle.disabled, false);
-  assert.ok(!oracle.parentElement.className.includes('-muted'));
+  assert.ok(oracle.closest('[class*="-muted"]') === null);
   await view.unmount();
 });
 

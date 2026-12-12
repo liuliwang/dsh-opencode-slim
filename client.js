@@ -138,6 +138,29 @@
       '.' + CSS_PREFIX + '-svcaction{flex:none;border:none;background:transparent;color:var(--dsw-alias-state-business-primary);font-size:11px;line-height:16px;padding:2px 6px;border-radius:6px;cursor:pointer;white-space:nowrap}',
       '.' + CSS_PREFIX + '-svcaction:hover{background:var(--dsw-alias-bg-module-hover,rgba(0,0,0,.06))}',
       '.' + CSS_PREFIX + '-svcaction:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}',
+      // ticket 21: one page card holds the scheme / master / preference rows
+      // with divider lines; per-agent cards follow under their heading. The
+      // dialog anchors to the row's action cluster instead of the card.
+      '.' + CSS_PREFIX + '-pagecard{background:var(--dsw-alias-bg-module-platform);border-radius:16px;padding:4px 16px}',
+      '.' + CSS_PREFIX + '-prow{position:relative;display:flex;align-items:center;gap:12px;padding:14px 0}',
+      '.' + CSS_PREFIX + '-prow + .' + CSS_PREFIX + '-prow{border-top:1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.2))}',
+      '.' + CSS_PREFIX + '-pinfo{flex:1;min-width:0}',
+      '.' + CSS_PREFIX + '-pacts{position:relative;display:flex;align-items:center;gap:8px;flex:none}',
+      '.' + CSS_PREFIX + '-sechead{margin:0;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px;font-weight:500}',
+      // ticket 21: the specialist card stacks vertically — a name row over a
+      // 3-cell grid (模型 / 推理强度 / 外部工具) and an indented 2-cell sub row
+      // (备选模型 / 备选强度). The old flex -card rules above are overridden
+      // here; position:relative survives for the popovers.
+      '.' + CSS_PREFIX + '-card{display:block}',
+      '.' + CSS_PREFIX + '-arow{display:flex;align-items:center;gap:8px;padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.2))}',
+      '.' + CSS_PREFIX + '-aname{font-weight:500;white-space:nowrap}',
+      '.' + CSS_PREFIX + '-acode{color:var(--dsw-alias-label-caption);font-size:12px;line-height:18px;font-weight:400}',
+      '.' + CSS_PREFIX + '-aduty{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}',
+      '.' + CSS_PREFIX + '-chip{flex:none;border:1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.2));border-radius:999px;padding:1px 8px;color:var(--dsw-alias-label-caption);font-size:11px;line-height:16px;white-space:nowrap}',
+      '.' + CSS_PREFIX + '-agrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}',
+      '.' + CSS_PREFIX + '-asub{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:10px;padding-left:14px;border-left:2px solid var(--dsw-alias-border-l2, rgba(127,127,127,.2))}',
+      '.' + CSS_PREFIX + '-agrid .' + CSS_PREFIX + '-cell,.' + CSS_PREFIX + '-asub .' + CSS_PREFIX + '-cell{min-width:0;max-width:none}',
+      '.' + CSS_PREFIX + '-muted .' + CSS_PREFIX + '-agrid,.' + CSS_PREFIX + '-muted .' + CSS_PREFIX + '-asub{opacity:.4}',
     ].join('\n');
   }
 
@@ -1141,6 +1164,15 @@
     'agent.fixer.duty': '修问题、改代码。可以改文件。',
     'agent.observer.name': '观察',
     'agent.observer.duty': '看图：截图、PDF、图表。不改文件。',
+    // Ticket 21: one-line duty briefs for the card name row, verbatim from the
+    // ticket; plus the short vision gray note for the observer card.
+    'agent.explorer.brief': '读代码查资料',
+    'agent.oracle.brief': '方案取舍、评风险',
+    'agent.designer.brief': '写界面和交互',
+    'agent.fixer.brief': '修问题、改代码',
+    'agent.observer.brief': '看图：截图与图表',
+    agentsSectionHead: '子智能体设置',
+    visionShortNote: '当前模型不支持图片输入',
   };
 
   var en = {
@@ -1219,6 +1251,15 @@
     'agent.fixer.duty': 'Fix issues and change code. May change files.',
     'agent.observer.name': 'Observer',
     'agent.observer.duty': 'Read images: screenshots, PDFs, diagrams. Never changes files.',
+    // Ticket 21: en short duty briefs drafted to match the zh rhythm; plus the
+    // short vision gray note.
+    'agent.explorer.brief': 'Read code and docs',
+    'agent.oracle.brief': 'Decide calls, review risks',
+    'agent.designer.brief': 'Build UI and flows',
+    'agent.fixer.brief': 'Fix bugs, change code',
+    'agent.observer.brief': 'Read images: shots and charts',
+    agentsSectionHead: 'Specialist settings',
+    visionShortNote: 'The current model does not accept images',
   };
 
   /**
@@ -1689,117 +1730,139 @@
         // line doubles as the dropdown's empty text so a loading/broken
         // catalog explains itself in place.
         var emptyText = props.catalogStatus === 'error' ? t('catalogError') : t('catalogLoading');
-        var cells = [
-          jsx.jsxs('div', { className: CSS_PREFIX + '-cell', children: [
-            jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('modelColumn') }, 'cap'),
-            jsx.jsx(Dropdown, {
-              entries: agent.modelEntries !== null && agent.modelEntries !== undefined ? agent.modelEntries : [],
-              currentKey: agent.modelKey,
-              currentLabel: agent.modelLabel,
-              label: t('modelColumn'),
-              menuLabel: agent.name + ' · ' + t('modelColumn'),
-              idPrefix: NS + '-model-option-' + agent.agent + '-',
-              emptyText: emptyText,
-              disabled: agent.enabled === false,
-              bad: agent.modelUnavailable === true,
-              onPick: typeof props.onSelectModel === 'function' ? props.onSelectModel : undefined,
-            }, 'dropdown'),
-          ] }, 'cell-model'),
-          jsx.jsxs('div', { className: CSS_PREFIX + '-cell', children: [
-            jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('effortColumn') }, 'cap'),
-            jsx.jsx(Dropdown, {
-              entries: agent.effortEntries !== null && agent.effortEntries !== undefined ? agent.effortEntries : [],
-              currentKey: agent.effortKey,
-              currentLabel: agent.effortLabel,
-              label: t('effortColumn'),
-              menuLabel: agent.name + ' · ' + t('effortColumn'),
-              idPrefix: NS + '-effort-option-' + agent.agent + '-',
-              emptyText: emptyText,
-              disabled: agent.enabled === false || agent.effortLocked === true,
-              bad: false,
-              onPick: typeof props.onSelectEffort === 'function' ? props.onSelectEffort : undefined,
-            }, 'dropdown'),
-          ] }, 'cell-effort'),
-          // Ticket 17: the fallback pair (备选模型 / 备选强度), columns per the
-          // spec H order. Same Dropdown control and accessibility behavior as
-          // the primary route; the model cell additionally cannot open while
-          // the primary model follows the main session (group lock), and the
-          // effort cell cannot open while the fallback model itself follows.
-          jsx.jsxs('div', { className: CSS_PREFIX + '-cell', children: [
-            jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('fallbackModelColumn') }, 'cap'),
-            jsx.jsx(Dropdown, {
-              entries: agent.fallbackModelEntries !== null && agent.fallbackModelEntries !== undefined
-                ? agent.fallbackModelEntries
-                : [],
-              currentKey: agent.fallbackModelKey,
-              currentLabel: agent.fallbackModelLabel,
-              label: t('fallbackModelColumn'),
-              menuLabel: agent.name + ' · ' + t('fallbackModelColumn'),
-              idPrefix: NS + '-fallback-model-option-' + agent.agent + '-',
-              emptyText: emptyText,
-              disabled: agent.enabled === false || agent.fallbackLocked === true,
-              bad: false,
-              onPick: typeof props.onSelectFallbackModel === 'function' ? props.onSelectFallbackModel : undefined,
-            }, 'dropdown'),
-          ] }, 'cell-fallback-model'),
-          jsx.jsxs('div', { className: CSS_PREFIX + '-cell', children: [
-            jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('fallbackEffortColumn') }, 'cap'),
-            jsx.jsx(Dropdown, {
-              entries: agent.fallbackEffortEntries !== null && agent.fallbackEffortEntries !== undefined
-                ? agent.fallbackEffortEntries
-                : [],
-              currentKey: agent.fallbackEffortKey,
-              currentLabel: agent.fallbackEffortLabel,
-              label: t('fallbackEffortColumn'),
-              menuLabel: agent.name + ' · ' + t('fallbackEffortColumn'),
-              idPrefix: NS + '-fallback-effort-option-' + agent.agent + '-',
-              emptyText: emptyText,
-              disabled: agent.enabled === false || agent.fallbackEffortLocked === true,
-              bad: false,
-              onPick: typeof props.onSelectFallbackEffort === 'function' ? props.onSelectFallbackEffort : undefined,
-            }, 'dropdown'),
-          ] }, 'cell-fallback-effort'),
-          jsx.jsxs('div', { className: CSS_PREFIX + '-cell', children: [
-            jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('toolsColumn') }, 'cap'),
-            // Ticket 05: designer/fixer show the fixed 全部 (not clickable);
-            // the read-only rows open the checkbox list over connected
-            // services. Same disable rule as the other live controls: the
-            // whole row is 置灰 while the agent is off.
-            jsx.jsx(ExternalMenu, {
-              currentLabel: agent.externalLabel,
-              rows: agent.externalRows !== null && agent.externalRows !== undefined ? agent.externalRows : [],
-              allMode: agent.externalMode === 'all',
-              label: t('toolsColumn'),
-              menuLabel: agent.name + ' · ' + t('toolsColumn'),
-              noToolsLabel: t('noUsableTools'),
-              readOnlyBadge: t('readOnlyBadge'),
-              unknownBadge: t('unknownBadge'),
-              confirmedBadge: t('confirmedBadge'),
-              writeBadge: t('writeBadge'),
-              confirmPolicy: t('confirmPolicy'),
-              revokePolicy: t('revokePolicy'),
-              policyWarning: t('policyWarning'),
-              emptyText: t('notConnected'),
-              disabled: agent.enabled === false || agent.externalDisabled === true,
-              onToggle: typeof props.onToggleExternalTools === 'function' ? props.onToggleExternalTools : undefined,
-              onSetPolicy: typeof props.onSetPolicy === 'function' ? props.onSetPolicy : undefined,
-            }, 'menu'),
-          ] }, 'cell-tools'),
-        ];
+        // Ticket 21: the card stacks in three layers — the name row (中文名 +
+        // 代号 + one-line duty brief + 只读 badge on read-only agents + the
+        // enable switch), the primary 3-cell grid (模型 / 推理强度 / 外部工具),
+        // then the fallback 2-cell sub row (备选模型 / 备选强度).
+        var readOnly = READ_ONLY_AGENT_IDS.indexOf(agent.agent) !== -1;
+        var modelCell = jsx.jsxs('div', { className: CSS_PREFIX + '-cell', children: [
+          jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('modelColumn') }, 'cap'),
+          jsx.jsx(Dropdown, {
+            entries: agent.modelEntries !== null && agent.modelEntries !== undefined ? agent.modelEntries : [],
+            currentKey: agent.modelKey,
+            currentLabel: agent.modelLabel,
+            label: t('modelColumn'),
+            menuLabel: agent.name + ' · ' + t('modelColumn'),
+            idPrefix: NS + '-model-option-' + agent.agent + '-',
+            emptyText: emptyText,
+            disabled: agent.enabled === false,
+            bad: agent.modelUnavailable === true,
+            onPick: typeof props.onSelectModel === 'function' ? props.onSelectModel : undefined,
+          }, 'dropdown'),
+        ] }, 'cell-model');
+        var effortCell = jsx.jsxs('div', { className: CSS_PREFIX + '-cell', children: [
+          jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('effortColumn') }, 'cap'),
+          jsx.jsx(Dropdown, {
+            entries: agent.effortEntries !== null && agent.effortEntries !== undefined ? agent.effortEntries : [],
+            currentKey: agent.effortKey,
+            currentLabel: agent.effortLabel,
+            label: t('effortColumn'),
+            menuLabel: agent.name + ' · ' + t('effortColumn'),
+            idPrefix: NS + '-effort-option-' + agent.agent + '-',
+            emptyText: emptyText,
+            disabled: agent.enabled === false || agent.effortLocked === true,
+            bad: false,
+            onPick: typeof props.onSelectEffort === 'function' ? props.onSelectEffort : undefined,
+          }, 'dropdown'),
+        ] }, 'cell-effort');
+        var toolsCell = jsx.jsxs('div', { className: CSS_PREFIX + '-cell', children: [
+          jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('toolsColumn') }, 'cap'),
+          // Ticket 05: designer/fixer show the fixed 全部 (not clickable);
+          // the read-only rows open the checkbox list over connected
+          // services. Same disable rule as the other live controls: the
+          // whole row is 置灰 while the agent is off.
+          jsx.jsx(ExternalMenu, {
+            currentLabel: agent.externalLabel,
+            rows: agent.externalRows !== null && agent.externalRows !== undefined ? agent.externalRows : [],
+            allMode: agent.externalMode === 'all',
+            label: t('toolsColumn'),
+            menuLabel: agent.name + ' · ' + t('toolsColumn'),
+            noToolsLabel: t('noUsableTools'),
+            readOnlyBadge: t('readOnlyBadge'),
+            unknownBadge: t('unknownBadge'),
+            confirmedBadge: t('confirmedBadge'),
+            writeBadge: t('writeBadge'),
+            confirmPolicy: t('confirmPolicy'),
+            revokePolicy: t('revokePolicy'),
+            policyWarning: t('policyWarning'),
+            emptyText: t('notConnected'),
+            disabled: agent.enabled === false || agent.externalDisabled === true,
+            onToggle: typeof props.onToggleExternalTools === 'function' ? props.onToggleExternalTools : undefined,
+            onSetPolicy: typeof props.onSetPolicy === 'function' ? props.onSetPolicy : undefined,
+          }, 'menu'),
+        ] }, 'cell-tools');
+        // Ticket 17: the fallback pair (备选模型 / 备选强度) lives in the sub row
+        // under the grid. Same Dropdown control and accessibility behavior as
+        // the primary route; the model cell additionally cannot open while
+        // the primary model follows the main session (group lock), and the
+        // effort cell cannot open while the fallback model itself follows.
+        var fbModelCell = jsx.jsxs('div', { className: CSS_PREFIX + '-cell', children: [
+          jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('fallbackModelColumn') }, 'cap'),
+          jsx.jsx(Dropdown, {
+            entries: agent.fallbackModelEntries !== null && agent.fallbackModelEntries !== undefined
+              ? agent.fallbackModelEntries
+              : [],
+            currentKey: agent.fallbackModelKey,
+            currentLabel: agent.fallbackModelLabel,
+            label: t('fallbackModelColumn'),
+            menuLabel: agent.name + ' · ' + t('fallbackModelColumn'),
+            idPrefix: NS + '-fallback-model-option-' + agent.agent + '-',
+            emptyText: emptyText,
+            disabled: agent.enabled === false || agent.fallbackLocked === true,
+            bad: false,
+            onPick: typeof props.onSelectFallbackModel === 'function' ? props.onSelectFallbackModel : undefined,
+          }, 'dropdown'),
+        ] }, 'cell-fallback-model');
+        var fbEffortCell = jsx.jsxs('div', { className: CSS_PREFIX + '-cell', children: [
+          jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('fallbackEffortColumn') }, 'cap'),
+          jsx.jsx(Dropdown, {
+            entries: agent.fallbackEffortEntries !== null && agent.fallbackEffortEntries !== undefined
+              ? agent.fallbackEffortEntries
+              : [],
+            currentKey: agent.fallbackEffortKey,
+            currentLabel: agent.fallbackEffortLabel,
+            label: t('fallbackEffortColumn'),
+            menuLabel: agent.name + ' · ' + t('fallbackEffortColumn'),
+            idPrefix: NS + '-fallback-effort-option-' + agent.agent + '-',
+            emptyText: emptyText,
+            disabled: agent.enabled === false || agent.fallbackEffortLocked === true,
+            bad: false,
+            onPick: typeof props.onSelectFallbackEffort === 'function' ? props.onSelectFallbackEffort : undefined,
+          }, 'dropdown'),
+        ] }, 'cell-fallback-effort');
+        // Ticket 21: the two long soft warnings collapse to the one-line gray
+        // note on the card; the positive standing sentence renders verbatim.
+        // Matching goes through t() so every face compares against its own
+        // wording; faces without the keys simply never match.
+        var visionText = agent.visionNote;
+        if (visionText !== null && visionText !== undefined
+          && (visionText === t('observerVisionHint') || visionText === t('followMainVisionOffHint'))) {
+          visionText = t('visionShortNote');
+        }
         return jsx.jsxs('div', { className: CSS_PREFIX + '-card' + muted, children: [
-          jsx.jsxs('div', { className: CSS_PREFIX + '-rowmain', children: [
-            jsx.jsxs('p', { className: CSS_PREFIX + '-rowtitle', children: [
+          jsx.jsxs('div', { className: CSS_PREFIX + '-arow', children: [
+            jsx.jsxs('span', { className: CSS_PREFIX + '-aname', children: [
               agent.name,
               ' ',
-              // 「中文名 代号」 per ticket 02: the row title shows the localized
+              // 「中文名 代号」 per ticket 02: the name row shows the localized
               // name plus the fixed agent code.
-              jsx.jsx('span', { className: CSS_PREFIX + '-rowcode', children: agent.agent }, 'code'),
+              jsx.jsx('span', { className: CSS_PREFIX + '-acode', children: agent.agent }, 'code'),
             ] }, 'name'),
-            jsx.jsx('p', { className: CSS_PREFIX + '-rowdesc', children: agent.duty }, 'duty'),
-          ] }, 'main'),
-          jsx.jsxs('div', { className: CSS_PREFIX + '-cells', children: cells }, 'cells'),
+            // One-line duty brief (ticket 21): resolved through t() so every
+            // face supplies its own wording.
+            jsx.jsx('span', { className: CSS_PREFIX + '-aduty', children: t('agent.' + agent.agent + '.brief') }, 'duty'),
+            readOnly ? jsx.jsx('span', { className: CSS_PREFIX + '-chip', children: t('readOnlyBadge') }, 'chip') : null,
+            jsx.jsx(Switch, {
+              checked: agent.enabled,
+              disabled: props.masterEnabled === false,
+              label: agent.name,
+              onToggle: props.onToggle,
+            }, 'switch'),
+          ] }, 'arow'),
+          jsx.jsxs('div', { className: CSS_PREFIX + '-agrid', children: [modelCell, effortCell, toolsCell] }, 'agrid'),
+          jsx.jsxs('div', { className: CSS_PREFIX + '-asub', children: [fbModelCell, fbEffortCell] }, 'asub'),
           // Selected model unavailable (glossary): red trigger above (is-bad)
-          // plus an alert line under the row; the stored settings stay put.
+          // plus an alert line under the card; the stored settings stay put.
           agent.modelUnavailableHint
             ? jsx.jsx('p', {
                 className: CSS_PREFIX + '-rowalert',
@@ -1807,21 +1870,15 @@
                 children: agent.modelUnavailableHint,
               }, 'alert')
             : null,
-          // Vision note (ticket 10): a muted, non-alarming line — the observer
+          // Vision note (ticket 10): a muted, non-alarming line — the agent
           // row's model cannot take images, or inherit follows a non-vision
           // default. No role=alert: settings still work, only images won't.
           agent.visionNote
             ? jsx.jsx('p', {
                 className: CSS_PREFIX + '-rowvisionnote',
-                children: agent.visionNote,
+                children: visionText,
               }, 'visionnote')
             : null,
-          jsx.jsx(Switch, {
-            checked: agent.enabled,
-            disabled: props.masterEnabled === false,
-            label: agent.name,
-            onToggle: props.onToggle,
-          }, 'switch'),
         ] }, agent.agent);
       }
 
@@ -2433,69 +2490,79 @@
           }, 'popover-delete-' + popover.nonce);
         }
 
-        children.push(jsx.jsxs('div', { className: CSS_PREFIX + '-card', children: [
-          jsx.jsxs('div', { className: CSS_PREFIX + '-rowmain', children: [
-            jsx.jsx('p', { className: CSS_PREFIX + '-rowtitle', children: t('schemeLabel') }, 'label'),
-            jsx.jsx('p', { className: CSS_PREFIX + '-rowdesc', children: t('schemeDescription') }, 'desc'),
-          ] }, 'main'),
-          jsx.jsx(SchemeDropdown, {
-            schemes: page.schemes,
-            currentId: page.schemeId,
-            currentLabel: page.schemeName,
-            label: t('schemeLabel'),
-            menuLabel: t('schemeMenuTrigger'),
-            onSelect: function (id) { props.actions.selectScheme(id); },
-          }, 'dropdown'),
-          jsx.jsx('button', {
-            type: 'button',
-            className: CSS_PREFIX + '-btn',
-            onClick: function () { openSchemePopover('create'); },
-            children: t('schemeNew'),
-          }, 'new'),
-          jsx.jsx('button', {
-            type: 'button',
-            className: CSS_PREFIX + '-btn',
-            disabled: page.schemeIsFactory,
-            onClick: function () { openSchemePopover('rename', { schemeId: page.schemeId, initialName: page.schemeRawName }); },
-            children: t('schemeRename'),
-          }, 'rename'),
-          jsx.jsx('button', {
-            type: 'button',
-            className: CSS_PREFIX + '-btn',
-            disabled: page.schemeIsFactory,
-            onClick: function () { openSchemePopover('delete', { schemeId: page.schemeId }); },
-            children: t('schemeDelete'),
-          }, 'delete'),
-          popoverNode,
-        ] }, 'scheme'));
-
-        children.push(jsx.jsxs('div', { className: CSS_PREFIX + '-card', children: [
-          jsx.jsxs('div', { className: CSS_PREFIX + '-rowmain', children: [
-            jsx.jsx('p', { className: CSS_PREFIX + '-rowtitle', children: t('masterLabel') }, 'label'),
-            jsx.jsx('p', { className: CSS_PREFIX + '-rowdesc', children: t('masterDescription') }, 'desc'),
-          ] }, 'main'),
-          jsx.jsx(Switch, {
-            checked: page.masterEnabled,
-            label: t('masterLabel'),
-            onToggle: props.actions.toggleMaster,
-          }, 'switch'),
-        ] }, 'master'));
-
-        // 专家委派优先: the second switch sits right under the master. It is
-        // ignored (and greyed) while delegation is off — the effective state
-        // is `masterEnabled && specialistsFirst`.
-        children.push(jsx.jsxs('div', { className: CSS_PREFIX + '-card' + (page.masterEnabled === false ? ' ' + CSS_PREFIX + '-muted' : ''), children: [
-          jsx.jsxs('div', { className: CSS_PREFIX + '-rowmain', children: [
-            jsx.jsx('p', { className: CSS_PREFIX + '-rowtitle', children: t('specialistsFirstLabel') }, 'label'),
-            jsx.jsx('p', { className: CSS_PREFIX + '-rowdesc', children: t('specialistsFirstDescription') }, 'desc'),
-          ] }, 'main'),
-          jsx.jsx(Switch, {
-            checked: page.specialistsFirst,
-            label: t('specialistsFirstLabel'),
-            disabled: page.masterEnabled === false,
-            onToggle: props.actions.toggleSpecialistsFirst,
-          }, 'switch'),
-        ] }, 'specialistsfirst'));
+        // Ticket 21: the page-level settings (scheme / master / specialists-
+        // first) share one page card with divider rows; the scheme popover
+        // anchors to its own row's action cluster. 重命名/删除 stay disabled
+        // on the protected factory scheme (spec B); 新建 stays enabled.
+        children.push(jsx.jsxs('div', { className: CSS_PREFIX + '-pagecard', children: [
+          jsx.jsxs('div', { className: CSS_PREFIX + '-prow', children: [
+            jsx.jsxs('div', { className: CSS_PREFIX + '-pinfo', children: [
+              jsx.jsx('p', { className: CSS_PREFIX + '-rowtitle', children: t('schemeLabel') }, 'label'),
+              jsx.jsx('p', { className: CSS_PREFIX + '-rowdesc', children: t('schemeDescription') }, 'desc'),
+            ] }, 'info'),
+            jsx.jsxs('div', { className: CSS_PREFIX + '-pacts', children: [
+              jsx.jsx(SchemeDropdown, {
+                schemes: page.schemes,
+                currentId: page.schemeId,
+                currentLabel: page.schemeName,
+                label: t('schemeLabel'),
+                menuLabel: t('schemeMenuTrigger'),
+                onSelect: function (id) { props.actions.selectScheme(id); },
+              }, 'dropdown'),
+              jsx.jsx('button', {
+                type: 'button',
+                className: CSS_PREFIX + '-btn',
+                onClick: function () { openSchemePopover('create'); },
+                children: t('schemeNew'),
+              }, 'new'),
+              jsx.jsx('button', {
+                type: 'button',
+                className: CSS_PREFIX + '-btn',
+                disabled: page.schemeIsFactory,
+                onClick: function () { openSchemePopover('rename', { schemeId: page.schemeId, initialName: page.schemeRawName }); },
+                children: t('schemeRename'),
+              }, 'rename'),
+              jsx.jsx('button', {
+                type: 'button',
+                className: CSS_PREFIX + '-btn',
+                disabled: page.schemeIsFactory,
+                onClick: function () { openSchemePopover('delete', { schemeId: page.schemeId }); },
+                children: t('schemeDelete'),
+              }, 'delete'),
+              popoverNode,
+            ] }, 'acts'),
+          ] }, 'scheme'),
+          jsx.jsxs('div', { className: CSS_PREFIX + '-prow', children: [
+            jsx.jsxs('div', { className: CSS_PREFIX + '-pinfo', children: [
+              jsx.jsx('p', { className: CSS_PREFIX + '-rowtitle', children: t('masterLabel') }, 'label'),
+              jsx.jsx('p', { className: CSS_PREFIX + '-rowdesc', children: t('masterDescription') }, 'desc'),
+            ] }, 'info'),
+            jsx.jsx('div', { className: CSS_PREFIX + '-pacts', children: [
+              jsx.jsx(Switch, {
+                checked: page.masterEnabled,
+                label: t('masterLabel'),
+                onToggle: props.actions.toggleMaster,
+              }, 'switch'),
+            ] }, 'acts'),
+          ] }, 'master'),
+          // 专家委派优先: the second switch sits right under the master. It is
+          // ignored (and greyed) while delegation is off — the effective state
+          // is `masterEnabled && specialistsFirst`.
+          jsx.jsxs('div', { className: CSS_PREFIX + '-prow' + (page.masterEnabled === false ? ' ' + CSS_PREFIX + '-muted' : ''), children: [
+            jsx.jsxs('div', { className: CSS_PREFIX + '-pinfo', children: [
+              jsx.jsx('p', { className: CSS_PREFIX + '-rowtitle', children: t('specialistsFirstLabel') }, 'label'),
+              jsx.jsx('p', { className: CSS_PREFIX + '-rowdesc', children: t('specialistsFirstDescription') }, 'desc'),
+            ] }, 'info'),
+            jsx.jsx('div', { className: CSS_PREFIX + '-pacts', children: [
+              jsx.jsx(Switch, {
+                checked: page.specialistsFirst,
+                label: t('specialistsFirstLabel'),
+                disabled: page.masterEnabled === false,
+                onToggle: props.actions.toggleSpecialistsFirst,
+              }, 'switch'),
+            ] }, 'acts'),
+          ] }, 'specialistsfirst'),
+        ] }, 'pagecard'));
 
         // Ticket 12: generic "how to connect" guidance while nothing is
         // connected. Section-level (above the rows) because it explains the
@@ -2506,6 +2573,9 @@
             jsx.jsx('p', { className: CSS_PREFIX + '-svchintnote', children: t('notConnectedHostNote') }, 'note'),
           ] }, 'svchint'));
         }
+
+        // Ticket 21: the specialist cards follow under their own heading.
+        children.push(jsx.jsx('p', { className: CSS_PREFIX + '-sechead', children: t('agentsSectionHead') }, 'sechead'));
 
         for (var i = 0; i < page.agents.length; i++) {
           // A fresh scope per row: a bare var capture would point every row's

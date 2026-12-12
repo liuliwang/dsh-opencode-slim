@@ -161,10 +161,11 @@ async function mountSection(page, dict) {
 
 test('the fallback columns sit between effort and tools; fresh rows lock both to 跟随', async () => {
   const { view, calls } = await mountSection(pageOf(T.defaultConfig(), zhDict, readyCatalog()), zhDict);
-  // Column order per spec H: 启用 | 智能体 | 模型 | 推理强度 | 备选模型 | 备选强度 | 外部工具.
+  // Column order per ticket 21: grid = 模型 | 推理强度 | 外部工具, then the
+  // sub row = 备选模型 | 备选强度.
   const card = fallbackModelTrigger(view, 'explorer').closest('[class*="-card"]');
   const captions = [...card.querySelectorAll('[class*="cellcaption"]')].map((el) => el.textContent);
-  assert.deepEqual(captions, ['模型', '推理强度', '备选模型', '备选强度', '外部工具']);
+  assert.deepEqual(captions, ['模型', '推理强度', '外部工具', '备选模型', '备选强度']);
 
   const modelCell = fallbackModelTrigger(view, 'explorer');
   const effortCell = fallbackEffortTrigger(view, 'explorer');
