@@ -1124,7 +1124,7 @@
     revokePolicy: '取消确认',
     policyWarning: '确认后，这个服务的全部工具都会提供给只读智能体，包括其中的写操作工具。',
     toolsMenuTrigger: '选择外部工具',
-    footnote: '「跟随主会话」：主会话用哪个模型，它就用哪个。备选模型：指派的模型启动前用不了时才用。外部工具指在 DSH 里连接的 MCP 服务。',
+    footnote: '「跟随主会话」：主会话用哪个模型，它就用哪个。备选模型：指派的模型启动前用不了时改用；运行期失败时用它重派一次。外部工具指在 DSH 里连接的 MCP 服务。',
     reloaded: '设置已更新，已为你重新载入',
     loading: '正在加载设置…',
     unavailable: '设置暂时不可用。',
@@ -1202,7 +1202,7 @@
     revokePolicy: 'Undo',
     policyWarning: 'Confirming gives the read-only agents every tool of this service, including tools that write.',
     toolsMenuTrigger: 'Choose external tools',
-    footnote: '"Follow main session": it uses whatever model the main session uses. The fallback model is used only when the assigned model cannot start. External tools are MCP services connected in DSH.',
+    footnote: '"Follow main session": it uses whatever model the main session uses. The fallback model is used when the assigned model cannot start, and a runtime failure respawns once on it. External tools are MCP services connected in DSH.',
     reloaded: 'Settings were updated elsewhere; reloaded for you.',
     loading: 'Loading settings…',
     unavailable: 'Settings are unavailable right now.',
@@ -1425,16 +1425,19 @@
           : a.fallbackModel.provider + ' · ' + a.fallbackModel.model;
       }
       var fallbackEffortLocked = fallbackLocked || a.fallbackModel === 'inherit';
+      // Computed once for both consumers below (entries build and label
+      // lookup run on the same unlocked path — ticket 18 dedupe); empty when
+      // locked or the catalog view is missing.
+      var fallbackEffortTiers = !fallbackEffortLocked && view !== null ? effortTiers(view, a.fallbackModel).tiers : [];
       var fallbackEffortEntries = null;
       if (!fallbackEffortLocked) {
         fallbackEffortEntries = [{ kind: 'option', key: 'default', value: 'default', label: copy.defaultEffort, tag: null }];
-        var fallbackTiers = view !== null ? effortTiers(view, a.fallbackModel).tiers : [];
-        for (var fe = 0; fe < fallbackTiers.length; fe++) {
+        for (var fe = 0; fe < fallbackEffortTiers.length; fe++) {
           fallbackEffortEntries.push({
             kind: 'option',
-            key: fallbackTiers[fe].id,
-            value: fallbackTiers[fe].id,
-            label: fallbackTiers[fe].name,
+            key: fallbackEffortTiers[fe].id,
+            value: fallbackEffortTiers[fe].id,
+            label: fallbackEffortTiers[fe].name,
             tag: null,
           });
         }
@@ -1446,11 +1449,8 @@
         fallbackEffortLabel = copy.defaultEffort;
       } else {
         fallbackEffortLabel = a.fallbackEffort;
-        if (view !== null) {
-          var fallbackKnown = effortTiers(view, a.fallbackModel).tiers;
-          for (var fk = 0; fk < fallbackKnown.length; fk++) {
-            if (fallbackKnown[fk].id === a.fallbackEffort) fallbackEffortLabel = fallbackKnown[fk].name;
-          }
+        for (var fk = 0; fk < fallbackEffortTiers.length; fk++) {
+          if (fallbackEffortTiers[fk].id === a.fallbackEffort) fallbackEffortLabel = fallbackEffortTiers[fk].name;
         }
       }
       agents.push({

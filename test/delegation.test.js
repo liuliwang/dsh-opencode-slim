@@ -1108,3 +1108,47 @@ test('ticket 16: a completed settle never respawns', async () => {
   assert.equal(specs.length, 1, 'a normal completion needs no replacement');
   assert.equal(llm.calls.length, 1);
 });
+
+// ---------------------------------------------------------------------------
+// Ticket 18: the watcher's degraded paths reach the injected logger
+
+test('ticket 18: a dropped respawn is logged through the injected logger', async () => {
+  const { agent, specs, results, registry } = makeParent();
+  const llm = makeLlm();
+  const { config, specialists } = assignmentStub();
+  specialists.explorer = assignFb({ provider: 'pi-ai', model: 'm' }, 'default', { provider: 'acme', model: 'fb' }, 'default');
+  const logs = [];
+  const logger = { warn: (line) => logs.push(line) };
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry, logger });
+  await tool.execute({ agent: 'explorer', task: 't' }, { agent });
+  assert.equal(specs.length, 1);
+  // The respawn spawn itself fails: the watcher must surface the drop
+  // through the injected logger instead of vanishing silently, and it must
+  // never become an unhandled rejection.
+  registry.startActivation = async () => {
+    throw new Error('spawn exploded at respawn time');
+  };
+  results[0].resolve({ stopReason: 'error' });
+  await waitFor(() => logs.length >= 1, 'the respawn-drop log line');
+  assert.equal(specs.length, 1, 'the failed respawn stays failed');
+  assert.match(logs[0], /spawn exploded at respawn time/, 'the log carries the underlying error');
+  await pause();
+  assert.equal(logs.length, 1, 'no duplicate log lines');
+});
+
+test('ticket 18: a rejected activation result is logged, still no unhandled rejection', async () => {
+  const { agent, specs, results, registry } = makeParent();
+  const llm = makeLlm();
+  const { config, specialists } = assignmentStub();
+  specialists.explorer = assignFb({ provider: 'pi-ai', model: 'm' }, 'default', { provider: 'acme', model: 'fb' }, 'default');
+  const logs = [];
+  const logger = { warn: (line) => logs.push(line) };
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry, logger });
+  await tool.execute({ agent: 'explorer', task: 't' }, { agent });
+  results[0].reject(new Error('capture failed before settle'));
+  await waitFor(() => logs.length >= 1, 'the result-rejection log line');
+  assert.match(logs[0], /capture failed before settle/, 'the log carries the rejection reason');
+  await pause();
+  assert.equal(specs.length, 1, 'nothing respawned on a rejected result');
+  assert.equal(logs.length, 1, 'no duplicate log lines');
+});
