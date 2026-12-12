@@ -136,6 +136,13 @@ export async function press(element, key, { code } = {}) {
   });
 }
 
+/** Dispatch a bubbling mouseover — React synthesizes onMouseEnter from it. */
+export async function hover(element) {
+  await act(async () => {
+    element.dispatchEvent(new win.MouseEvent('mouseover', { bubbles: true, cancelable: true, composed: true }));
+  });
+}
+
 // React's value tracking dedupes plain `.value = x` writes on controlled and
 // newly mounted inputs; going through the native prototype setter plus a
 // bubbling `input` event matches what a real keystroke produces.

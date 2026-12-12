@@ -1162,6 +1162,7 @@
     policyWarning: '确认后，这个服务的全部工具都会提供给只读智能体，包括其中的写操作工具。',
     toolsMenuTrigger: '选择外部工具',
     reloaded: '设置已更新，已为你重新载入',
+    writeFailed: '更改未保存，请重试。',
     loading: '正在加载设置…',
     unavailable: '设置暂时不可用。',
     composerRowLabel: '智能体团队',
@@ -1250,6 +1251,7 @@
     policyWarning: 'Confirming gives the read-only agents every tool of this service, including tools that write.',
     toolsMenuTrigger: 'Choose external tools',
     reloaded: 'Settings were updated elsewhere; reloaded for you.',
+    writeFailed: 'Change not saved — please retry.',
     loading: 'Loading settings…',
     unavailable: 'Settings are unavailable right now.',
     composerRowLabel: 'Agent team',
@@ -1905,6 +1907,48 @@
       // label, e.g. the localized 「当前不可用」 marker). Highlight and the
       // keyboard walk options only, jumping over headers.
 
+      // One dropdown row, memoized (ADR 0003): the hover-driven highlight
+      // update must not re-render the whole list — on a large catalog every
+      // row crossed used to rebuild every option button. All props stay
+      // referentially stable across a hover re-render except the two
+      // `highlight` booleans, so only the previously and newly highlighted
+      // rows reconcile. Hosts whose react shim lacks memo fall back to the
+      // plain component (same behavior, old cost).
+      var OptionRow = (typeof react.memo === 'function' ? react.memo : function (fn) { return fn; })(
+        function OptionRow(props) {
+          var entry = props.entry;
+          if (entry.kind === 'header') {
+            return jsx.jsx('div', {
+              className: CSS_PREFIX + '-optgroup',
+              children: entry.label,
+            }, 'header-' + entry.key);
+          }
+          var nodes = [
+            jsx.jsx('span', {
+              className: CSS_PREFIX + '-optionmark',
+              'aria-hidden': 'true',
+              children: props.current ? '✓' : '',
+            }, 'mark'),
+            jsx.jsx('span', { className: CSS_PREFIX + '-optionlabel', children: entry.label }, 'label'),
+          ];
+          if (entry.tag) {
+            nodes.push(jsx.jsx('span', { className: CSS_PREFIX + '-optiontag', children: entry.tag }, 'tag'));
+          }
+          return jsx.jsx('button', {
+            type: 'button',
+            role: 'option',
+            id: props.idPrefix + entry.key,
+            'aria-selected': props.current ? 'true' : 'false',
+            className: CSS_PREFIX + '-option'
+              + (props.current ? ' is-current' : '')
+              + (props.highlight ? ' is-highlight' : ''),
+            onMouseEnter: function () { props.onHover(props.position); },
+            onClick: function () { props.onPick(entry); },
+            children: nodes,
+          }, 'option-' + entry.key);
+        }
+      );
+
       function Dropdown(props) {
         var openState = react.useState(false);
         var open = openState[0];
@@ -1914,6 +1958,18 @@
         var setHighlight = highlightState[1];
         var triggerRef = react.useRef(null);
         var listRef = react.useRef(null);
+        // Latest-props ref plus once-created handlers: OptionRow is memoized,
+        // so its callbacks must be referentially stable across hover
+        // re-renders or the memo would never bail out.
+        var latestRef = react.useRef(props);
+        latestRef.current = props;
+        var handlersRef = react.useRef(null);
+        if (handlersRef.current === null) {
+          handlersRef.current = {
+            onHover: function (position) { setHighlight(position); },
+            onPick: function (entry) { pickEntry(latestRef.current, entry); },
+          };
+        }
 
         // Positions of the option entries among all entries: the highlight
         // index runs over options only, so navigation skips headers.
@@ -1956,7 +2012,7 @@
           };
         }, [open]);
 
-        function choose(entry) {
+        function pickEntry(props, entry) {
           setOpen(false);
           if (triggerRef.current !== null) triggerRef.current.focus();
           if (entry.key !== props.currentKey && typeof props.onPick === 'function') {
@@ -1964,44 +2020,33 @@
           }
         }
 
+        // Keyboard path: always picks against the props of the latest render.
+        function choose(entry) {
+          pickEntry(latestRef.current, entry);
+        }
+
         var options = [];
         var optionPosition = 0;
         for (var i = 0; i < props.entries.length; i++) {
-          (function (entry) {
-            if (entry.kind === 'header') {
-              options.push(jsx.jsx('div', {
-                className: CSS_PREFIX + '-optgroup',
-                children: entry.label,
-              }, 'header-' + entry.key));
-              return;
-            }
-            var position = optionPosition;
-            optionPosition += 1;
-            var current = entry.key === props.currentKey;
-            var nodes = [
-              jsx.jsx('span', {
-                className: CSS_PREFIX + '-optionmark',
-                'aria-hidden': 'true',
-                children: current ? '✓' : '',
-              }, 'mark'),
-              jsx.jsx('span', { className: CSS_PREFIX + '-optionlabel', children: entry.label }, 'label'),
-            ];
-            if (entry.tag) {
-              nodes.push(jsx.jsx('span', { className: CSS_PREFIX + '-optiontag', children: entry.tag }, 'tag'));
-            }
-            options.push(jsx.jsx('button', {
-              type: 'button',
-              role: 'option',
-              id: props.idPrefix + entry.key,
-              'aria-selected': current ? 'true' : 'false',
-              className: CSS_PREFIX + '-option'
-                + (current ? ' is-current' : '')
-                + (position === highlight ? ' is-highlight' : ''),
-              onMouseEnter: function () { setHighlight(position); },
-              onClick: function () { choose(entry); },
-              children: nodes,
-            }, 'option-' + entry.key));
-          })(props.entries[i]);
+          var entry = props.entries[i];
+          if (entry.kind === 'header') {
+            options.push(jsx.jsx(OptionRow, {
+              entry: entry,
+              idPrefix: props.idPrefix,
+            }, 'header-' + entry.key));
+            continue;
+          }
+          var position = optionPosition;
+          optionPosition += 1;
+          options.push(jsx.jsx(OptionRow, {
+            entry: entry,
+            current: entry.key === props.currentKey,
+            highlight: position === highlight,
+            position: position,
+            idPrefix: props.idPrefix,
+            onHover: handlersRef.current.onHover,
+            onPick: handlersRef.current.onPick,
+          }, 'option-' + entry.key));
         }
 
         // aria-activedescendant points at the highlighted OPTION (headers are
@@ -2518,6 +2563,17 @@
           }, 'notice'));
         }
 
+        // Failed own write (ADR 0003): the row rolled back; say so instead
+        // of the old silent swallow. Cleared by the next own write.
+        if (page.writeFailedNotice === true) {
+          children.push(jsx.jsx('p', {
+            className: CSS_PREFIX + '-notice',
+            role: 'alert',
+            'aria-live': 'assertive',
+            children: t('writeFailed'),
+          }, 'notice-failed'));
+        }
+
         children.push(jsx.jsx('h3', { className: CSS_PREFIX + '-title', children: t('title') }, 'title'));
         children.push(jsx.jsx('p', { className: CSS_PREFIX + '-intro', children: t('intro') }, 'intro'));
 
@@ -2883,11 +2939,12 @@
           function recompute() {
             var snap = form.getSnapshot();
             if (snap.status === 'ready') {
-              // The notice is UI state layered on the derived page; a plain
+              // The notices are UI state layered on the derived page; a plain
               // re-derive (form folded back, locale switch, catalog refresh)
-              // must not wipe it.
+              // must not wipe them.
               pageStore.update(Object.assign({}, derivePageState(snap.value, makeCopy(), catalogStore.getSnapshot(), serviceStore.getSnapshot(), visionStore.getSnapshot()), {
                 reloadNotice: pageStore.getSnapshot().reloadNotice === true,
+                writeFailedNotice: pageStore.getSnapshot().writeFailedNotice === true,
               }));
             } else {
               pageStore.update({ status: snap.status });
@@ -2895,18 +2952,25 @@
           }
 
           // ── model catalog (ticket 04) ─────────────────────────────────────
-          // Load shape matches the shipped ui-settings-subagent client: a
-          // generation guard supersedes stale responses (a slower earlier
-          // load must never overwrite a newer one). Refresh timing follows
-          // spec H / the shipped plugin: provider adapter updates and
-          // settings-document changes re-pull the catalog; a connection reset
-          // clears it (the catalog is session-scoped).
+          // Load shape: a generation guard supersedes stale responses (a
+          // slower earlier load must never overwrite a newer one). Refresh
+          // policy is stale-while-revalidate (ADR 0002): a refresh that
+          // starts from a ready snapshot keeps the old lists on screen and
+          // swaps the fresh pull in place when it lands — no loading wipe,
+          // no `provider · model` label downgrade flicker. Only a pull that
+          // starts from a non-ready store (first load, post-error retry)
+          // shows the loading state, and a genuine failure still degrades to
+          // the error state (spec-accepted). Trigger sources: provider
+          // adapter updates only; a connection reset clears the store (the
+          // catalog is session-scoped).
           var catalogGeneration = 0;
           function loadCatalog() {
             if (remoteSession === null || typeof remoteSession.modelCatalog !== 'function') return;
             var generation = ++catalogGeneration;
-            catalogStore.update({ status: 'loading' });
-            recompute();
+            if (catalogStore.getSnapshot().status !== 'ready') {
+              catalogStore.update({ status: 'loading' });
+              recompute();
+            }
             Promise.resolve().then(function () { return remoteSession.modelCatalog(); }).then(function (response) {
               if (generation !== catalogGeneration) return;
               if (response && response.ok === true && isPlainObject(response.value)) {
@@ -3188,21 +3252,53 @@
             });
           }
 
+          // Own writes are serialized on a promise chain (ADR 0003): each
+          // queued write re-plans against the freshest mirror snapshot when
+          // its turn comes, so two quick picks never fight over a stale
+          // version fence (the old code sent both with the stale revision
+          // and silently dropped the second). The UI updates optimistically
+          // at click time, reconciles with the authoritative fold-back, and
+          // a rejected write rolls the row back with a visible notice — no
+          // automatic retry (ADR 0003).
+          var writeChain = Promise.resolve();
           function perform(action) {
             var snap = form.getSnapshot();
             if (snap.status !== 'ready') return;
-            var ops = planWrite(snap.value, action);
-            if (ops === null) return;
+            var planned = planWrite(snap.value, action);
+            if (planned === null) return;
+            var next = applyAction(snap.value, action);
             pendingOwnWrites += 1;
-            // Starting one of our own writes retires a stale notice.
-            var page = pageStore.getSnapshot();
-            if (page.reloadNotice === true) {
-              pageStore.update(Object.assign({}, page, { reloadNotice: false }));
-            }
-            form.mutate(ops, snap.revision).catch(function () {}).then(function () {
+            // Optimistic render: derive straight from the planned outcome.
+            // Starting one of our own writes also retires stale notices
+            // (reloadNotice behavior kept from the previous revision).
+            pageStore.update(Object.assign({}, derivePageState(next, makeCopy(), catalogStore.getSnapshot(), serviceStore.getSnapshot(), visionStore.getSnapshot()), {
+              reloadNotice: false,
+              writeFailedNotice: false,
+            }));
+            var run = writeChain.then(function () {
+              var fresh = form.getSnapshot();
+              if (fresh.status !== 'ready') throw new Error('form unavailable');
+              var ops = planWrite(fresh.value, action);
+              if (ops === null) return fresh.value; // nothing left to write
+              return form.mutate(ops, fresh.revision);
+            });
+            writeChain = run.then(function () {}, function () {});
+            run.then(function () {
               pendingOwnWrites -= 1;
             }, function () {
               pendingOwnWrites -= 1;
+              // Roll back to the mirrored config and surface the failure
+              // instead of the old silent swallow. While another own write
+              // is still queued its fold-back reconciles the page, so skip
+              // the intermediate rollback render (its own failure path
+              // would show the notice if it also fails).
+              if (pendingOwnWrites > 0) return;
+              var mirror = form.getSnapshot();
+              if (mirror.status !== 'ready') return;
+              pageStore.update(Object.assign({}, derivePageState(mirror.value, makeCopy(), catalogStore.getSnapshot(), serviceStore.getSnapshot(), visionStore.getSnapshot()), {
+                reloadNotice: pageStore.getSnapshot().reloadNotice === true,
+                writeFailedNotice: true,
+              }));
             });
           }
 
@@ -3286,15 +3382,17 @@
             recompute();
           });
 
-          // Catalog refresh (spec H 数据来源): provider adapter updates and
-          // settings-document changes re-pull the catalog without reopening
-          // settings; a connection reset clears it. Mirrors the shipped
-          // ui-settings-subagent client. Every handle is guarded so the
-          // fake-host tests (no remote) still apply cleanly.
+          // Catalog refresh (ADR 0002): provider adapter updates re-pull the
+          // catalog without reopening settings; a connection reset clears it
+          // (the catalog is session-scoped). Settings-document changes are
+          // NOT a trigger (ADR 0002): a settings write cannot change the
+          // catalog, and mirroring that event made every write re-pull the
+          // whole list (the select-a-model lag this effort removes). Every
+          // handle is guarded so the fake-host tests (no remote) still
+          // apply cleanly.
           var disposeCatalogEvents = [];
           if (ctx.remote && typeof ctx.remote.$on === 'function') {
             disposeCatalogEvents.push(ctx.remote.$on('llm/adapters-updated', function () { loadCatalog(); }));
-            disposeCatalogEvents.push(ctx.remote.$on('settings/document-updated', function () { loadCatalog(); }));
           }
           var disposeConnectionReset = ctx.on('connection/reset', function () {
             resetCatalog();

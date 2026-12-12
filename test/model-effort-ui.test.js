@@ -10,7 +10,7 @@ import { jsx } from 'react/jsx-runtime';
 
 import { loadClientHalf, materialize } from './helpers/client-module.js';
 import { fakeRequire } from './helpers/fake-require.js';
-import { dom, mount, getByRole, getAllByRole, click, press, mouseDown } from './helpers/dom.js';
+import { dom, mount, getByRole, getAllByRole, click, press, mouseDown, hover } from './helpers/dom.js';
 
 const clientHalf = loadClientHalf();
 clientHalf.exposePageGlobals({ window: dom.window, document: dom.document });
@@ -410,6 +410,11 @@ async function wiredPlugin(initialValue, { catalogResponses = [rawCatalog()], re
             const next = queue.length > 0 ? queue.shift() : queue.at(-1);
             if (next instanceof Error) throw next;
             if (next && next.__fail) return { ok: false, error: 'catalog unavailable' };
+            // A queued thenable stands in for a pull that is still in
+            // flight (stale-while-revalidate tests release it manually).
+            // It must resolve back INTO the {ok, value} envelope — a bare
+            // `return next` would unwrap it and look like a failure.
+            if (next && typeof next.then === 'function') return next.then((value) => ({ ok: true, value }));
             return { ok: true, value: next };
           },
         },
@@ -556,7 +561,7 @@ test('an unavailable stored model shows the red flag and the exact hint after th
 
 test('catalog refresh: adapters-updated swaps the option lists without reopening settings', async () => {
   const { form, page, calls, refreshCatalogWith } = await wiredPlugin();
-  assert.deepEqual(Object.keys(calls.remoteEvents).sort(), ['llm/adapters-updated', 'settings/document-updated'], 'both refresh events are subscribed');
+  assert.deepEqual(Object.keys(calls.remoteEvents).sort(), ['llm/adapters-updated'], 'only the adapter event is subscribed (ADR 0002)');
 
   const next = rawCatalog();
   next.groups.push({ id: 'moonshot', name: 'Moonshot', models: [
@@ -576,10 +581,12 @@ test('catalog refresh: adapters-updated swaps the option lists without reopening
   same(kimi.effortEntries.map((entry) => entry.label), ['默认', 'Think']);
 });
 
-test('catalog refresh: settings/document-updated also triggers a reload', async () => {
-  const { page, calls, refreshCatalogWith } = await wiredPlugin();
-  await refreshCatalogWith([rawCatalog()], 'settings/document-updated');
-  assert.equal(calls.catalogRequests, 2);
+test('catalog refresh: settings/document-updated is not a trigger (ADR 0002)', async () => {
+  const { page, calls } = await wiredPlugin();
+  // A settings write cannot change the catalog; the event is not even
+  // subscribed, so nothing re-pulls when it fires (or ever did).
+  assert.equal(calls.remoteEvents['settings/document-updated'], undefined, 'no subscription recorded');
+  assert.equal(calls.catalogRequests, 1, 'only the initial apply() pull');
   assert.equal(page().catalogStatus, 'ready');
 });
 
@@ -592,6 +599,90 @@ test('a catalog failure at refresh time flips the page to the error state, not t
   await refreshCatalogWith(rawCatalog());
   assert.equal(page().catalogStatus, 'ready');
   assert.equal(agentRow(page(), 'explorer').modelEntries.length, 6);
+});
+
+test('catalog refresh is stale-while-revalidate: the old lists stay on screen until the fresh pull lands (ADR 0002)', async () => {
+  const initial = configWith('explorer', { model: { provider: 'anthropic', model: 'claude' } });
+  const { page, calls, refreshCatalogWith } = await wiredPlugin(initial);
+  let release;
+  const pending = new Promise((resolve) => { release = resolve; });
+  refreshCatalogWith(pending); // deliberately not awaited: it settles while the pull is still in flight
+
+  // Mid-flight: the previous snapshot is still the derived truth — no
+  // loading wipe, no `provider · model` label downgrade.
+  assert.equal(page().catalogStatus, 'ready', 'no loading state while a ready snapshot is on screen');
+  assert.equal(agentRow(page(), 'explorer').modelEntries.length, 6, 'old entries stay visible');
+  assert.equal(agentRow(page(), 'explorer').modelLabel, 'Claude', 'the display label never downgrades mid-refresh');
+
+  release((() => {
+    const next = rawCatalog();
+    next.groups.push({ id: 'moonshot', name: 'Moonshot', models: [
+      { id: 'kimi', name: 'Kimi', reasoning: { efforts: [{ id: 'think', name: 'Think' }] } },
+    ] });
+    return next;
+  })());
+  await settle();
+  assert.equal(calls.catalogRequests, 2, 'the refresh fetched the catalog again');
+  assert.equal(agentRow(page(), 'explorer').modelEntries.some((entry) => entry.key === 'header-moonshot'), true, 'the fresh list swapped in');
+  assert.equal(agentRow(page(), 'explorer').modelLabel, 'Claude', 'the label still resolves after the swap');
+});
+
+test('a model pick renders optimistically before the write folds back (ADR 0003)', async () => {
+  const { form, actions, page } = await wiredPlugin();
+  actions.selectModel('explorer', { provider: 'openai', model: 'gpt-6' });
+  assert.equal(agentRow(page(), 'explorer').modelKey, 'openai/gpt-6', 'click-time render, before any fold-back');
+  assert.equal(agentRow(page(), 'explorer').modelLabel, 'GPT-6');
+  assert.equal(agentRow(page(), 'explorer').effortLocked, false, 'the effort control unlocks optimistically');
+  await settle();
+  assert.equal(form.calls.mutate.length, 1);
+  assert.equal(agentRow(page(), 'explorer').modelKey, 'openai/gpt-6', 'the fold-back agrees with the optimistic render');
+  assert.equal(page().reloadNotice, false, 'own writes never flash the external-change notice');
+});
+
+test('a failed write rolls the row back and surfaces the writeFailed notice until the next write (ADR 0003)', async () => {
+  const { form, actions, page, calls } = await wiredPlugin();
+  form.failNextMutate();
+  actions.selectModel('explorer', { provider: 'openai', model: 'gpt-6' });
+  assert.equal(agentRow(page(), 'explorer').modelKey, 'openai/gpt-6', 'optimistic first');
+  await settle();
+  assert.equal(form.getSnapshot().value.schemes[0].specialists.explorer.model, 'inherit', 'the mirror never moved');
+  assert.equal(agentRow(page(), 'explorer').modelKey, 'inherit', 'rolled back to the mirror');
+  assert.equal(page().writeFailedNotice, true, 'the failure is visible instead of silently swallowed');
+  // A plain re-derive (locale switch rides along) must not wipe the notice.
+  for (const handler of calls.events['locale/change'] ?? []) handler();
+  assert.equal(page().writeFailedNotice, true, 'the notice survives a re-derive');
+  // The next own write clears it and lands.
+  actions.selectModel('explorer', { provider: 'openai', model: 'gpt-6' });
+  await settle();
+  assert.equal(page().writeFailedNotice, false, 'the next own write retires the notice');
+  assert.equal(agentRow(page(), 'explorer').modelKey, 'openai/gpt-6');
+});
+
+test('two quick picks serialize: the second write re-plans against the freshest revision (ADR 0003)', async () => {
+  const { form, actions, page } = await wiredPlugin();
+  actions.selectModel('explorer', { provider: 'openai', model: 'gpt-6' });
+  actions.selectModel('oracle', { provider: 'anthropic', model: 'claude' });
+  await settle();
+  assert.equal(form.calls.mutate.length, 2, 'both writes attempted, neither dropped');
+  const stored = form.getSnapshot().value.schemes[0].specialists;
+  assert.equal(stored.explorer.model.model, 'gpt-6');
+  assert.equal(stored.oracle.model.model, 'claude');
+  assert.equal(agentRow(page(), 'oracle').modelKey, 'anthropic/claude');
+  assert.equal(page().writeFailedNotice, false, 'no version-fence rejection notice');
+});
+
+test('dropdown hover updates the highlight and aria-activedescendant through the memoized rows', async () => {
+  const { view } = await mountSection(pageOf(T.defaultConfig(), zhDict, readyCatalog()), zhDict);
+  const listbox = await openModelDropdown(view, 'explorer');
+  const options = getAllByRole(view.container, 'option');
+  assert.equal(options[0].className.includes('is-highlight'), true, 'starts on the current option');
+  // Simulate the mouse crossing into the fourth option (Claude).
+  await hover(options[3]);
+  const refreshed = getAllByRole(view.container, 'option');
+  assert.equal(refreshed[3].className.includes('is-highlight'), true, 'the hovered row is highlighted');
+  assert.equal(refreshed[0].className.includes('is-highlight'), false, 'the previously highlighted row released it');
+  assert.equal(listbox.getAttribute('aria-activedescendant'), refreshed[3].id, 'aria follows the hover like before');
+  await view.unmount();
 });
 
 test('an ok:false catalog response is an error, and connection/reset returns to idle', async () => {
