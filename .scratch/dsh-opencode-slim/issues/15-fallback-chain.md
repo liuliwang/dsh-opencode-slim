@@ -4,7 +4,7 @@
 
 **Blocked by:** None（can start immediately）
 
-**Status:** done (implemented by fixer on slim/15-fallback-chain, lead 2026-12-12；326 tests green (全仓)；备选预检复用 07 的预检助手；运行期重派归 16、设置页 UI 归 17)
+**Status:** done (implemented by fixer @d2c8272 on slim/15-fallback-chain, merged to integration/slim @6a89e84, lead 2026-12-12；326 tests green (全仓，lead 复跑确认)；备选预检复用 07 的预检助手；运行期重派归 16、设置页 UI 归 17；Desktop 双供应商实测延至 09)
 
 - [x] 指派新增 `fallbackModel` / `fallbackEffort` 字段：默认 `inherit` / `default`；归一化把坏值矫回默认；方案复制与新建完整带上这两个字段；`model` 为 `inherit` 时备选字段不生效。
 - [x] 委派预检按「指派模型 → 备选模型 → 跟随主会话」回退：指派预检不通过、备选已配置且备选预检通过 → 以备选模型与备选强度启动；备选未配置或备选预检也不通过 → 「跟随主会话」。
