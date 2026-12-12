@@ -1,0 +1,4 @@
+#!/bin/sh
+# Local commit gate: same suite CI runs. Enabled once per clone with
+# `git config core.hooksPath scripts/hooks` (see CODING_STANDARDS.md).
+npm test

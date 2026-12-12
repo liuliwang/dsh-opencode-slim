@@ -23,6 +23,7 @@ Review 时必读。规则按可判定性分两类：机械规则已由测试固�
 
 ## 机械规则
 
-- `npm test` 全绿（零依赖 node:test，一条命令跑完）。
+- `npm test` 全绿（零依赖 node:test，一条命令跑完）；`npm run check` = 语法扫描 + 全量测试，是本地一键门禁。
+- pre-commit hook（`scripts/hooks/pre-commit`，经 `git config core.hooksPath scripts/hooks` 启用）在本地提交前跑同一套 `npm test`；换机器/重克隆后重新执行该 git config 一行。
 - 宿主半测试遵守导入纪律：先静态导入 `test/helpers/host-module-hook.js`，宿主模块一律动态 `await import`（静态导入在 link 期解析、绕过 hook）。
 - 仓库卫生两条已测试固化：生产源码只携带生产接线（diag 探测桩归档在 `.scratch/dsh-opencode-slim/tmp-debug/`，永久化的探测升级为真模块+真测试）、git 索引不收 artifact 与凭据形文件（tmp-debug/、ui-mock/、host-diag.log、*.baiduyun.uploading.cfg、cookie*）——`test/repo-hygiene.test.js`。

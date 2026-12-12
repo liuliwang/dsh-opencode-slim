@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// Syntax gate: `node --check` every source file. Run by `npm run check` and
-// CI. Catches edits that leave a file unparseable before the test suite even
-// boots (a broken client.js would otherwise surface as a confusing heap of
-// test failures, or worse — as nothing, when the browser bundle silently
-// skips the broken plugin).
+// Syntax gate: `node --check` every source file. Runs as the first leg of
+// `npm run check` (which then goes on to run the full test suite, so the
+// single "check" command is the honest local gate), and standalone in CI
+// ahead of `npm test` so a broken file surfaces in seconds instead of as a
+// confusing heap of test failures — or worse, as nothing, when the browser
+// bundle silently skips the broken plugin.
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
