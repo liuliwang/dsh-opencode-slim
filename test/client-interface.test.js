@@ -260,7 +260,7 @@ test('dictionaries carry every rendered key, non-empty, in zh and en', () => {
     'schemeNamePlaceholder', 'schemeConfirm', 'schemeCancel',
     'schemeNameHintEmpty', 'schemeNameHintLong', 'schemeNameHintDuplicate', 'schemeMenuTrigger',
     'masterLabel', 'masterDescription', 'specialistsFirstLabel', 'specialistsFirstDescription',
-    'modelColumn', 'effortColumn', 'toolsColumn',
+    'modelColumn', 'effortColumn', 'fallbackModelColumn', 'fallbackEffortColumn', 'toolsColumn',
     'followMain', 'follow', 'defaultEffort', 'allTools', 'noneTools', 'selectedCount',
     'notConnected', 'notConnectedError', 'noUsableTools', 'notConnectedGuide', 'notConnectedHostNote',
     'footnote', 'reloaded', 'loading', 'unavailable',
@@ -419,16 +419,17 @@ test('zh page renders every row of ticket 02 in order with live switches', async
   assert.equal(getByRole(view.container, 'button', { name: '新建' }).disabled, false, '新建 stays enabled');
   assert.equal(getByRole(view.container, 'button', { name: '重命名' }).disabled, true, 'the factory scheme cannot be renamed');
   assert.equal(getByRole(view.container, 'button', { name: '删除' }).disabled, true, 'the factory scheme cannot be deleted');
-  // Button inventory (ticket 04 + 05): the scheme card contributes the scheme
-  // dropdown trigger + 新建/重命名/删除; every agent row contributes a model,
-  // an effort, and an external-tools dropdown trigger (the read-write rows'
-  // tools trigger is disabled but still a button). Switches carry role="switch"
-  // and are excluded by the filter.
+  // Button inventory (ticket 04 + 05 + 17): the scheme card contributes the
+  // scheme dropdown trigger + 新建/重命名/删除; every agent row contributes a
+  // model, an effort, a fallback model, a fallback effort, and an
+  // external-tools dropdown trigger (the read-write rows' tools trigger is
+  // disabled but still a button). Switches carry role="switch" and are
+  // excluded by the filter.
   const schemeButtons = getAllByRole(view.container, 'button').filter((el) => el.getAttribute('role') !== 'switch');
   assert.deepEqual(
     schemeButtons.map((el) => el.getAttribute('aria-label') ?? el.textContent).map((s) => s.slice(0, 4)),
     ['多智能体', '新建', '重命名', '删除',
-      ...['侦察', '顾问', '设计', '修复', '观察'].flatMap(() => ['模型', '推理强度', '外部工具'])],
+      ...['侦察', '顾问', '设计', '修复', '观察'].flatMap(() => ['模型', '推理强度', '备选模型', '备选强度', '外部工具'])],
   );
 
   // Switches: master first, then 专家委派优先, then the five specialists in the
@@ -460,9 +461,11 @@ test('zh page renders every row of ticket 02 in order with live switches', async
     assert.ok(text.indexOf(duty, at) !== -1, `${name} carries its duty sentence`);
   }
 
-  // The three display-only cells keep their captions and current values.
+  // The display-only cells keep their captions and current values.
   assert.ok(text.includes('模型'), 'model column caption');
   assert.ok(text.includes('推理强度'), 'effort column caption');
+  assert.ok(text.includes('备选模型'), 'fallback model column caption');
+  assert.ok(text.includes('备选强度'), 'fallback effort column caption');
   assert.ok(text.includes('外部工具'), 'tools column caption');
   // 5 agent cells + 1 footnote mention (「跟随主会话」：主会话用哪个模型…).
   assert.ok((text.match(/跟随主会话/g) ?? []).length === 6, 'every agent shows the inherited model');

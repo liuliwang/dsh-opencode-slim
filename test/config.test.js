@@ -136,6 +136,78 @@ test('ticket 15: scheme copy and createScheme carry the fallback fields through'
   assert.equal(gamma.specialists.oracle.fallbackEffort, 'high');
 });
 
+// ── ticket 17: fallback slot writes (selectFallbackModel / selectFallbackEffort) ──
+
+test('ticket 17: the fallback writes follow the same shape-only validation as the primary route', () => {
+  const config = applyAction(undefined, { type: 'selectModel', agent: 'explorer', model: { provider: 'openai', model: 'gpt-6' } });
+  // A valid ref is stored as a plain { provider, model } pair (catalog-independent).
+  const withModel = applyAction(config, { type: 'selectFallbackModel', agent: 'explorer', model: { provider: 'anthropic', model: 'claude' } });
+  assert.deepEqual(activeSchemeOf(withModel).specialists.explorer.fallbackModel, { provider: 'anthropic', model: 'claude' });
+  // inherit resets the fallback model.
+  const reset = applyAction(withModel, { type: 'selectFallbackModel', agent: 'explorer', model: 'inherit' });
+  assert.equal(activeSchemeOf(reset).specialists.explorer.fallbackModel, 'inherit');
+  // Bad shapes are rejected, never stored.
+  assert.equal(applyAction(withModel, { type: 'selectFallbackModel', agent: 'explorer', model: { provider: 1, model: 'm' } }), null);
+  assert.equal(applyAction(withModel, { type: 'selectFallbackModel', agent: 'explorer', model: 'garbage' }), null);
+  assert.equal(applyAction(withModel, { type: 'selectFallbackModel', agent: 'chief', model: 'inherit' }), null);
+  assert.equal(applyAction(withModel, { type: 'selectFallbackModel', agent: 'explorer' }), null);
+  // An effort string is required and stored verbatim.
+  const withEffort = applyAction(withModel, { type: 'selectFallbackEffort', agent: 'explorer', effort: 'high' });
+  assert.equal(activeSchemeOf(withEffort).specialists.explorer.fallbackEffort, 'high');
+  assert.equal(applyAction(withModel, { type: 'selectFallbackEffort', agent: 'explorer', effort: '' }), null);
+  assert.equal(applyAction(withModel, { type: 'selectFallbackEffort', agent: 'explorer', effort: 7 }), null);
+  assert.equal(applyAction(withModel, { type: 'selectFallbackEffort', agent: 'explorer' }), null);
+  // Writes never mutate the input.
+  const snapshot = cloneJson(withModel);
+  applyAction(withModel, { type: 'selectFallbackEffort', agent: 'explorer', effort: 'max' });
+  assert.deepEqual(withModel, snapshot);
+});
+
+test('ticket 17: the two-stage lock gates every fallback write', () => {
+  // Group lock: while the primary model follows the main session, neither
+  // fallback write may slip through — not even onto a stored fallback pair.
+  const stored = normalizeConfig({
+    schemes: [{
+      id: 'base',
+      specialists: {
+        explorer: { model: 'inherit', fallbackModel: { provider: 'openai', model: 'gpt-5' }, fallbackEffort: 'high' },
+      },
+    }],
+    activeScheme: 'base',
+  });
+  assert.equal(applyAction(stored, { type: 'selectFallbackModel', agent: 'explorer', model: 'inherit' }), null);
+  assert.equal(applyAction(stored, { type: 'selectFallbackModel', agent: 'explorer', model: { provider: 'p', model: 'm' } }), null);
+  assert.equal(applyAction(stored, { type: 'selectFallbackEffort', agent: 'explorer', effort: 'max' }), null);
+  // Unlock with a concrete primary model: the stored fallback PAIR makes the
+  // effort half writable at once — only a fallback model still on 跟随主会话
+  // keeps the second lock closed (checked on a fresh seed below).
+  const unlocked = applyAction(stored, { type: 'selectModel', agent: 'explorer', model: { provider: 'openai', model: 'gpt-6' } });
+  const early = applyAction(unlocked, { type: 'selectFallbackEffort', agent: 'explorer', effort: 'low' });
+  assert.equal(activeSchemeOf(early).specialists.explorer.fallbackEffort, 'low');
+  const withFallback = applyAction(early, { type: 'selectFallbackModel', agent: 'explorer', model: { provider: 'anthropic', model: 'claude' } });
+  const withEffort = applyAction(withFallback, { type: 'selectFallbackEffort', agent: 'explorer', effort: 'max' });
+  assert.equal(activeSchemeOf(withEffort).specialists.explorer.fallbackEffort, 'max');
+  // Second stage on a fresh seed: the group unlocked, but with the fallback
+  // model itself still on 跟随主会话 the effort half stays locked.
+  const unlockedFresh = applyAction(undefined, { type: 'selectModel', agent: 'explorer', model: { provider: 'openai', model: 'gpt-6' } });
+  assert.equal(applyAction(unlockedFresh, { type: 'selectFallbackEffort', agent: 'explorer', effort: 'max' }), null);
+  assert.equal(applyAction(unlockedFresh, { type: 'selectFallbackModel', agent: 'explorer', model: { provider: 'p', model: 'm' } }).schemes[0].specialists.explorer.fallbackModel.provider, 'p');
+  // Unlocking works both ways: setting the primary back to inherit locks
+  // again but keeps the stored fallback slot intact (设置保留).
+  const back = applyAction(withEffort, { type: 'selectModel', agent: 'explorer', model: 'inherit' });
+  const explorer = activeSchemeOf(back).specialists.explorer;
+  assert.deepEqual(explorer.fallbackModel, { provider: 'anthropic', model: 'claude' });
+  assert.equal(explorer.fallbackEffort, 'max');
+  assert.equal(applyAction(back, { type: 'selectFallbackEffort', agent: 'explorer', effort: 'high' }), null);
+  // planWrite routes both actions through the schemes subtree; on the fresh
+  // seed (fallback model still 跟随主会话) the effort write plans nothing.
+  const ops = planWrite(unlocked, { type: 'selectFallbackModel', agent: 'explorer', model: { provider: 'p', model: 'm' } });
+  assert.equal(ops.length, 1);
+  assert.deepEqual(ops[0].path, ['schemes']);
+  assert.deepEqual(planWrite(unlocked, { type: 'selectFallbackEffort', agent: 'explorer', effort: 'high' }).map((op) => op.path), [['schemes']]);
+  assert.equal(planWrite(unlockedFresh, { type: 'selectFallbackEffort', agent: 'explorer', effort: 'high' }), null);
+});
+
 test('normalizeConfig repairs garbage into the canonical default', () => {
   for (const raw of [undefined, null, 42, 'x', [], true]) {
     assert.deepEqual(normalizeConfig(raw), defaultConfig());
