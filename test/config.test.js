@@ -19,6 +19,7 @@ import {
   normalizeConfig,
   activeSchemeOf,
   applyAction,
+  createSchemeFrom,
   planWrite,
 } from '../config.js';
 
@@ -31,6 +32,8 @@ test('defaultAssignment matches spec B exactly', () => {
     enabled: true,
     model: 'inherit',
     effort: 'default',
+    fallbackModel: 'inherit',
+    fallbackEffort: 'default',
     externalTools: 'all',
   });
 });
@@ -83,6 +86,54 @@ test('normalizeAssignment repairs every invalid field to schema-valid shape', ()
   const snapshot = cloneJson(input);
   normalizeAssignment(input);
   assert.deepEqual(input, snapshot);
+});
+
+// ── ticket 15: fallback slot (fallbackModel / fallbackEffort) ───────────────
+
+test('ticket 15: the fallback slot normalizes like the primary route', () => {
+  // Missing slot fields fill with the defaults.
+  assert.equal(normalizeAssignment({}).fallbackModel, 'inherit');
+  assert.equal(normalizeAssignment({}).fallbackEffort, 'default');
+  // Bad values repair back to the defaults — never dropped, never leaked.
+  assert.equal(normalizeAssignment({ fallbackModel: 42 }).fallbackModel, 'inherit');
+  assert.equal(normalizeAssignment({ fallbackModel: { provider: 'p' } }).fallbackModel, 'inherit');
+  assert.equal(normalizeAssignment({ fallbackModel: 'garbage' }).fallbackModel, 'inherit');
+  assert.equal(normalizeAssignment({ fallbackEffort: 42 }).fallbackEffort, 'default');
+  assert.equal(normalizeAssignment({ fallbackEffort: null }).fallbackEffort, 'default');
+  // A valid ref survives as a copy, never shared with the input.
+  const fb = { provider: 'openai', model: 'gpt-5' };
+  const normalized = normalizeAssignment({ fallbackModel: fb, fallbackEffort: 'high' });
+  assert.deepEqual(normalized.fallbackModel, fb);
+  assert.notEqual(normalized.fallbackModel, fb, 'the output is a copy, never the input object');
+  assert.equal(normalized.fallbackEffort, 'high');
+  // The input is never mutated.
+  const raw = { fallbackModel: 'nope' };
+  const snapshot = cloneJson(raw);
+  normalizeAssignment(raw);
+  assert.deepEqual(raw, snapshot);
+});
+
+test('ticket 15: scheme copy and createScheme carry the fallback fields through', () => {
+  const source = normalizeConfig({
+    schemes: [
+      {
+        id: 'base',
+        name: 'Base',
+        specialists: {
+          oracle: { fallbackModel: { provider: 'openai', model: 'gpt-5' }, fallbackEffort: 'high' },
+        },
+      },
+    ],
+    activeScheme: 'base',
+  });
+  const copy = createSchemeFrom(activeSchemeOf(source), 'copy-1', 'Copy');
+  assert.deepEqual(copy.specialists.oracle.fallbackModel, { provider: 'openai', model: 'gpt-5' });
+  assert.equal(copy.specialists.oracle.fallbackEffort, 'high');
+  // applyAction's createScheme copies the active scheme — the fallback slot rides along.
+  const created = applyAction(source, { type: 'createScheme', name: 'Gamma' });
+  const gamma = created.schemes.find((scheme) => scheme.name === 'Gamma');
+  assert.deepEqual(gamma.specialists.oracle.fallbackModel, { provider: 'openai', model: 'gpt-5' });
+  assert.equal(gamma.specialists.oracle.fallbackEffort, 'high');
 });
 
 test('normalizeConfig repairs garbage into the canonical default', () => {

@@ -264,6 +264,8 @@ test('both copies repair the same corrupted assignment during a toggle', () => {
     enabled: false,
     model: 'inherit',
     effort: 'default',
+    fallbackModel: 'inherit',
+    fallbackEffort: 'default',
     externalTools: 'all',
   });
 });
@@ -472,7 +474,12 @@ test('selectEffort is rejected while the model follows the main session, in both
     const withModel = half.applyAction(undefined, { type: 'selectModel', agent: 'explorer', model: { provider: 'openai', model: 'gpt-6' } });
     const written = half.applyAction(withModel, { type: 'selectEffort', agent: 'explorer', effort: 'high' });
     same(written.schemes[0].specialists.explorer, {
-      enabled: true, model: { provider: 'openai', model: 'gpt-6' }, effort: 'high', externalTools: 'all',
+      enabled: true,
+      model: { provider: 'openai', model: 'gpt-6' },
+      effort: 'high',
+      fallbackModel: 'inherit',
+      fallbackEffort: 'default',
+      externalTools: 'all',
     });
     // selectModel replaces the whole pair; a later pick of another model keeps
     // the effort untouched (spec B: the two fields are independent).

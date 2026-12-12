@@ -37,7 +37,14 @@ export function cloneJson(value) {
 }
 
 export function defaultAssignment() {
-  return { enabled: true, model: 'inherit', effort: 'default', externalTools: 'all' };
+  return {
+    enabled: true,
+    model: 'inherit',
+    effort: 'default',
+    fallbackModel: 'inherit',
+    fallbackEffort: 'default',
+    externalTools: 'all',
+  };
 }
 
 /** A valid model reference: { provider: string, model: string }. */
@@ -56,6 +63,11 @@ export function normalizeAssignment(value) {
   out.enabled = typeof out.enabled === 'boolean' ? out.enabled : true;
   out.model = isModelRef(out.model) ? out.model : 'inherit';
   out.effort = typeof out.effort === 'string' ? out.effort : 'default';
+  // Ticket 15 fallback slot: 'inherit' (= no fallback, current behavior) or a
+  // model ref; a bad value is repaired back to 'inherit', never dropped —
+  // stored schemes keep every field they were written with.
+  out.fallbackModel = isModelRef(out.fallbackModel) ? out.fallbackModel : 'inherit';
+  out.fallbackEffort = typeof out.fallbackEffort === 'string' ? out.fallbackEffort : 'default';
   const tools = out.externalTools;
   const validList = Array.isArray(tools) && tools.every((item) => typeof item === 'string');
   out.externalTools = tools === 'all' || validList ? (tools === 'all' ? 'all' : tools.slice()) : 'all';
