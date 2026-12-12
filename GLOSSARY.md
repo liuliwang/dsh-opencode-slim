@@ -15,9 +15,10 @@
 | 通用委派 | general delegation | 通过宿主的 `subagent` / `subagent_fork` / `workflow` 起子代理；插件不接管，「专家委派优先」开启时隐藏 `subagent` |
 | 专家委派优先 | specialists-first | 默认开的设置开关：委派说明偏向专家委派，并隐藏 `subagent`；`subagent_fork` 与 `workflow` 保留 |
 | 委派说明 | routing section | 主会话系统提示词里的一段短文字，告诉主智能体什么时候委派给谁 |
-| 指派 | assignment | 某一个智能体的设置：是否启用、模型、推理强度、外部工具 |
+| 指派 | assignment | 某一个智能体的设置：是否启用、模型、推理强度、备选模型、外部工具 |
 | 多智能体方案（简称「方案」） | scheme | 一套起过名字、保存下来的「每个智能体用什么」的搭配 |
 | 跟随主会话 | inherit | 模型选项：主会话用哪个模型，这个智能体就用哪个 |
+| 备选模型 | fallback model | 指派的模型在启动前不可用时改用的备用模型；默认「跟随主会话」，即维持现行行为 |
 | 推理强度 | reasoning effort | 模型的档位，如 low / medium / high；「默认」= 供应商默认 |
 | 外部工具 | external tools | 在 DSH 里连接的 MCP 服务提供的工具 |
 | 查询类工具 | query-only tool | 只读取、不改动任何数据的工具（按工具名判定，见「只读白名单」） |
