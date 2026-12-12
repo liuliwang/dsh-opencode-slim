@@ -22,6 +22,21 @@ Canonical terminology lives in [GLOSSARY.md](./GLOSSARY.md). Upstream lineage an
 - **Saves as you click** — settings apply optimistically and take effect immediately, including in sessions that are already open; a failed save rolls back visibly with 「更改未保存，请重试」 and never retries silently.
 - **Vision-aware** — models that accept image input are tagged 「视觉」 in the dropdowns, the 观察 row shows a grey note when its model cannot take images, and `modlens_read_image` remains the text-transcription fallback.
 
+## Install from the marketplace
+
+The package is published to npm as `dsh-opencode-slim` and is on its way into the community catalog [awesome-dsh-plugin-pro](https://github.com/bruc3van/awesome-dsh-plugin-pro) — the shared data source behind both the [DSH Market Pro](https://github.com/bruc3van/dsh-market-pro) marketplace and the official Discover page's subscription feed (`https://dsh-market-pro.com/index.json`). Inclusion flow: once the repository is public and carries the `dsh-plugin` topic, the daily snapshot picks it up, and after maintainer verification it shows up in both marketplaces' search (days to weeks).
+
+- **DSH Market Pro users**: search `dsh-opencode-slim` in the marketplace sidebar and install with one click.
+- **Official Discover page users** (subscribed to the community feed): Plugins page → More → Custom plugin market → Discover, then search and install.
+
+No need to wait for inclusion — install by package name from any entry point right now:
+
+```
+plugin_manager install_bundle --target "dsh-opencode-slim"
+```
+
+Compatibility: the package declares `engines.dsh` `>=0.2.2-rc.5 <0.2.3` — the plugin uses the host's 0.2.2-rc.5 settings-section, model-menu and tool interfaces, and other rc builds are not guaranteed to work.
+
 ## Install on this machine
 
 The profile's `node_modules\dsh-opencode-slim` is an NTFS junction (a link, not a copy), so the installed plugin always reflects one source directory.

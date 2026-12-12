@@ -22,6 +22,21 @@ English · 简体中文
 - **点按即存即生效** — 设置乐观写入、立即生效，包括已经打开的会话；保存失败可见回滚并提示「更改未保存，请重试」，绝不静默重试。
 - **视觉感知** — 接受图片输入的模型在下拉里标「视觉」；观察行的模型不支持图片时显示灰注记；`modlens_read_image` 仍是文字转写兜底。
 
+## 从插件市场安装
+
+包已发布到 npm（包名 `dsh-opencode-slim`），并将进入社区目录 [awesome-dsh-plugin-pro](https://github.com/bruc3van/awesome-dsh-plugin-pro)——它是 [DSH Market Pro](https://github.com/bruc3van/dsh-market-pro) 市场与官方「发现」页订阅源（`https://dsh-market-pro.com/index.json`）共同的数据来源。收录流程：仓库公开且带 `dsh-plugin` topic 后进入每日快照，经维护者人工核实后出现在两个市场的搜索结果里（数天到数周）。
+
+- **DSH Market Pro 用户**：左侧「插件市场Pro」搜索 `dsh-opencode-slim` 一键安装。
+- **官方「发现」页用户**（已订阅社区索引）：插件页 → 更多 → 自定义插件市场 → 发现，搜索安装。
+
+不必等收录，任何安装入口现在即可按包名直装：
+
+```
+plugin_manager install_bundle --target "dsh-opencode-slim"
+```
+
+兼容性：包内 `engines.dsh` 声明 `>=0.2.2-rc.5 <0.2.3`——插件使用宿主 0.2.2-rc.5 的设置分区、模型菜单与工具接口，跨 rc 不保证可用。
+
 ## 本机安装
 
 配置目录里的 `node_modules\dsh-opencode-slim` 是一个 NTFS junction（链接而非拷贝），已安装插件始终反映同一个源目录。

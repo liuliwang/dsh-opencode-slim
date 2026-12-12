@@ -15,10 +15,15 @@ const read = (rel) => readFileSync(path.join(packageRoot, rel), 'utf8');
 const readJson = (rel) => JSON.parse(read(rel));
 const manifest = readJson('package.json');
 
-test('package identity: dsh-opencode-slim, private, ESM, minimal runtime dependencies', () => {
+test('package identity: dsh-opencode-slim, publishable (ADR 0004), ESM, minimal runtime dependencies', () => {
   assert.equal(manifest.name, 'dsh-opencode-slim');
   assert.equal(manifest.type, 'module', 'host half is native ESM');
-  assert.equal(manifest.private, true);
+  // ADR 0004: the package is published to npm for marketplace distribution —
+  // the manifest must stay publishable and carry the discovery metadata the
+  // market feed and detail pages read.
+  assert.ok(!('private' in manifest), 'private must stay removed so npm publish is possible');
+  assert.equal(manifest.repository?.url, 'git+https://github.com/liuliwang/dsh-opencode-slim.git');
+  assert.equal(manifest.engines?.dsh, '>=0.2.2-rc.5 <0.2.3');
   // zod is the strict result codec of the typert face (typert.js) — the one
   // deliberate runtime dependency; nothing else may sneak in.
   assert.deepEqual(manifest.dependencies, { zod: '^4.6.6' });
