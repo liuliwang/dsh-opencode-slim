@@ -253,6 +253,36 @@ async function routeFailureReason(llm, parentOptions, requested, signal) {
 }
 
 /**
+ * The shape shared by the two route preflights (ticket 07 primary chain,
+ * ticket 16 respawn): without the host `llm` service nothing can be
+ * preflighted, and that unavailability counts as 「不可用」 for the route —
+ * a one-line guard that used to be duplicated at both call sites (ticket 18).
+ */
+function routeFallbackReason(llm, parentOptions, requested, signal) {
+  return llm === undefined
+    ? '路由预检不可用：llm 服务缺失'
+    : routeFailureReason(llm, parentOptions, requested, signal);
+}
+
+/**
+ * The three tier-note variants of the ticket-15 chain (fallback route taken;
+ * fallback configured but also unusable; no fallback slot) share one head and
+ * one tail — this builds them so the copy lives in exactly one place
+ * (ticket 18). The output is byte-identical to the previous inline templates.
+ */
+function buildFallbackNote({ primaryText, primaryReason, fallbackText, fallbackReason, visionCaveat }) {
+  const head = `分配的模型 ${primaryText} 现在用不了（${primaryReason}），`;
+  const tail = `${visionCaveat}。Results arrive later as a completion notice from the child.`;
+  if (fallbackText === undefined) {
+    return `${head}已改用主会话的模型${tail}`;
+  }
+  if (fallbackReason === undefined) {
+    return `${head}已改用备选模型 ${fallbackText}${tail}`;
+  }
+  return `${head}备选模型 ${fallbackText} 也不可用（${fallbackReason}），已改用主会话的模型${tail}`;
+}
+
+/**
  * Mirror of dsh-subagent's `parentAgentOptionsForDelegation`
  * (child-agent.ts:68-85): the parent's latest request header owns the route
  * after request-time selection; creation options are the fallback. Defensive
@@ -399,10 +429,17 @@ const RESPAWN_NOTE = '上次尝试运行中失败，可能有半成品改动，�
  *
  * Everything degrades: this runs detached from `execute` (which already
  * returned its receipt), so any failure is swallowed — never an unhandled
- * rejection, and the host's own settlement flow is untouched. Without a
- * `result` promise (minimal fake hosts) this is a no-op.
+ * rejection, and the host's own settlement flow is untouched. Swallowed
+ * failures still reach the injected `logger` (ticket 18): a dropped respawn
+ * or a rejected `result` is observable, not silent. Without a `result`
+ * promise (minimal fake hosts) this is a no-op.
+ *
+ * The respawn reuses the caller's `spawnArgs` delegation-context object (the
+ * parent/subagents/signal/specialist/task/cwd clump stated once in `execute`)
+ * and overrides only childId, agentOptions and task.
  */
-function armRuntimeRespawn({ config, delegation, parent, subagents, signal, specialist, task, cwd, getLlm, started }) {
+function armRuntimeRespawn({ config, getLlm, logger, started, spawnArgs }) {
+  const { delegation, signal, specialist, task } = spawnArgs;
   const settle = started?.result;
   if (typeof settle?.then !== 'function') return;
   void settle
@@ -416,34 +453,38 @@ function armRuntimeRespawn({ config, delegation, parent, subagents, signal, spec
         const fallbackOptions = assignmentFallbackOptions(assignment);
         if (fallbackOptions === undefined) return; // boundary: no fallback configured
         const llm = typeof getLlm === 'function' ? getLlm() : undefined;
-        const fallbackReason =
-          llm === undefined
-            ? '路由预检不可用：llm 服务缺失'
-            : await routeFailureReason(llm, parentRouteOf(parent), fallbackOptions, signal);
+        const fallbackReason = await routeFallbackReason(
+          llm,
+          parentRouteOf(spawnArgs.parent),
+          fallbackOptions,
+          signal,
+        );
         if (fallbackReason !== null) return; // boundary: fallback route unusable now
         const respawnId = `slim-${randomUUID()}`;
         delegation.reserveChild(respawnId, specialist.code, assignment?.externalTools);
         try {
           await spawnSpecialist({
-            delegation,
-            parent,
-            subagents,
-            signal,
-            specialist,
-            task: `${task}\n${RESPAWN_NOTE}`,
-            cwd,
+            ...spawnArgs,
             childId: respawnId,
             agentOptions: fallbackOptions,
+            task: `${task}\n${RESPAWN_NOTE}`,
           });
         } finally {
           delegation.releaseChild(respawnId);
         }
-      } catch {
-        /* degrade: a failed respawn must never surface as an unhandled rejection */
+      } catch (error) {
+        // Degraded but not silent (ticket 18): the parent still got the
+        // host's own error notice; this line only makes the dropped respawn
+        // visible.
+        logger?.warn?.(`slim_delegate: runtime respawn dropped: ${error?.message ?? error}`);
       }
     })
-    .catch(() => {
-      /* the activation result rejects when capture fails; nothing to respawn on */
+    .catch((error) => {
+      // The activation result rejects when capture fails; nothing to respawn
+      // on. Logged for observability, still never an unhandled rejection.
+      logger?.warn?.(
+        `slim_delegate: activation result rejected before respawn could observe it: ${error?.message ?? error}`,
+      );
     });
 }
 
@@ -464,7 +505,7 @@ function armRuntimeRespawn({ config, delegation, parent, subagents, signal, spec
  * value its own description. A single enabled specialist compiles to a flat
  * one-entry `enum` carrying the duty in the property description.
  */
-export function createDelegateTool({ config, delegation, liveNow, getLlm, subagents }) {
+export function createDelegateTool({ config, delegation, liveNow, getLlm, subagents, logger }) {
   const enabled = enabledSpecialists(config);
   const agentProperty =
     enabled.length === 1
@@ -583,73 +624,55 @@ export function createDelegateTool({ config, delegation, liveNow, getLlm, subage
         // intercepted.)
         const parentOptions = parentRouteOf(exec.agent);
         const llm = typeof getLlm === 'function' ? getLlm() : undefined;
-        const primaryReason =
-          llm === undefined
-            ? '路由预检不可用：llm 服务缺失'
-            : await routeFailureReason(llm, parentOptions, primaryOptions, exec.signal);
+        const primaryReason = await routeFallbackReason(llm, parentOptions, primaryOptions, exec.signal);
         if (primaryReason !== null) {
+          const primaryText = describeSpawnRoute(primaryOptions);
           if (fallbackOptions !== undefined && llm !== undefined) {
             const fallbackText = describeSpawnRoute(fallbackOptions);
-            const fallbackReason = await routeFailureReason(llm, parentOptions, fallbackOptions, exec.signal);
+            const fallbackReason = await routeFallbackReason(llm, parentOptions, fallbackOptions, exec.signal);
             if (fallbackReason === null) {
               // Tier 2: spawn on the configured fallback route.
               agentOptions = fallbackOptions;
               modelText = fallbackText;
-              note =
-                `分配的模型 ${describeSpawnRoute(primaryOptions)} 现在用不了（${primaryReason}），` +
-                `已改用备选模型 ${fallbackText}${visionCaveat}。Results arrive later as a completion notice from the child.`;
+              note = buildFallbackNote({ primaryText, primaryReason, fallbackText, visionCaveat });
             } else {
               // Tier 3 with a fallback slot: configured but also unusable —
               // follow the parent's model and carry the full chain reason.
               agentOptions = undefined;
               modelText = '跟随主会话';
-              note =
-                `分配的模型 ${describeSpawnRoute(primaryOptions)} 现在用不了（${primaryReason}），` +
-                `备选模型 ${fallbackText} 也不可用（${fallbackReason}），` +
-                `已改用主会话的模型${visionCaveat}。Results arrive later as a completion notice from the child.`;
+              note = buildFallbackNote({ primaryText, primaryReason, fallbackText, fallbackReason, visionCaveat });
             }
           } else {
             // Tier 3 without a fallback slot (or with no llm service left to
             // preflight it): follow the parent's model, primary reason only.
             agentOptions = undefined;
             modelText = '跟随主会话';
-            note =
-              `分配的模型 ${describeSpawnRoute(primaryOptions)} 现在用不了（${primaryReason}），` +
-              `已改用主会话的模型${visionCaveat}。Results arrive later as a completion notice from the child.`;
+            note = buildFallbackNote({ primaryText, primaryReason, visionCaveat });
           }
         }
       }
 
       const childId = `slim-${randomUUID()}`;
       delegation.reserveChild(childId, specialist.code, assignment?.externalTools);
+      // The shared spawn context (ticket 18): one object feeds both the
+      // original spawn and the ticket-16 respawn watcher, so the parent/
+      // subagents/signal/specialist/task/cwd clump is stated once.
+      const spawnArgs = {
+        delegation,
+        parent: exec.agent,
+        subagents,
+        signal: exec.signal,
+        specialist,
+        task: args.task,
+        cwd: args.cwd,
+      };
       try {
-        const started = await spawnSpecialist({
-          delegation,
-          parent: exec.agent,
-          subagents,
-          signal: exec.signal,
-          specialist,
-          task: args.task,
-          cwd: args.cwd,
-          childId,
-          agentOptions,
-        });
+        const started = await spawnSpecialist({ ...spawnArgs, childId, agentOptions });
         // Ticket 16: arm the one-shot runtime-respawn watcher. The receipt
         // below still returns immediately; the watcher fires only if the
         // child later settles with stopReason 'error', and never on the
         // respawned child itself.
-        armRuntimeRespawn({
-          config,
-          delegation,
-          parent: exec.agent,
-          subagents,
-          signal: exec.signal,
-          specialist,
-          task: args.task,
-          cwd: args.cwd,
-          getLlm,
-          started,
-        });
+        armRuntimeRespawn({ config, getLlm, logger, started, spawnArgs });
         return {
           agent: specialist.code,
           subagent: started.name,
@@ -685,7 +708,7 @@ export function createDelegateTool({ config, delegation, liveNow, getLlm, subage
  * surface from its ledger.
  */
 function attachParentSurface(agent, config, delegation, subagents, liveNow, getLlm, onGone) {
-  const tool = createDelegateTool({ config, delegation, liveNow, getLlm, subagents });
+  const tool = createDelegateTool({ config, delegation, liveNow, getLlm, subagents, logger: agent.ctx.logger });
   // Sections register through the agent scope's own SystemPrompt service
   // (scoped registration; the service resolves orders centrally).
   const systemPrompt = agent.ctx.systemPrompt;
