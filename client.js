@@ -41,25 +41,25 @@
   function clientCssText() {
     return [
       '.' + CSS_PREFIX + '-settings{display:flex;flex-direction:column;gap:12px;color:var(--dsw-alias-label-primary);font-size:14px;line-height:22px}',
-      '.' + CSS_PREFIX + '-title{margin:0;font-size:16px;line-height:24px;font-weight:500}',
-      '.' + CSS_PREFIX + '-intro{margin:0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}',
+      '.' + CSS_PREFIX + '-title{margin:0;font-size:16px;line-height:24px;font-weight:600}',
+      '.' + CSS_PREFIX + '-intro{margin:0;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px}',
       '.' + CSS_PREFIX + '-notice{margin:0;background:var(--dsw-alias-bg-module-platform);border-radius:16px;padding:10px 14px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}',
       '.' + CSS_PREFIX + '-error{margin:0;color:var(--dsw-alias-label-critical, #d0342c);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:18px;white-space:pre-wrap;word-break:break-all}',
-      '.' + CSS_PREFIX + '-card{display:flex;align-items:center;gap:12px;background:var(--dsw-alias-bg-module-platform);border-radius:16px;padding:14px 16px}',
+      '.' + CSS_PREFIX + '-card{display:flex;align-items:center;gap:12px;background:var(--dsw-alias-bg-module-platform);border:1px solid var(--dsw-alias-border-l3);border-radius:16px;padding:12px 16px}',
       '.' + CSS_PREFIX + '-rowmain{flex:1;min-width:0}',
-      '.' + CSS_PREFIX + '-rowtitle{margin:0}',
+      '.' + CSS_PREFIX + '-rowtitle{margin:0;font-weight:500;display:flex;align-items:center;gap:6px}',
       '.' + CSS_PREFIX + '-rowcode{margin-left:8px;color:var(--dsw-alias-label-caption);font-size:12px;line-height:18px;font-weight:400}',
-      '.' + CSS_PREFIX + '-rowdesc{margin:4px 0 0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}',
+      '.' + CSS_PREFIX + '-rowdesc{margin:2px 0 0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}',
       '.' + CSS_PREFIX + '-cells{display:flex;gap:16px}',
       '.' + CSS_PREFIX + '-cell{min-width:96px;max-width:160px}',
       '.' + CSS_PREFIX + '-cellcaption{margin:0;color:var(--dsw-alias-label-caption);font-size:12px;line-height:18px}',
       '.' + CSS_PREFIX + '-cellvalue{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
       '.' + CSS_PREFIX + '-muted .' + CSS_PREFIX + '-cells{opacity:.4}',
       // spec H 2026-12-12: the -footnote rule is gone with the footnote copy.
-      '.' + CSS_PREFIX + '-switch{position:relative;width:36px;height:20px;border-radius:999px;border:none;padding:0;background:var(--dsw-alias-bg-module-platform);cursor:pointer;transition:background .15s;flex:none}',
-      '.' + CSS_PREFIX + '-switch::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:999px;background:var(--dsw-alias-switch-thumb,#fff);transition:transform .15s}',
-      '.' + CSS_PREFIX + '-switch.is-on{background:var(--dsw-alias-brand-primary)}',
-      '.' + CSS_PREFIX + '-switch.is-on::after{transform:translateX(16px);background:var(--dsw-alias-label-primary-foreground,#fff)}',
+      '.' + CSS_PREFIX + '-switch{position:relative;width:40px;height:24px;border-radius:12px;border:none;padding:0;background:var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.25));cursor:pointer;transition:background .15s;flex:none}',
+      '.' + CSS_PREFIX + '-switch::after{content:"";position:absolute;top:2px;left:2px;width:20px;height:20px;border-radius:999px;background:var(--dsw-alias-switch-thumb,#fff);box-shadow:0 1px 2px rgba(0,0,0,.2);transition:transform .15s}',
+      '.' + CSS_PREFIX + '-switch.is-on{background:var(--dsw-alias-state-business-primary)}',
+      '.' + CSS_PREFIX + '-switch.is-on::after{transform:translateX(18px);background:var(--dsw-alias-label-primary-foreground,#fff)}',
       '.' + CSS_PREFIX + '-switch:disabled{opacity:.4;cursor:default}',
       '.' + CSS_PREFIX + '-switch:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}',
       // ticket 12: guidance card shown while no service is connected.
@@ -73,16 +73,22 @@
       '.' + CSS_PREFIX + '-composerrowmeta{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,var(--dsw-alias-label-tertiary));margin-left:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
       '.' + CSS_PREFIX + '-select{height:28px;border-radius:8px;border:1px solid var(--dsw-alias-border-l3);background:transparent;color:inherit;padding:0 8px;font-size:12px;line-height:18px;cursor:pointer}',
       '.' + CSS_PREFIX + '-select:disabled{opacity:.4;cursor:default}',
-      '.' + CSS_PREFIX + '-btn{height:28px;border:none;border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary);padding:0 10px;font-size:12px;line-height:18px;cursor:pointer}',
+      '.' + CSS_PREFIX + '-btn{height:28px;border:1px solid var(--dsw-alias-border-l3);border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary);padding:0 10px;font-size:12px;line-height:18px;cursor:pointer}',
       '.' + CSS_PREFIX + '-btn:disabled{opacity:.4;cursor:default}',
+      '.' + CSS_PREFIX + '-ib{width:28px;height:28px;flex:none;border:1px solid var(--dsw-alias-border-l3);border-radius:8px;background:none;color:var(--dsw-alias-label-primary);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0}',
+      '.' + CSS_PREFIX + '-ib:disabled{opacity:.4;cursor:default}',
+      '.' + CSS_PREFIX + '-ib svg{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;display:block}',
       '.' + CSS_PREFIX + '-btn:focus-visible,' + CSS_PREFIX + '-select:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}',
       // ticket 03: scheme dropdown + popovers (plugin-written per spec H).
       '.' + CSS_PREFIX + '-card{position:relative;flex-wrap:wrap}',
       '.' + CSS_PREFIX + '-menu{position:relative}',
-      '.' + CSS_PREFIX + '-trigger{display:inline-flex;align-items:center;gap:6px;max-width:220px;height:28px;border-radius:8px;border:1px solid var(--dsw-alias-border-l3);background:transparent;color:inherit;padding:0 10px;font-size:12px;line-height:18px;cursor:pointer}',
+      '.' + CSS_PREFIX + '-trigger{display:inline-flex;align-items:center;gap:6px;min-width:96px;max-width:220px;height:30px;border-radius:8px;border:1px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-base);color:inherit;padding:0 8px 0 10px;font-size:13px;line-height:20px;cursor:pointer}',
       '.' + CSS_PREFIX + '-trigger.is-bad{border-color:var(--dsw-alias-state-danger,#e5484d)}',
       '.' + CSS_PREFIX + '-triggervalue{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}',
-      '.' + CSS_PREFIX + '-triggerarrow{flex:none;font-size:10px;color:var(--dsw-alias-label-caption)}',
+      '.' + CSS_PREFIX + '-triggerarrow{display:inline-flex;flex:none;color:var(--dsw-alias-label-tertiary);transition:transform .15s}',
+      '.' + CSS_PREFIX + '-triggerarrow.is-open{transform:rotate(180deg)}',
+      '.' + CSS_PREFIX + '-triggerarrow svg{width:12px;height:12px;display:block;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}',
+      '.' + CSS_PREFIX + '-cell .' + CSS_PREFIX + '-trigger{width:100%;max-width:none}',
       '.' + CSS_PREFIX + '-trigger:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}',
       // Disabled triggers (designer/fixer fixed 全部 per spec C, not-connected
       // read-only rows per spec H) must look disabled: same 置灰 convention as
@@ -103,7 +109,7 @@
       '.' + CSS_PREFIX + '-menustatus{margin:0;padding:8px 10px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}',
       '.' + CSS_PREFIX + '-rowalert{flex:1 1 100%;margin:8px 0 0;color:var(--dsw-alias-label-danger,var(--dsw-alias-state-danger,#e5484d));font-size:12px;line-height:18px}',
       // ticket 10: muted vision note under the observer row (non-alert tone).
-      '.' + CSS_PREFIX + '-rowvisionnote{flex:1 1 100%;margin:4px 0 0;color:var(--dsw-alias-label-muted,var(--dsw-alias-text-muted,#6c6c78));font-size:12px;line-height:18px}',
+      '.' + CSS_PREFIX + '-rowvisionnote{flex:1 1 100%;margin:8px 0 0;color:var(--dsw-alias-label-muted,var(--dsw-alias-text-muted,#6c6c78));font-size:12px;line-height:18px}',
       '.' + CSS_PREFIX + '-dialog{position:absolute;top:calc(100% + 4px);right:16px;left:auto;min-width:240px;max-width:320px;border:1px solid var(--dsw-alias-border-l3);border-radius:12px;background:var(--dsw-alias-bg-module-platform);box-shadow:var(--dsw-alias-shadow-overlay,0 8px 24px rgba(0,0,0,.16));padding:14px;z-index:30}',
       '.' + CSS_PREFIX + '-dialogtitle{margin:0 0 8px;font-size:13px;line-height:20px;font-weight:600}',
       '.' + CSS_PREFIX + '-dialogmessage{margin:0 0 10px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}',
@@ -111,7 +117,7 @@
       '.' + CSS_PREFIX + '-field:focus{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:0}',
       '.' + CSS_PREFIX + '-hint{margin:0 0 8px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-danger,var(--dsw-alias-state-danger,#e5484d))}',
       '.' + CSS_PREFIX + '-dialogactions{display:flex;justify-content:flex-end;gap:8px}',
-      '.' + CSS_PREFIX + '-btnprimary{background:var(--dsw-alias-brand-primary);color:var(--dsw-alias-label-primary-foreground,#fff)}',
+      '.' + CSS_PREFIX + '-btnprimary{background:var(--dsw-alias-brand-primary);border:1px solid var(--dsw-alias-brand-primary);color:var(--dsw-alias-label-primary-foreground,#fff)}',
       '.' + CSS_PREFIX + '-btndanger{color:var(--dsw-alias-label-danger,var(--dsw-alias-state-danger,#e5484d))}',
       // ticket 05: the external-tools checkbox list (one row per connected
       // service; rows without query-class tools render grayed and uncheckable).
@@ -141,31 +147,30 @@
       // ticket 21: one page card holds the scheme / master / preference rows
       // with divider lines; per-agent cards follow under their heading. The
       // dialog anchors to the row's action cluster instead of the card.
-      '.' + CSS_PREFIX + '-pagecard{background:var(--dsw-alias-bg-module-platform);border-radius:16px;padding:4px 16px}',
-      '.' + CSS_PREFIX + '-prow{position:relative;display:flex;align-items:center;gap:12px;padding:14px 0}',
-      '.' + CSS_PREFIX + '-prow + .' + CSS_PREFIX + '-prow{border-top:1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.2))}',
+      '.' + CSS_PREFIX + '-pagecard{background:var(--dsw-alias-bg-module-platform);border:1px solid var(--dsw-alias-border-l3);border-radius:16px;padding:0 16px}',
+      '.' + CSS_PREFIX + '-prow{position:relative;display:flex;align-items:center;gap:16px;padding:12px 0}',
+      '.' + CSS_PREFIX + '-prow + .' + CSS_PREFIX + '-prow{border-top:1px solid var(--dsw-alias-border-l3)}',
       '.' + CSS_PREFIX + '-pinfo{flex:1;min-width:0}',
-      '.' + CSS_PREFIX + '-pdescrow{display:flex;align-items:center;gap:6px}',
       '.' + CSS_PREFIX + '-help{position:relative;display:inline-flex;flex:none}',
-      '.' + CSS_PREFIX + '-helpbtn{flex:none;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;padding:0;border-radius:50%;border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.35));background:transparent;color:var(--dsw-alias-label-secondary,inherit);font-size:11px;line-height:1;cursor:pointer}',
-      '.' + CSS_PREFIX + '-helpbtn:hover{color:var(--dsw-alias-label-primary,inherit);border-color:var(--dsw-alias-border-l3,rgba(127,127,127,.5))}',
+      '.' + CSS_PREFIX + '-helpbtn{flex:none;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border-radius:50%;border:none;background:transparent;color:var(--dsw-alias-label-secondary,inherit);font-size:14px;line-height:1;cursor:pointer}',
+      '.' + CSS_PREFIX + '-helpbtn:hover{color:var(--dsw-alias-label-primary,inherit)}',
       '.' + CSS_PREFIX + '-helpbtn:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}',
       '.' + CSS_PREFIX + '-helppop{position:absolute;top:calc(100% + 6px);left:0;z-index:30;max-width:420px;padding:12px 14px;border-radius:10px;border:1px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-primary,inherit);font-size:12px;line-height:19px;box-shadow:var(--dsw-alias-shadow-overlay,0 8px 24px rgba(0,0,0,.16));text-align:left;white-space:normal}',
       '.' + CSS_PREFIX + '-helpcode{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;padding:1px 5px;border-radius:5px;background:var(--dsw-alias-bg-embed,rgba(127,127,127,.14))}',
       '.' + CSS_PREFIX + '-pacts{position:relative;display:flex;align-items:center;gap:8px;flex:none}',
-      '.' + CSS_PREFIX + '-sechead{margin:0;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px;font-weight:500}',
+      '.' + CSS_PREFIX + '-sechead{margin:0 2px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:20px;font-weight:400}',
       // ticket 21: the specialist card stacks vertically — a name row over a
       // 3-cell grid (模型 / 推理强度 / 外部工具) and an indented 2-cell sub row
       // (备选模型 / 备选强度). The old flex -card rules above are overridden
       // here; position:relative survives for the popovers.
       '.' + CSS_PREFIX + '-card{display:block}',
-      '.' + CSS_PREFIX + '-arow{display:flex;align-items:center;gap:8px;padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.2))}',
-      '.' + CSS_PREFIX + '-aname{font-weight:500;white-space:nowrap}',
-      '.' + CSS_PREFIX + '-acode{color:var(--dsw-alias-label-caption);font-size:12px;line-height:18px;font-weight:400}',
+      '.' + CSS_PREFIX + '-arow{display:flex;align-items:center;gap:8px;margin-bottom:10px}',
+      '.' + CSS_PREFIX + '-aname{font-weight:600;white-space:nowrap}',
+      '.' + CSS_PREFIX + '-acode{color:var(--dsw-alias-label-caption);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:1;font-weight:400}',
       '.' + CSS_PREFIX + '-aduty{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}',
-      '.' + CSS_PREFIX + '-chip{flex:none;border:1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.2));border-radius:999px;padding:1px 8px;color:var(--dsw-alias-label-caption);font-size:11px;line-height:16px;white-space:nowrap}',
-      '.' + CSS_PREFIX + '-agrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}',
-      '.' + CSS_PREFIX + '-asub{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:10px;padding-left:14px;border-left:2px solid var(--dsw-alias-border-l2, rgba(127,127,127,.2))}',
+      '.' + CSS_PREFIX + '-chip{flex:none;border:1px solid var(--dsw-alias-border-l3);border-radius:4px;padding:2px 6px;color:var(--dsw-alias-label-caption);font-size:12px;line-height:1;white-space:nowrap}',
+      '.' + CSS_PREFIX + '-agrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 12px}',
+      '.' + CSS_PREFIX + '-asub{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;margin-top:10px;margin-left:2px;padding-left:14px;border-left:1px solid var(--dsw-alias-border-l3)}',
       '.' + CSS_PREFIX + '-agrid .' + CSS_PREFIX + '-cell,.' + CSS_PREFIX + '-asub .' + CSS_PREFIX + '-cell{min-width:0;max-width:none}',
       '.' + CSS_PREFIX + '-muted .' + CSS_PREFIX + '-agrid,.' + CSS_PREFIX + '-muted .' + CSS_PREFIX + '-asub{opacity:.4}',
     ].join('\n');
@@ -2021,9 +2026,9 @@
             children: [
               jsx.jsx('span', { className: CSS_PREFIX + '-triggervalue', children: props.currentLabel }, 'value'),
               jsx.jsx('span', {
-                className: CSS_PREFIX + '-triggerarrow',
+                className: CSS_PREFIX + '-triggerarrow' + (open ? ' is-open' : ''),
                 'aria-hidden': 'true',
-                children: open ? '▲' : '▼',
+                children: jsx.jsx('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', children: jsx.jsx('path', { d: 'M6 9l6 6 6-6' }, 'path') }, 'chevron'),
               }, 'arrow'),
             ],
           }, 'trigger'),
@@ -2250,9 +2255,9 @@
             children: [
               jsx.jsx('span', { className: CSS_PREFIX + '-triggervalue', children: props.currentLabel }, 'value'),
               jsx.jsx('span', {
-                className: CSS_PREFIX + '-triggerarrow',
+                className: CSS_PREFIX + '-triggerarrow' + (open ? ' is-open' : ''),
                 'aria-hidden': 'true',
-                children: open ? '▲' : '▼',
+                children: jsx.jsx('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', children: jsx.jsx('path', { d: 'M6 9l6 6 6-6' }, 'path') }, 'chevron'),
               }, 'arrow'),
             ],
           }, 'trigger'),
@@ -2592,23 +2597,29 @@
               }, 'dropdown'),
               jsx.jsx('button', {
                 type: 'button',
-                className: CSS_PREFIX + '-btn',
+                className: CSS_PREFIX + '-ib',
+                'aria-label': t('schemeNew'),
+                title: t('schemeNew'),
                 onClick: function () { openSchemePopover('create'); },
-                children: t('schemeNew'),
+                children: jsx.jsx('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', children: jsx.jsx('path', { d: 'M12 5v14M5 12h14' }, 'path') }, 'icon'),
               }, 'new'),
               jsx.jsx('button', {
                 type: 'button',
-                className: CSS_PREFIX + '-btn',
+                className: CSS_PREFIX + '-ib',
                 disabled: page.schemeIsFactory,
+                'aria-label': t('schemeRename'),
+                title: t('schemeRename'),
                 onClick: function () { openSchemePopover('rename', { schemeId: page.schemeId, initialName: page.schemeRawName }); },
-                children: t('schemeRename'),
+                children: jsx.jsx('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', children: jsx.jsx('path', { d: 'M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4' }, 'path') }, 'icon'),
               }, 'rename'),
               jsx.jsx('button', {
                 type: 'button',
-                className: CSS_PREFIX + '-btn',
+                className: CSS_PREFIX + '-ib',
                 disabled: page.schemeIsFactory,
+                'aria-label': t('schemeDelete'),
+                title: t('schemeDelete'),
                 onClick: function () { openSchemePopover('delete', { schemeId: page.schemeId }); },
-                children: t('schemeDelete'),
+                children: jsx.jsx('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', children: jsx.jsx('path', { d: 'M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13' }, 'path') }, 'icon'),
               }, 'delete'),
               popoverNode,
             ] }, 'acts'),
@@ -2631,11 +2642,12 @@
           // is `masterEnabled && specialistsFirst`.
           jsx.jsxs('div', { className: CSS_PREFIX + '-prow' + (page.masterEnabled === false ? ' ' + CSS_PREFIX + '-muted' : ''), children: [
             jsx.jsxs('div', { className: CSS_PREFIX + '-pinfo', children: [
-              jsx.jsx('p', { className: CSS_PREFIX + '-rowtitle', children: t('specialistsFirstLabel') }, 'label'),
-              jsx.jsxs('div', { className: CSS_PREFIX + '-pdescrow', children: [
-                jsx.jsx('p', { className: CSS_PREFIX + '-rowdesc', children: t('specialistsFirstDescription') }, 'desc'),
+              jsx.jsxs('p', { className: CSS_PREFIX + '-rowtitle', children: [
+                t('specialistsFirstLabel'),
+                // The help trigger rides the title row (design: 「…优先 ?」).
                 jsx.jsx(HelpPopover, { label: t('specialistsFirstHelpLabel'), text: t('specialistsFirstHelp') }, 'help'),
-              ] }, 'descrow'),
+              ] }, 'label'),
+              jsx.jsx('p', { className: CSS_PREFIX + '-rowdesc', children: t('specialistsFirstDescription') }, 'desc'),
             ] }, 'info'),
             jsx.jsx('div', { className: CSS_PREFIX + '-pacts', children: [
               jsx.jsx(Switch, {
