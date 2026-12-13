@@ -4,7 +4,7 @@
 // and the live catalog refresh subscription. Same harness as scheme-ui.test.js
 // with a fake remote.session for the catalog API.
 
-import test from 'node:test';
+import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { jsx } from 'react/jsx-runtime';
 
@@ -124,6 +124,7 @@ async function mountSection(page, dict) {
     deleteScheme: (id) => calls.push(['deleteScheme', id]),
     selectModel: (agent, model) => calls.push(['selectModel', agent, model]),
     selectEffort: (agent, effort) => calls.push(['selectEffort', agent, effort]),
+    retryCatalog: () => calls.push(['retryCatalog']),
   };
   const view = await mount(
     jsx(T.DelegationSection, { t: makeT(dict), usePage: () => page, actions: recording }),
@@ -323,7 +324,6 @@ test('without a ready catalog the dropdown opens with a status line instead of o
   for (const [status, expected] of [
     ['idle', zhDict.catalogLoading],
     ['loading', zhDict.catalogLoading],
-    ['error', zhDict.catalogError],
   ]) {
     const { view } = await mountSection(pageOf(config, zhDict, { status }), zhDict);
     await openModelDropdown(view, 'explorer');
@@ -332,6 +332,13 @@ test('without a ready catalog the dropdown opens with a status line instead of o
     assert.equal(getAllByRole(view.container, 'option').length, 0, `no options while ${status}`);
     await view.unmount();
   }
+  // Error names the failure and carries the in-place 重试 (issue 23).
+  const errorView = await mountSection(pageOf(config, zhDict, { status: 'error' }), zhDict);
+  await openModelDropdown(errorView.view, 'explorer');
+  const errorListbox = getByRole(errorView.view.container, 'listbox');
+  assert.equal(errorListbox.textContent, zhDict.catalogError + zhDict.catalogRetry, 'error line + 重试 button');
+  assert.equal(getAllByRole(errorView.view.container, 'option').length, 0, 'no options while error');
+  await errorView.view.unmount();
   // Effort keeps at least 默认 without a catalog; the lock still applies.
   const { view } = await mountSection(pageOf(config, zhDict, { status: 'idle' }), zhDict);
   await openEffortDropdown(view, 'explorer');
@@ -398,7 +405,7 @@ const settle = async () => {
  * model catalog API. catalogResponses is a FIFO of payloads (or Errors); once
  * empty, further loadCatalog calls repeat the last payload.
  */
-async function wiredPlugin(initialValue, { catalogResponses = [rawCatalog()], remote = true, catalogSurface = 'both' } = {}) {
+async function wiredPlugin(initialValue, { catalogResponses = [rawCatalog()], remote = true, catalogSurface = 'both', mockTimers = false } = {}) {
   const form = makeFakeForm({ status: 'ready', value: initialValue ?? T.defaultConfig(), revision: 1 });
   const calls = { localeRegister: [], slotInject: [], slotRegister: [], events: {}, remoteEvents: {}, catalogRequests: 0, legacyCatalogRequests: 0 };
   let queue = [...catalogResponses];
@@ -476,6 +483,14 @@ async function wiredPlugin(initialValue, { catalogResponses = [rawCatalog()], re
       },
     },
   };
+  // Issue 23: timer-driven tests arm the diagnosis clocks with mocked
+  // timers — the vm realm has no timer globals of its own, so the faked
+  // ones are handed over first (the same injection the 13-B/13-C service
+  // tests use in client-interface.test.js).
+  if (mockTimers) {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    clientHalf.exposePageGlobals({ setTimeout, clearTimeout });
+  }
   mod.apply(ctx);
   await settle();
   const face = () => calls.slotRegister[0].options.inject();
@@ -695,14 +710,16 @@ test('dropdown hover updates the highlight and aria-activedescendant through the
   await view.unmount();
 });
 
-test('an ok:false catalog response is an error, and connection/reset returns to idle', async () => {
+test('an ok:false catalog response is an error, and connection/reset re-pulls (issue 23)', async () => {
   const { page, calls, refreshCatalogWith } = await wiredPlugin(undefined, { catalogResponses: [{ __fail: true }] });
   assert.equal(page().catalogStatus, 'error');
   assert.equal(calls.catalogRequests, 1);
 
   for (const handler of calls.events['connection/reset'] ?? []) handler();
   await tick();
-  assert.equal(page().catalogStatus, 'idle', 'reset clears the catalog');
+  assert.equal(page().catalogStatus, 'error', 'the re-pull repeats the failing payload');
+  assert.equal(calls.catalogRequests, 2, 'connection reset re-pulls immediately (issue 23)');
+
   await refreshCatalogWith(rawCatalog());
   assert.equal(page().catalogStatus, 'ready');
 });
@@ -743,4 +760,54 @@ test('catalog fork (ADR 0006): a session-only host (0.2.2) still loads through t
   assert.equal(page().catalogStatus, 'ready');
   const row = agentRow(page(), 'explorer');
   assert.equal(row.modelEntries.length, 6, 'the fallback pull yields the same catalog view');
+});
+
+test('issue 23: a hung catalog pull times out into a diagnosable error, and a late settle is ignored', async () => {
+  let release;
+  const hung = new Promise((resolve) => { release = resolve; });
+  const { page } = await wiredPlugin(undefined, { catalogResponses: [hung], mockTimers: true });
+  try {
+    assert.equal(page().catalogStatus, 'loading', 'the pull is in flight');
+    mock.timers.tick(30000); // the 10s face watchdog sees a pending pull and stays silent
+    assert.equal(page().catalogStatus, 'error', 'the hung pull was diagnosed');
+    assert.equal(page().catalogErrorReason, 'timeout');
+    release({ ok: true, value: rawCatalog() });
+    await settle();
+    assert.equal(page().catalogStatus, 'error', 'the late settle is retired by the generation guard');
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test('issue 23: an error-state dropdown explains itself and offers an in-place 重试', async () => {
+  const { view, calls } = await mountSection(pageOf(T.defaultConfig(), zhDict, { status: 'error', reason: 'pull' }), zhDict);
+  try {
+    await openModelDropdown(view, 'explorer');
+    const listbox = getByRole(view.container, 'listbox');
+    assert.equal(listbox.textContent.includes(zhDict.catalogError), true, 'the upstream-failure copy is spelled out');
+    await click(getByRole(view.container, 'button', { name: zhDict.catalogRetry }));
+    assert.deepEqual(calls[0], ['retryCatalog'], 'the button routes to actions.retryCatalog');
+    // A loading (not error) catalog explains itself but offers no retry.
+    const other = await mountSection(pageOf(T.defaultConfig(), zhDict, { status: 'loading' }), zhDict);
+    try {
+      await openModelDropdown(other.view, 'explorer');
+      assert.equal(getAllByRole(other.view.container, 'button', { name: zhDict.catalogRetry }).length, 0, 'loading offers no retry');
+    } finally {
+      await other.view.unmount();
+    }
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('issue 23: actions.retryCatalog re-pulls the catalog and a good response heals the page', async () => {
+  const { actions, page, calls, refreshCatalogWith } = await wiredPlugin(undefined, { catalogResponses: [{ __fail: true }] });
+  assert.equal(page().catalogStatus, 'error');
+  actions.retryCatalog();
+  await settle();
+  assert.equal(calls.catalogRequests, 2, 'the manual retry hit the same faces');
+  assert.equal(page().catalogStatus, 'error', 'still honest about the failing upstream');
+  await refreshCatalogWith(rawCatalog());
+  assert.equal(page().catalogStatus, 'ready');
+  assert.equal(agentRow(page(), 'explorer').modelEntries.length, 6);
 });

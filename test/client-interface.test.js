@@ -1048,6 +1048,52 @@ test('0.3.0 host: the remote.models probe throws, apply survives, and the runtim
   }
 });
 
+test('issue 23: an armed fork that never delivers is diagnosed by the face watchdog, and a late delivery heals', async () => {
+  const form = makeFakeForm({ status: 'ready', value: T.normalizeConfig() });
+  const { ctx, face } = makeFakeCtx(form, zhT);
+
+  // The watchdog's exact case: ctx.remote exists (so the runtime fork is
+  // armed) but the inject callback never fires — the host never delivers a
+  // models face, and the old client sat on 「正在加载模型目录…」 forever.
+  const modelsFace = {
+    catalog: async () => ({ ok: true, value: { groups: [{ id: 'p1', name: 'P1', models: [{ id: 'm1', name: 'M1' }] }] } }),
+  };
+  const remoteFace = { session: {} };
+  Object.defineProperty(remoteFace, 'models', {
+    get() { throw new Error('cannot get property "remote.models" without inject'); },
+  });
+  ctx.remote = remoteFace;
+  const forks = [];
+  ctx.inject = (deps, cb) => { forks.push({ deps, cb }); return { dispose: () => {} }; };
+
+  mock.timers.enable({ apis: ['setTimeout'] });
+  clientHalf.exposePageGlobals({ setTimeout, clearTimeout });
+  try {
+    const disposer = mod.apply(ctx);
+    try {
+      await tick();
+      assert.equal(face().hooks.page.getSnapshot().catalogStatus, 'idle', 'no pull before the face arrives');
+
+      mock.timers.tick(10000);
+      const diagnosed = face().hooks.page.getSnapshot();
+      assert.equal(diagnosed.catalogStatus, 'error', 'the never-delivered fork is diagnosed');
+      assert.equal(diagnosed.catalogErrorReason, 'face');
+
+      // The fork belatedly resolves: the delivery heals the page without a
+      // manual reload.
+      forks[0].cb({ remote: { models: modelsFace } });
+      await tick();
+      await tick();
+      await tick();
+      assert.equal(face().hooks.page.getSnapshot().catalogStatus, 'ready', 'a late face delivery heals the page');
+    } finally {
+      disposer();
+    }
+  } finally {
+    mock.timers.reset();
+  }
+});
+
 test('0.2.2 host: the session face loads the catalog and the armed fork stays inert', async () => {
   const form = makeFakeForm({ status: 'ready', value: T.normalizeConfig() });
   const { ctx, calls, face } = makeFakeCtx(form, zhT);

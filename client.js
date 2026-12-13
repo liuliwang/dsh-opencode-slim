@@ -107,6 +107,9 @@
       '.' + CSS_PREFIX + '-optgroup{padding:6px 10px 4px;color:var(--dsw-alias-label-caption);font-size:11px;line-height:16px;font-weight:600;white-space:nowrap}',
       '.' + CSS_PREFIX + '-optiontag{flex:none;margin-left:auto;color:var(--dsw-alias-label-danger,var(--dsw-alias-state-danger,#e5484d));font-size:11px;line-height:16px}',
       '.' + CSS_PREFIX + '-menustatus{margin:0;padding:8px 10px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}',
+      // issue 23: the error-state retry button under the empty-catalog line.
+      '.' + CSS_PREFIX + '-menuretry{margin:2px 10px 10px;align-self:flex-start;border:1px solid var(--dsw-alias-border-l3);border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary);padding:2px 10px;font-size:12px;line-height:18px;cursor:pointer}',
+      '.' + CSS_PREFIX + '-menuretry:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:0}',
       '.' + CSS_PREFIX + '-rowalert{flex:1 1 100%;margin:8px 0 0;color:var(--dsw-alias-label-danger,var(--dsw-alias-state-danger,#e5484d));font-size:12px;line-height:18px}',
       // ticket 10: muted vision note under the observer row (non-alert tone).
       '.' + CSS_PREFIX + '-rowvisionnote{flex:1 1 100%;margin:8px 0 0;color:var(--dsw-alias-label-muted,var(--dsw-alias-text-muted,#6c6c78));font-size:12px;line-height:18px}',
@@ -1163,6 +1166,11 @@
     followMainVisionOffHint: '主会话模型不接收图片，看图任务会改用其它模型',
     catalogLoading: '正在加载模型目录…',
     catalogError: '模型目录暂时不可用。',
+    // Issue 23: the two diagnosable failure shapes get their own copy; the
+    // generic line above stays the catch-all for upstream rejections.
+    catalogErrorTimeout: '模型目录加载超时。',
+    catalogErrorFace: '模型目录服务未就绪。',
+    catalogRetry: '重试',
     allTools: '全部',
     noneTools: '无',
     selectedCount: '已选 {n} 个',
@@ -1258,6 +1266,10 @@
     followMainVisionOffHint: "The main session's model does not accept images; image tasks pick another model.",
     catalogLoading: 'Loading the model catalog…',
     catalogError: 'The model catalog is unavailable right now.',
+    // Issue 23: diagnosable failure shapes, mirroring the zh copy above.
+    catalogErrorTimeout: 'The model catalog timed out.',
+    catalogErrorFace: 'The model catalog service is not ready.',
+    catalogRetry: 'Retry',
     allTools: 'All',
     noneTools: 'None',
     selectedCount: '{n} selected',
@@ -1333,6 +1345,13 @@
     var catalogStatus = catalog !== undefined && catalog !== null && typeof catalog.status === 'string'
       ? catalog.status
       : 'idle';
+    // Issue 23: the error snapshot carries its diagnosis ('timeout' |
+    // 'face' | 'pull'); derive passes it through so the status line can
+    // name the shape instead of one generic sentence.
+    var catalogErrorReason = catalogStatus === 'error' && catalog !== undefined && catalog !== null
+      && typeof catalog.reason === 'string'
+      ? catalog.reason
+      : null;
     var servicesReady = services !== undefined && services !== null
       && services.status === 'ready' && isPlainObject(services.value);
     // Ticket 13-B wording: three consecutive snapshot/watch failures flip the
@@ -1603,6 +1622,7 @@
       specialistsFirst: normalized.specialistsFirst === true,
       delegationStrategy: normalized.delegationStrategy,
       catalogStatus: catalogStatus,
+      catalogErrorReason: catalogErrorReason,
       schemeId: scheme.id,
       schemeName: scheme.id === FACTORY_SCHEME_ID ? copy.schemeDefault : scheme.name,
       schemeRawName: scheme.name,
@@ -1772,7 +1792,17 @@
         // effort lock under a following fallback model). The catalog status
         // line doubles as the dropdown's empty text so a loading/broken
         // catalog explains itself in place.
-        var emptyText = props.catalogStatus === 'error' ? t('catalogError') : t('catalogLoading');
+        // Issue 23: the error variants name the diagnosis (timeout vs face
+        // vs upstream) and the dropdown carries an in-place 重试 button.
+        var emptyText = props.catalogStatus === 'error'
+          ? (props.catalogErrorReason === 'timeout'
+            ? t('catalogErrorTimeout')
+            : props.catalogErrorReason === 'face'
+              ? t('catalogErrorFace')
+              : t('catalogError'))
+          : t('catalogLoading');
+        var emptyRetry = props.catalogStatus === 'error'
+          && typeof props.onRetryCatalog === 'function';
         // Ticket 21: the card stacks in three layers — the name row (中文名 +
         // 代号 + one-line duty brief + 只读 badge on read-only agents + the
         // enable switch), the primary 3-cell grid (模型 / 推理强度 / 外部工具),
@@ -1788,6 +1818,9 @@
             menuLabel: agent.name + ' · ' + t('modelColumn'),
             idPrefix: NS + '-model-option-' + agent.agent + '-',
             emptyText: emptyText,
+            emptyRetry: emptyRetry,
+            retryLabel: t('catalogRetry'),
+            onRetry: emptyRetry ? props.onRetryCatalog : undefined,
             disabled: agent.enabled === false,
             bad: agent.modelUnavailable === true,
             onPick: typeof props.onSelectModel === 'function' ? props.onSelectModel : undefined,
@@ -1803,6 +1836,9 @@
             menuLabel: agent.name + ' · ' + t('effortColumn'),
             idPrefix: NS + '-effort-option-' + agent.agent + '-',
             emptyText: emptyText,
+            emptyRetry: emptyRetry,
+            retryLabel: t('catalogRetry'),
+            onRetry: emptyRetry ? props.onRetryCatalog : undefined,
             disabled: agent.enabled === false || agent.effortLocked === true,
             bad: false,
             onPick: typeof props.onSelectEffort === 'function' ? props.onSelectEffort : undefined,
@@ -1851,6 +1887,9 @@
             menuLabel: agent.name + ' · ' + t('fallbackModelColumn'),
             idPrefix: NS + '-fallback-model-option-' + agent.agent + '-',
             emptyText: emptyText,
+            emptyRetry: emptyRetry,
+            retryLabel: t('catalogRetry'),
+            onRetry: emptyRetry ? props.onRetryCatalog : undefined,
             disabled: agent.enabled === false || agent.fallbackLocked === true,
             bad: false,
             onPick: typeof props.onSelectFallbackModel === 'function' ? props.onSelectFallbackModel : undefined,
@@ -1868,6 +1907,9 @@
             menuLabel: agent.name + ' · ' + t('fallbackEffortColumn'),
             idPrefix: NS + '-fallback-effort-option-' + agent.agent + '-',
             emptyText: emptyText,
+            emptyRetry: emptyRetry,
+            retryLabel: t('catalogRetry'),
+            onRetry: emptyRetry ? props.onRetryCatalog : undefined,
             disabled: agent.enabled === false || agent.fallbackEffortLocked === true,
             bad: false,
             onPick: typeof props.onSelectFallbackEffort === 'function' ? props.onSelectFallbackEffort : undefined,
@@ -2081,9 +2123,25 @@
         var positions = optionPositions();
         var highlighted = positions[highlight] !== undefined ? props.entries[positions[highlight]] : null;
         var activeId = highlighted !== null ? props.idPrefix + highlighted.key : undefined;
+        // Issue 23: an error-state empty text can carry an in-place retry
+        // button next to the status line.
         var listChildren = options.length > 0
           ? options
-          : [jsx.jsx('p', { className: CSS_PREFIX + '-menustatus', children: props.emptyText }, 'status')];
+          : (function () {
+            var children = [jsx.jsx('p', { className: CSS_PREFIX + '-menustatus', children: props.emptyText }, 'status')];
+            if (props.emptyRetry === true && typeof props.retryLabel === 'string' && typeof props.onRetry === 'function') {
+              children.push(jsx.jsx('button', {
+                type: 'button',
+                className: CSS_PREFIX + '-menuretry',
+                onClick: function (event) {
+                  event.stopPropagation();
+                  props.onRetry();
+                },
+                children: props.retryLabel,
+              }, 'retry'));
+            }
+            return children;
+          })();
 
         return jsx.jsxs('div', { className: CSS_PREFIX + '-menu', children: [
           jsx.jsxs('button', {
@@ -2799,6 +2857,8 @@
               agent: agent,
               masterEnabled: page.masterEnabled,
               catalogStatus: page.catalogStatus,
+              catalogErrorReason: page.catalogErrorReason,
+              onRetryCatalog: typeof props.actions.retryCatalog === 'function' ? props.actions.retryCatalog : undefined,
               t: t,
               onToggle: function (next) { props.actions.toggleSpecialist(agent.agent, next); },
               onSelectModel: function (value) { props.actions.selectModel(agent.agent, value); },
@@ -2975,6 +3035,10 @@
           // inject no remote at all, so every touch stays guarded.
           var remoteSession = ctx.remote && ctx.remote.session ? ctx.remote.session : null;
           var remoteModels = null;
+          // Issue 23: true once the models-face fork is armed (a real host
+          // with a remote context); fake hosts leave it false so the face
+          // watchdog never arms and tests inherit no pending timer.
+          var catalogForkArmed = false;
           try {
             remoteModels = ctx.remote && ctx.remote.models ? ctx.remote.models : null;
           } catch (modelsProbeError) {
@@ -2991,6 +3055,10 @@
           // face; on 0.2.2 the service never appears and the fork simply
           // stays pending — no error, disposed with this module's context.
           if (remoteModels === null && typeof ctx.inject === 'function') {
+            // Only a host with a remote context can ever deliver the models
+            // face; fake hosts must not arm the issue-23 watchdog, whose
+            // pending timer would keep the node test process alive.
+            catalogForkArmed = ctx.remote !== undefined && ctx.remote !== null;
             ctx.inject(['remote.models'], function (modelsScope) {
               var face = modelsScope.remote && modelsScope.remote.models ? modelsScope.remote.models : null;
               if (face === null || remoteModels !== null) return;
@@ -3064,9 +3132,51 @@
           // shows the loading state, and a genuine failure still degrades to
           // the error state (spec-accepted). Trigger sources: provider
           // adapter updates, plus (0.3.0 hosts) model-list updates; a
-          // connection reset clears the store (the catalog follows the
-          // connection).
+          // connection reset clears the store and re-pulls immediately
+          // (issue 23) — the catalog follows the connection.
           var catalogGeneration = 0;
+          // Issue 23: an upstream hang must not park the settings page on
+          // 「正在加载模型目录…」 forever. Two self-diagnosing timers — the
+          // pull gets 30s (a cold remote may legitimately take a while); a
+          // still-idle store 10s after an expected trigger means the pull
+          // never even started (the runtime fork never delivered a face).
+          // Both land in the error state with a distinct reason, and every
+          // error state shows an in-place 重试 button.
+          var CATALOG_PULL_TIMEOUT_MS = 30000;
+          var CATALOG_FACE_WATCHDOG_MS = 10000;
+          var catalogPullTimer = null;
+          var catalogFaceWatchdog = null;
+          // Issue 23: the classic-script realm under test may withhold the
+          // timer globals (the harness withholds document the same way). A
+          // realm without timers simply never diagnoses — the pre-issue-23
+          // behavior — while every real host realm has both globals.
+          function catalogSchedule(ms, fn) {
+            if (typeof setTimeout !== 'function') return null;
+            return setTimeout(fn, ms);
+          }
+          function catalogCancel(handle) {
+            if (typeof clearTimeout === 'function') clearTimeout(handle);
+          }
+          function catalogErrorSnapshot(reason) {
+            return { status: 'error', reason: reason };
+          }
+          function clearCatalogFaceWatchdog() {
+            if (catalogFaceWatchdog !== null) {
+              catalogCancel(catalogFaceWatchdog);
+              catalogFaceWatchdog = null;
+            }
+          }
+          function armCatalogFaceWatchdog() {
+            clearCatalogFaceWatchdog();
+            catalogFaceWatchdog = catalogSchedule(CATALOG_FACE_WATCHDOG_MS, function () {
+              catalogFaceWatchdog = null;
+              // Only the never-started case: a pending or settled pull has
+              // already moved the store off idle.
+              if (catalogStore.getSnapshot().status !== 'idle') return;
+              catalogStore.update(catalogErrorSnapshot('face'));
+              recompute();
+            }, CATALOG_FACE_WATCHDOG_MS);
+          }
           function loadCatalog() {
             // Dual-host pull (ADR 0006): prefer the 0.3.0 models face and
             // fall back to the 0.2.2 session face; both resolve the same
@@ -3083,7 +3193,26 @@
               catalogStore.update({ status: 'loading' });
               recompute();
             }
-            Promise.resolve().then(pull).then(function (response) {
+            // Issue 23: one timer per pull. A newer pull (or a reset) makes
+            // this one stale via the generation guard; the timer identity
+            // check keeps a stale settle from clearing the newer timer.
+            if (catalogPullTimer !== null) {
+              catalogCancel(catalogPullTimer);
+              catalogPullTimer = null;
+            }
+            var pullTimer = catalogSchedule(CATALOG_PULL_TIMEOUT_MS, function () {
+              if (generation !== catalogGeneration) return;
+              if (catalogPullTimer === pullTimer) catalogPullTimer = null;
+              catalogGeneration += 1; // ignore the late settle entirely
+              catalogStore.update(catalogErrorSnapshot('timeout'));
+              recompute();
+            }, CATALOG_PULL_TIMEOUT_MS);
+            catalogPullTimer = pullTimer;
+            function settle(response, failed) {
+              if (pullTimer !== null && catalogPullTimer === pullTimer) {
+                catalogCancel(pullTimer);
+                catalogPullTimer = null;
+              }
               if (generation !== catalogGeneration) return;
               if (response && response.ok === true && isPlainObject(response.value)) {
                 var freshView = normalizeCatalogView(response.value);
@@ -3094,13 +3223,14 @@
                 for (var g = 0; g < freshView.groups.length; g++) providerIds.push(freshView.groups[g].id);
                 loadVision(providerIds);
               } else {
-                catalogStore.update({ status: 'error' });
+                catalogStore.update(catalogErrorSnapshot('pull'));
               }
               recompute();
+            }
+            Promise.resolve().then(pull).then(function (response) {
+              settle(response, false);
             }, function () {
-              if (generation !== catalogGeneration) return;
-              catalogStore.update({ status: 'error' });
-              recompute();
+              settle(null, true);
             });
           }
           function resetCatalog() {
@@ -3108,6 +3238,13 @@
             catalogGeneration += 1; // retire any in-flight load
             catalogStore.update({ status: 'idle' });
             recompute();
+            // Issue 23: a connection reset previously left an idle store
+            // that nothing re-filled (the next pull waited for an adapter
+            // event that may never come on a half-open connection) —
+            // re-pull immediately and re-arm the face watchdog so the
+            // never-started case still degrades to a diagnosable error.
+            armCatalogFaceWatchdog();
+            loadCatalog();
           }
 
           // ── vision capability (ticket 10) ─────────────────────────────────
@@ -3457,6 +3594,19 @@
             setExternalPolicy: function (id, mode) {
               perform({ type: 'setExternalPolicy', id: id, mode: mode });
             },
+            // Issue 23: the catalog error state's 重试 button. With no pull
+            // source yet the honest answer is still 「服务未就绪」, not a
+            // silent no-op.
+            retryCatalog: function () {
+              var pullAvailable = (remoteModels !== null && typeof remoteModels.catalog === 'function')
+                || (remoteSession !== null && typeof remoteSession.modelCatalog === 'function');
+              if (!pullAvailable) {
+                catalogStore.update(catalogErrorSnapshot('face'));
+                recompute();
+                return;
+              }
+              loadCatalog();
+            },
           };
 
           // Baseline: a revision that already exists before we subscribed
@@ -3519,6 +3669,12 @@
             resetVision();
           });
           if (remoteSession !== null || remoteModels !== null) loadCatalog();
+          // Issue 23: with a face expected on this host, a still-idle store
+          // 10s after apply means the pull never started (the runtime fork
+          // never delivered) — degrade to the diagnosable error state
+          // instead of an eternal loading line. Fake hosts (no remote at
+          // all) never arm it, so tests inherit no pending timer.
+          if (remoteSession !== null || remoteModels !== null || catalogForkArmed) armCatalogFaceWatchdog();
           var disposeCatalog = catalogStore.subscribe(function () {
             recompute();
           });
@@ -3533,6 +3689,11 @@
             serviceFocusListener = function () {
               if (document.visibilityState !== 'visible') return;
               recoverServices();
+              // Issue 23: a tab that sat hidden while the catalog was not
+              // ready (first load, error, post-reset idle) re-pulls the
+              // moment it comes back; a ready catalog rides
+              // stale-while-revalidate and must not flicker.
+              if (catalogStore.getSnapshot().status !== 'ready') loadCatalog();
             };
             document.addEventListener('visibilitychange', serviceFocusListener);
           }
@@ -3598,6 +3759,11 @@
             disposeConnectionReset();
             for (var i = 0; i < disposeCatalogEvents.length; i++) disposeCatalogEvents[i]();
             catalogGeneration += 1; // retire any in-flight catalog load
+            clearCatalogFaceWatchdog();
+            if (catalogPullTimer !== null) {
+              catalogCancel(catalogPullTimer);
+              catalogPullTimer = null;
+            }
             serviceGeneration += 1; // retire any in-flight service load / stream
             visionGeneration += 1; // retire any in-flight vision query
             if (serviceReconnectTimer !== null) {
