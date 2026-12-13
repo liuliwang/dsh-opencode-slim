@@ -219,7 +219,7 @@ test('routing text: lists enabled specialists with duties and read-only markers;
   assert.ok(text.includes('self-contained'));
   assert.ok(text.includes('full file path'));
   assert.ok(text.includes('completion notice'));
-  assert.ok(text.length < 1400, `routing section must stay well under ~300 tokens (got ${text.length} chars)`);
+  assert.ok(text.length < 2000, `routing section must stay within ~420 tokens after the discipline lines (got ${text.length} chars)`);
 });
 
 test('routing text: delegation strategy tiers swap only the propensity paragraph (ADR 0005)', () => {
@@ -240,8 +240,23 @@ test('routing text: delegation strategy tiers swap only the propensity paragraph
   for (const tier of ['conservative', 'balanced', 'aggressive']) {
     assert.ok(byTier[tier].includes('read-only)'), `${tier} keeps the specialist roster`);
   }
+  for (const tier of ['conservative', 'balanced', 'aggressive']) {
+    assert.ok(byTier[tier].includes('who runs which checks'), `${tier} carries the validation-owner clause`);
+    assert.ok(byTier[tier].includes('Treat completion notices as claims'), `${tier} carries the acceptance discipline`);
+    assert.ok(byTier[tier].includes('Consensus review'), `${tier} carries the consensus recipe`);
+  }
   assert.equal(buildRoutingText(enabled, false, 'loud'), byTier.balanced, 'unknown tiers normalize to balanced');
   assert.equal(buildRoutingText(enabled, false, undefined), byTier.balanced, 'missing tier falls back to balanced');
+});
+
+test('routing text: the escape-hatch note flips with 专家委派优先 (ticket 01 G4)', () => {
+  const enabled = enabledSpecialists(configStub({ enabledIds: ['explorer'] }));
+  const on = buildRoutingText(enabled, true, 'balanced');
+  const off = buildRoutingText(enabled, false, 'balanced');
+  assert.ok(on.includes('turned off here by design'), 'mask on: names the two escape hatches');
+  assert.ok(!on.includes('open-ended delegation'), 'mask on: no generic-tool note');
+  assert.ok(off.includes('open-ended delegation'), 'mask off: notes that the generic tools remain');
+  assert.ok(!off.includes('turned off here by design'), 'mask off: no masking claim');
 });
 
 // ---------------------------------------------------------------------------

@@ -287,7 +287,7 @@ test('zh copy matches the spec H 2026-12-12 wording verbatim', () => {
   assert.equal(zhDict.schemeLabel, '智能体团队名称');
   assert.equal(zhDict.schemeDescription, '保存好的模型分配，可备多套随时切换。');
   assert.equal(zhDict.masterLabel, '启用智能体团队');
-  assert.equal(zhDict.masterDescription, '关掉后全部停用，设置保留。');
+  assert.equal(zhDict.masterDescription, '关掉后全部停用，设置保留。至少启用一名专家才会生效。');
   assert.equal(zhDict.specialistsFirstLabel, '智能体团队优先');
   assert.equal(zhDict.specialistsFirstDescription, '默认只走智能体团队，隐藏通用「子智能体」工具。');
   assert.equal(zhDict.specialistsFirstHelpLabel, '智能体团队优先说明');
