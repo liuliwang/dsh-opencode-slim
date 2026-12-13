@@ -853,7 +853,7 @@ test('apply injects the composer row into the model menu slot (order 20)', async
   assert.match(row.container.textContent, new RegExp(zhDict.composerRowLabel));
   assert.match(row.container.textContent, /已启用 5\/5 名专家/);
   assert.equal(rowSwitch.getAttribute('aria-checked'), 'true');
-  click(rowSwitch);
+  await click(rowSwitch);
   assert.deepEqual(toggles, [false]);
   await row.unmount();
   disposer();

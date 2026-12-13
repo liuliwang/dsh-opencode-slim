@@ -2198,6 +2198,9 @@
        * The 「?」 help popover (ticket 22, spec H row 3): a tiny round trigger
        * button plus an absolutely-positioned dialog that explains the
        * specialists-first preference. Backticked tool names render as <code>.
+       * The panel is a <span> blockified by its absolute positioning — the
+       * trigger lives inside <p> row titles, where a <div> would be invalid
+       * HTML (React's validateDOMNesting warns on every mount).
        * Same focus recipe as the dropdown: the dialog takes focus on open,
        * Esc closes and refocuses the trigger (and swallows the key so host
        * hotkeys never see it), outside mousedown closes, the trigger toggles.
@@ -2254,7 +2257,7 @@
             children: '?',
           }, 'helpbtn'),
           open
-            ? jsx.jsx('div', {
+            ? jsx.jsx('span', {
                 ref: popRef,
                 role: 'dialog',
                 className: CSS_PREFIX + '-helppop',
