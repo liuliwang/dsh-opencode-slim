@@ -1110,6 +1110,105 @@ test('ticket 05: the observer fallback-spawn note keeps the vision caveat', asyn
   assert.ok(result.note.includes('read_image'), 'the caveat names the affected tool');
 });
 
+test('ticket 05: the preflight walk continues past an unusable entry onto the next', async () => {
+  const { agent, specs, registry } = makeParent();
+  const llm = makeSelectiveLlm(['gone']); // the primary and the first entry share the dead provider
+  const { config, specialists } = assignmentStub();
+  specialists.explorer = assignFb(
+    { provider: 'gone', model: 'x' },
+    'default',
+    [{ provider: 'gone', model: 'y', effort: 'default' }, { provider: 'acme', model: 'z', effort: 'mid' }],
+  );
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
+  const result = await tool.execute({ agent: 'explorer', task: 't' }, { agent });
+  // Three preflights: primary, first entry (dead), second entry (alive).
+  assert.equal(llm.calls.length, 3);
+  assert.deepEqual(specs[0].agentOptions, { provider: 'acme', model: 'z', reasoningEffort: 'mid' });
+  assert.equal(result.model, 'acme/z (effort mid)');
+  assert.ok(result.note.includes('已改用备选模型 acme/z (effort mid)'), 'the note names the entry that took the spawn');
+  assert.ok(result.note.includes('此前备选也不可用'), 'the earlier dead entry is compacted beside it');
+  assert.ok(result.note.includes('gone/y'), '…with its route');
+  assert.equal(result.note.includes('已改用主会话的模型'), false, 'the parent route was not used');
+});
+
+test('ticket 05: every chain entry unusable follows the parent route with all reasons listed', async () => {
+  const { agent, specs, registry } = makeParent();
+  const llm = makeSelectiveLlm(['pi-ai', 'gone', 'acme']);
+  const { config, specialists } = assignmentStub();
+  specialists.explorer = assignFb(
+    { provider: 'pi-ai', model: 'x' },
+    'default',
+    [{ provider: 'gone', model: 'y', effort: 'default' }, { provider: 'acme', model: 'z', effort: 'mid' }],
+  );
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
+  const result = await tool.execute({ agent: 'explorer', task: 't' }, { agent });
+  assert.equal(llm.calls.length, 3, 'the walk preflighted the whole chain');
+  assert.equal(specs[0].agentOptions, undefined, 'the child follows the parent route');
+  assert.equal(result.model, '跟随主会话');
+  assert.ok(result.note.includes('已改用主会话的模型'));
+  assert.ok(result.note.includes('gone/y'), 'both dead entries are listed');
+  assert.ok(result.note.includes('acme/z'), '…with their routes');
+  assert.ok(result.note.includes('也不可用'));
+});
+
+test('ticket 05: the runtime watcher continues down the chain past a respawned failure', async () => {
+  const { agent, specs, results, registry } = makeParent();
+  const llm = makeLlm(); // every route passes preflight; failures happen at runtime
+  const { config, specialists } = assignmentStub();
+  specialists.explorer = assignFb(
+    { provider: 'pi-ai', model: 'm1' },
+    'default',
+    [{ provider: 'acme', model: 'm2', effort: 'default' }, { provider: 'acme', model: 'm3', effort: 'high' }],
+  );
+  const delegation = stubDelegation();
+  const tool = createDelegateTool({ config, delegation, liveNow: () => true, getLlm: () => llm, subagents: registry });
+  await tool.execute({ agent: 'explorer', task: 'chain' }, { agent });
+  assert.equal(specs.length, 1, 'the original spawn runs the primary');
+  assert.deepEqual(specs[0].agentOptions, { provider: 'pi-ai', model: 'm1' });
+
+  // First runtime failure → respawn on the first chain entry.
+  results[0].resolve({ stopReason: 'error' });
+  await waitFor(() => specs.length === 2, 'the first respawn');
+  assert.deepEqual(specs[1].agentOptions, { provider: 'acme', model: 'm2' });
+
+  // The respawned child is armed too: its failure continues onto the
+  // second entry (the old one-shot watcher stayed terminal here).
+  results[1].resolve({ stopReason: 'error' });
+  await waitFor(() => specs.length === 3, 'the second respawn');
+  assert.deepEqual(specs[2].agentOptions, { provider: 'acme', model: 'm3', reasoningEffort: 'high' });
+  assert.equal(specs[2].name, 'explorer-3');
+  assert.equal(
+    specs[2].prompt[0].text,
+    'chain\n上次尝试运行中失败，可能有半成品改动，先检查现状再继续。',
+    'each respawn carries the original task, not a note-of-a-note',
+  );
+  assert.equal(llm.calls.length, 3, 'one preflight per route actually tried');
+
+  // The chain is exhausted: the third runtime failure stays terminal.
+  results[2].resolve({ stopReason: 'error' });
+  await pause();
+  assert.equal(specs.length, 3, 'no spawn past the end of the chain');
+  assert.equal(delegation.pending.size, 0, 'no reservation leaks');
+});
+
+test('ticket 05: an aborted settle never respawns mid-chain', async () => {
+  const { agent, specs, results, registry } = makeParent();
+  const llm = makeLlm();
+  const { config, specialists } = assignmentStub();
+  specialists.explorer = assignFb(
+    { provider: 'pi-ai', model: 'm1' },
+    'default',
+    [{ provider: 'acme', model: 'm2', effort: 'default' }, { provider: 'acme', model: 'm3', effort: 'default' }],
+  );
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
+  const controller = new AbortController();
+  await tool.execute({ agent: 'explorer', task: 't' }, { agent, signal: controller.signal });
+  controller.abort();
+  results[0].resolve({ stopReason: 'error' });
+  await pause();
+  assert.equal(specs.length, 1, 'a cancelled delegation is not resurrected');
+});
+
 // ---------------------------------------------------------------------------
 // Ticket 16: runtime failure → one respawn on the fallback route
 
@@ -1193,7 +1292,7 @@ test('ticket 16: no respawn when the fallback route preflight fails at respawn t
   assert.equal(specs.length, 1, 'failed fallback preflight: no respawn');
 });
 
-test('ticket 16: the respawned child failing again stays terminal (at most one respawn)', async () => {
+test('ticket 16: a single-entry chain stays terminal after one respawn (chain exhausted)', async () => {
   const { agent, specs, results, registry } = makeParent();
   const llm = makeLlm();
   const { config, specialists } = assignmentStub();
@@ -1202,11 +1301,11 @@ test('ticket 16: the respawned child failing again stays terminal (at most one r
   await tool.execute({ agent: 'observer', task: 't' }, { agent });
   results[0].resolve({ stopReason: 'error' });
   await waitFor(() => specs.length === 2, 'the one respawn');
-  // The respawned child fails the same way: it was never armed with a
-  // watcher, so nothing reacts this time.
+  // The respawned child re-arms the watcher, but the chain has no entry
+  // past the route it runs on: its failure stays terminal.
   results[1].resolve({ stopReason: 'error' });
   await pause();
-  assert.equal(specs.length, 2, 'no third spawn');
+  assert.equal(specs.length, 2, 'no spawn past the end of the chain');
   assert.equal(llm.calls.length, 2, 'no further preflight: primary + the one respawn fallback');
 });
 

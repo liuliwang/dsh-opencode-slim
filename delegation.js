@@ -48,10 +48,12 @@
 //     index.ts:913), which rejects unregistered providers (NO_ADAPTER),
 //     unknown models (UNKNOWN_MODEL) and unsupported efforts
 //     (UNSUPPORTED_REASONING_EFFORT) before any child exists. A preflight
-//     failure walks the chain 指派模型 → 备选模型 → 跟随主会话 (ticket 05):
-//     the first concrete fallback entry is preflighted with the same helper
-//     and the child spawns on it (with its effort) when it passes; only when
-//     no configured route survives does the child spawn on the parent's route.
+//     failure walks the full chain 指派模型 → 备选模型₁ → … → 跟随主会话
+//     (ticket 05 fallback chain): the entries are preflighted in order with
+//     the same helper and the child spawns on the first one that passes
+//     (with its effort); only when no configured route survives does the
+//     child spawn on the parent's route. The tool result always names the
+//     route actually used and carries every failed entry's reason.
 //     The tool result always names the route actually used and carries the
 //     full reason. Runtime-only model failures (ticket 16): the child still
 //     settles with stopReason 'error' and the subagent manager injects the
@@ -61,11 +63,15 @@
 //     On top of it the plugin watches the activation's own `result` promise
 //     (the host resolves it only AFTER the settlement notice: the manager's
 //     settle order is notify → lifecycle event → result), and respawns the
-//     specialist ONCE on the fallback route when the child ended in error,
-//     the fallback is configured, and its route preflight passes at respawn
-//     time. The respawned child is never watched again, so a second runtime
-//     failure stays terminal; a cancelled delegation (signal aborted) is not
-//     resurrected either.
+//     specialist on the first chain entry past the route it actually ran on
+//     (spawnArgs.nextRouteIndex) when the child ended in error and that
+//     entry's route preflight passes at respawn time; the respawned child
+//     re-arms the same watcher one entry further, so a chain of N entries
+//     tolerates at most N runtime failures in total (each respawn continues
+//     past the route that just failed). A cancelled delegation (signal
+//     aborted) is not resurrected either, and a spawn that already exhausted
+//     the whole chain at preflight time (parent route) leaves nothing for
+//     the watcher to continue on.
 //   * The assignment is never checked against the 「子代理委派」 page's model
 //     whitelist: that Session policy gates only explicit per-call selection
 //     (model-selection.ts:100-128 `requestedAgentOptions`); configured values
@@ -172,27 +178,26 @@ export function assignmentAgentOptions(assignment) {
 
 /**
  * Map one assignment's fallback chain onto the same spawn `agentOptions`
- * shape (ticket 05, replacing ticket 15's single slot). The first concrete
- * entry of `fallbacks` (provider and model both set) is the configured
- * fallback route; its effort rides along like `fallbackEffort` did.
- * Unconfigured (no concrete entry) → undefined. The chain is inactive
- * whenever the primary model is 'inherit' — the chain 指派模型 → 备选模型 →
- * 跟随主会话 only ever starts from an assigned route (spec D: 跟随主会话 has
- * nothing to fall back from, and the chain is locked in the UI for it).
+ * shape (ticket 05, replacing ticket 15's single slot): every concrete
+ * entry of `fallbacks` (provider and model both set), in list order; an
+ * entry's effort rides along like `fallbackEffort` did. The list is the
+ * ordered candidate set the preflight walk and the runtime respawn
+ * continue down. The chain is inactive whenever the primary model is
+ * 'inherit' — the chain 指派模型 → 备选模型₁ → … → 跟随主会话 only ever
+ * starts from an assigned route (spec D: 跟随主会话 has nothing to fall
+ * back from, and the chain is locked in the UI for it).
  */
-export function assignmentFallbackOptions(assignment) {
-  if (assignment?.model === undefined || assignment.model === 'inherit') return undefined;
-  const fallback = (assignment.fallbacks ?? []).find(
-    (entry) => entry.provider !== '' && entry.model !== '',
-  );
-  if (fallback === undefined) return undefined;
-  return {
-    provider: fallback.provider,
-    model: fallback.model,
-    ...(fallback.effort === 'default' || !fallback.effort
-      ? {}
-      : { reasoningEffort: fallback.effort }),
-  };
+export function assignmentFallbackChain(assignment) {
+  if (assignment?.model === undefined || assignment.model === 'inherit') return [];
+  return (assignment.fallbacks ?? [])
+    .filter((entry) => entry.provider !== '' && entry.model !== '')
+    .map((entry) => ({
+      provider: entry.provider,
+      model: entry.model,
+      ...(entry.effort === 'default' || !entry.effort
+        ? {}
+        : { reasoningEffort: entry.effort }),
+    }));
 }
 
 /**
@@ -270,21 +275,62 @@ function routeFallbackReason(llm, parentOptions, requested, signal) {
 }
 
 /**
- * The three tier-note variants of the ticket-15 chain (fallback route taken;
- * fallback configured but also unusable; no fallback slot) share one head and
- * one tail — this builds them so the copy lives in exactly one place
- * (ticket 18). The output is byte-identical to the previous inline templates.
+ * Walk the full candidate list in order — [primary, ...fallback entries] —
+ * preflighting each route with the same helper and returning the first one
+ * that survives, with every failed candidate's route+reason recorded for
+ * the note. A missing `llm` service fails every candidate without calling
+ * anything (routeFallbackReason's llm-missing branch). `usedIndex === -1`
+ * means the whole chain failed and the caller spawns on the parent route.
  */
-function buildFallbackNote({ primaryText, primaryReason, fallbackText, fallbackReason, visionCaveat }) {
-  const head = `分配的模型 ${primaryText} 现在用不了（${primaryReason}），`;
+async function resolveSpawnRoute({ llm, parentOptions, candidates, signal }) {
+  const failures = [];
+  for (let index = 0; index < candidates.length; index += 1) {
+    const reason = await routeFallbackReason(llm, parentOptions, candidates[index], signal);
+    if (reason === null) {
+      return { agentOptions: candidates[index], usedIndex: index, candidates, failures };
+    }
+    failures.push({ options: candidates[index], reason });
+  }
+  return { agentOptions: undefined, usedIndex: -1, candidates, failures };
+}
+
+/**
+ * The tier-note variants of the ticket-05 chain share one head and one tail;
+ * this builds them so the copy lives in exactly one place (ticket 18).
+ * Single-failure wordings stay byte-identical to the previous inline
+ * templates; two or more failed entries compact into one list.
+ */
+function buildFallbackNote({ failures, usedIndex, candidates, visionCaveat }) {
   const tail = `${visionCaveat}。Results arrive later as a completion notice from the child.`;
-  if (fallbackText === undefined) {
+  const primaryFailure = failures[0];
+  const primaryText = describeSpawnRoute(primaryFailure.options);
+  const head = `分配的模型 ${primaryText} 现在用不了（${primaryFailure.reason}），`;
+  const fallbackFailures = failures.slice(1);
+  if (usedIndex >= 0) {
+    // A fallback entry took the spawn: name it, and compact any earlier
+    // fallback failures beside it.
+    const usedText = describeSpawnRoute(candidates[usedIndex]);
+    if (fallbackFailures.length === 0) {
+      return `${head}已改用备选模型 ${usedText}${tail}`;
+    }
+    const earlier = fallbackFailures
+      .map((entry) => `${describeSpawnRoute(entry.options)}（${entry.reason}）`)
+      .join('；');
+    return `${head}已改用备选模型 ${usedText}（此前备选也不可用：${earlier}）${tail}`;
+  }
+  // The whole chain failed: follow the parent's model, listing every
+  // fallback entry that was tried.
+  if (fallbackFailures.length === 0) {
     return `${head}已改用主会话的模型${tail}`;
   }
-  if (fallbackReason === undefined) {
-    return `${head}已改用备选模型 ${fallbackText}${tail}`;
+  if (fallbackFailures.length === 1) {
+    const only = fallbackFailures[0];
+    return `${head}备选模型 ${describeSpawnRoute(only.options)} 也不可用（${only.reason}），已改用主会话的模型${tail}`;
   }
-  return `${head}备选模型 ${fallbackText} 也不可用（${fallbackReason}），已改用主会话的模型${tail}`;
+  const items = fallbackFailures
+    .map((entry) => `${describeSpawnRoute(entry.options)}（${entry.reason}）`)
+    .join('；');
+  return `${head}备选模型 ${items} 也不可用，已改用主会话的模型${tail}`;
 }
 
 /**
@@ -401,8 +447,11 @@ const RESPAWN_NOTE = '上次尝试运行中失败，可能有半成品改动，�
 
 /**
  * Ticket 16: watch one plugin-initiated delegation's terminal result and
- * respawn the specialist ONCE on its fallback route when the child settles
- * with stopReason 'error'.
+ * respawn the specialist on the first chain entry PAST the route it ran on
+ * (spawnArgs.nextRouteIndex) when the child settles with stopReason 'error'
+ * (ticket 05 chain semantics). The respawned child re-arms this watcher one
+ * entry further, so a chain of N entries tolerates at most N runtime
+ * failures per delegation.
  *
  * Seam (verified against the extracted host sources, node_modules/.dsh-host
  * @deepseek-ai/dsh-subagent): `startActivation` returns a `SubagentActivation`
@@ -415,15 +464,13 @@ const RESPAWN_NOTE = '上次尝试运行中失败，可能有半成品改动，�
  * swallows the notice. A `subagent/end` listener is deliberately NOT used:
  * the promise needs no new event wiring and cannot double-fire.
  *
- * The three no-respawn boundaries (ticket 16 acceptance): the fallback slot
- * is unconfigured (`assignmentFallbackOptions` undefined — also covers an
- * 'inherit' primary, whose chain never starts); the fallback route preflight
- * fails at respawn time (`routeFailureReason`, re-run fresh so a
- * since-recovered route can still take the retry; a missing llm service
- * counts as failed, same as the ticket-15 chain); or the respawned child
- * fails again — the respawn spawn gets NO watcher of its own, so at most one
- * respawn happens per delegation. An aborted parent signal (user cancelled
- * the delegation) never resurrects a child either.
+ * The no-respawn boundaries (ticket 16 acceptance): the chain is exhausted
+ * — nothing at or after nextRouteIndex (also covers an
+ * 'inherit' primary, whose chain never starts); every remaining entry's
+ * route preflight fails at respawn time (`routeFailureReason`, re-run fresh
+ * so a since-recovered route can still take the retry; a missing llm
+ * service counts as failed); or the parent signal aborted (user cancelled
+ * the delegation) — never resurrected.
  *
  * The respawn walks the exact same assembly path as a normal delegation:
  * `reserveChild` + `spawnSpecialist`, so the child picks up the role prompt
@@ -441,7 +488,8 @@ const RESPAWN_NOTE = '上次尝试运行中失败，可能有半成品改动，�
  *
  * The respawn reuses the caller's `spawnArgs` delegation-context object (the
  * parent/subagents/signal/specialist/task/cwd clump stated once in `execute`)
- * and overrides only childId, agentOptions and task.
+ * and overrides only childId, agentOptions, task and the chain position
+ * (nextRouteIndex).
  */
 function armRuntimeRespawn({ config, getLlm, logger, started, spawnArgs }) {
   const { delegation, signal, specialist, task } = spawnArgs;
@@ -455,27 +503,45 @@ function armRuntimeRespawn({ config, getLlm, logger, started, spawnArgs }) {
         // Fresh assignment read: a settings change between the spawn and the
         // settle applies here, exactly like the per-call reads of ticket 07.
         const assignment = specialistAssignment(config, specialist.code);
-        const fallbackOptions = assignmentFallbackOptions(assignment);
-        if (fallbackOptions === undefined) return; // boundary: no fallback configured
+        // Rebuild the candidate list fresh: [primary, ...fallback entries].
+        // Index 0 is the primary — a respawn never re-tries it (it already
+        // failed at runtime once), so the walk starts at max(next, 1).
+        const primaryOptions = assignmentAgentOptions(assignment);
+        const candidates = primaryOptions === undefined
+          ? []
+          : [primaryOptions, ...assignmentFallbackChain(assignment)];
         const llm = typeof getLlm === 'function' ? getLlm() : undefined;
-        const fallbackReason = await routeFallbackReason(
-          llm,
-          parentRouteOf(spawnArgs.parent),
-          fallbackOptions,
-          signal,
-        );
-        if (fallbackReason !== null) return; // boundary: fallback route unusable now
-        const respawnId = `slim-${randomUUID()}`;
-        delegation.reserveChild(respawnId, specialist.code, assignment?.externalTools, assignment?.promptAppend);
-        try {
-          await spawnSpecialist({
-            ...spawnArgs,
-            childId: respawnId,
-            agentOptions: fallbackOptions,
-            task: `${task}\n${RESPAWN_NOTE}`,
-          });
-        } finally {
-          delegation.releaseChild(respawnId);
+        const parentOptions = parentRouteOf(spawnArgs.parent);
+        for (
+          let index = Math.max(spawnArgs.nextRouteIndex ?? candidates.length, 1);
+          index < candidates.length;
+          index += 1
+        ) {
+          const reason = await routeFallbackReason(llm, parentOptions, candidates[index], signal);
+          if (reason !== null) continue; // this entry unusable now — try the next
+          const respawnId = `slim-${randomUUID()}`;
+          delegation.reserveChild(respawnId, specialist.code, assignment?.externalTools, assignment?.promptAppend);
+          try {
+            const respawned = await spawnSpecialist({
+              ...spawnArgs,
+              childId: respawnId,
+              agentOptions: candidates[index],
+              task: `${task}\n${RESPAWN_NOTE}`,
+            });
+            // Chain: the respawned child re-arms the same watcher one entry
+            // further, so a second runtime failure continues down the list;
+            // the walk index bounds total respawns per delegation.
+            armRuntimeRespawn({
+              config,
+              getLlm,
+              logger,
+              started: respawned,
+              spawnArgs: { ...spawnArgs, nextRouteIndex: index + 1 },
+            });
+          } finally {
+            delegation.releaseChild(respawnId);
+          }
+          return; // one respawn per arm
         }
       } catch (error) {
         // Degraded but not silent (ticket 18): the parent still got the
@@ -593,16 +659,19 @@ export function createDelegateTool({ config, delegation, liveNow, getLlm, subage
       }
       const specialist = SPECIALISTS[args.agent];
 
-      // Ticket 07/15: read the assignment fresh (per-call, so a settings
+      // Ticket 07/05: read the assignment fresh (per-call, so a settings
       // change applies to the very next delegation) and resolve the spawn
-      // route through the chain 指派模型 → 备选模型 → 跟随主会话: the
-      // primary route preflights exactly as ticket 07; when it is unusable
-      // and a fallback is configured, the fallback route preflights with the
-      // same helper; only when neither route survives does the child follow
-      // the parent's model.
+      // route through the chain 指派模型 → 备选模型₁ → … → 跟随主会话:
+      // every candidate (primary first, then the configured fallback entries
+      // in list order) preflights with the same helper, and the child spawns
+      // on the first route that survives; only when none does does the child
+      // follow the parent's model. The note carries every failed entry's
+      // route and reason.
       const assignment = specialistAssignment(config, args.agent);
       const primaryOptions = assignmentAgentOptions(assignment);
-      const fallbackOptions = assignmentFallbackOptions(assignment);
+      const candidates = primaryOptions === undefined
+        ? []
+        : [primaryOptions, ...assignmentFallbackChain(assignment)];
       let agentOptions = primaryOptions;
       let modelText = describeSpawnRoute(primaryOptions);
       let note = 'Results arrive later as a completion notice from the child.';
@@ -616,7 +685,12 @@ export function createDelegateTool({ config, delegation, liveNow, getLlm, subage
         args.agent === 'observer'
           ? '；且 child 需要读图时可能同样读不了（read_image 需要视觉模型），请考虑直接派给主会话或改派给 vision-capable 的模型。'
           : '';
-      if (primaryOptions !== undefined) {
+      // The chain position the runtime watcher continues from (ticket 05):
+      // one past the route this child actually runs on. A parent-route spawn
+      // (the whole chain failed at preflight time) leaves the default
+      // candidates.length — the watcher has nothing left to continue on.
+      let nextRouteIndex = candidates.length;
+      if (candidates.length > 0) {
         // Pre-spawn route preflights, same source of truth as the built-in
         // subagent tool. Any failure — llm service missing, resolveCallConfig
         // rejecting the provider/model/effort — means 「不可用」 and walks one
@@ -625,43 +699,25 @@ export function createDelegateTool({ config, delegation, liveNow, getLlm, subage
         // model that fails only at runtime reaches the parent as the host's
         // settlement notice with stopReason 'error' — dsh-subagent
         // manager.ts:1104-1141 — and the armRuntimeRespawn watcher armed
-        // below adds one fallback respawn on top; the notice itself is never
+        // below continues the chain on top; the notice itself is never
         // intercepted.)
         const parentOptions = parentRouteOf(exec.agent);
         const llm = typeof getLlm === 'function' ? getLlm() : undefined;
-        const primaryReason = await routeFallbackReason(llm, parentOptions, primaryOptions, exec.signal);
-        if (primaryReason !== null) {
-          const primaryText = describeSpawnRoute(primaryOptions);
-          if (fallbackOptions !== undefined && llm !== undefined) {
-            const fallbackText = describeSpawnRoute(fallbackOptions);
-            const fallbackReason = await routeFallbackReason(llm, parentOptions, fallbackOptions, exec.signal);
-            if (fallbackReason === null) {
-              // Tier 2: spawn on the configured fallback route.
-              agentOptions = fallbackOptions;
-              modelText = fallbackText;
-              note = buildFallbackNote({ primaryText, primaryReason, fallbackText, visionCaveat });
-            } else {
-              // Tier 3 with a fallback slot: configured but also unusable —
-              // follow the parent's model and carry the full chain reason.
-              agentOptions = undefined;
-              modelText = '跟随主会话';
-              note = buildFallbackNote({ primaryText, primaryReason, fallbackText, fallbackReason, visionCaveat });
-            }
-          } else {
-            // Tier 3 without a fallback slot (or with no llm service left to
-            // preflight it): follow the parent's model, primary reason only.
-            agentOptions = undefined;
-            modelText = '跟随主会话';
-            note = buildFallbackNote({ primaryText, primaryReason, visionCaveat });
-          }
+        const resolved = await resolveSpawnRoute({ llm, parentOptions, candidates, signal: exec.signal });
+        agentOptions = resolved.agentOptions;
+        modelText = describeSpawnRoute(agentOptions);
+        if (resolved.failures.length > 0) {
+          note = buildFallbackNote({ ...resolved, visionCaveat });
         }
+        nextRouteIndex = resolved.usedIndex === -1 ? candidates.length : resolved.usedIndex + 1;
       }
 
       const childId = `slim-${randomUUID()}`;
       delegation.reserveChild(childId, specialist.code, assignment?.externalTools, assignment?.promptAppend);
       // The shared spawn context (ticket 18): one object feeds both the
       // original spawn and the ticket-16 respawn watcher, so the parent/
-      // subagents/signal/specialist/task/cwd clump is stated once.
+      // subagents/signal/specialist/task/cwd clump is stated once, plus the
+      // chain position (ticket 05) the watcher continues from.
       const spawnArgs = {
         delegation,
         parent: exec.agent,
@@ -670,13 +726,14 @@ export function createDelegateTool({ config, delegation, liveNow, getLlm, subage
         specialist,
         task: args.task,
         cwd: args.cwd,
+        nextRouteIndex,
       };
       try {
         const started = await spawnSpecialist({ ...spawnArgs, childId, agentOptions });
-        // Ticket 16: arm the one-shot runtime-respawn watcher. The receipt
-        // below still returns immediately; the watcher fires only if the
-        // child later settles with stopReason 'error', and never on the
-        // respawned child itself.
+        // Ticket 16: arm the runtime-respawn watcher. The receipt below
+        // still returns immediately; the watcher fires only if the child
+        // later settles with stopReason 'error', continuing the chain past
+        // the route this child ran on.
         armRuntimeRespawn({ config, getLlm, logger, started, spawnArgs });
         return {
           agent: specialist.code,
