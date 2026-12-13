@@ -4,18 +4,12 @@
 
 **Blocked by:** 01, 02（文案定稿后再写 README，避免两次改）
 
-**Status:** ready-for-agent
+**Status:** done (implemented by lead in worktree feat-opencode-slim-review-report, 2026-12-14；commit 25993da；npm run check 410/410 green)
 
-- [ ] `README.md`「已知限制」补条目（每条一两句，写「为什么没有/对应面是什么」）：
-  - 每专家 temperature / options 等生成参数：需宿主 AgentOptions 面支持，当前面只有 {provider, model, reasoningEffort?}，未支持不假装支持。
-  - 运行时 hooks（tool-loop-guard、phase-reminder、cache-monitor 等上游 11 个 hook）：DSH 插件面无对应事件通道。
-  - /killall 全局中止委派：无宿主面；停用委派走设置总开关。
-  - council 聚合版（插件合成议员代理并聚合意见）：依赖宿主子代理消息面，未提供前为零机制配方（见委派说明的共识评审行）。
-  - TUI sidebar / companion / ACP 外部代理：不适用（ACP 在 DSH 侧的对应面是 MCP 外部工具，已由外部工具 picker 覆盖）。
-  - /preset 等命令族：配置由设置页承担，不设同名命令。
-- [ ] `README.en.md` 同节同步（标题结构与条目一一对应，repo-hygiene 双语结构测试保持绿）。
-- [ ] 不引用 `.scratch/` 内文件作为 README 链接目标。
-- [ ] `npm run check` 全绿。
+- [x] `README.md`「已知限制」补六条（每条一两句，写「为什么没有/对应面是什么」）：AgentOptions 生成参数、运行期 hooks、/killall、council 聚合版、TUI sidebar / companion / ACP 外部代理、/preset 命令族。
+- [x] `README.en.md` 同节同步（标题结构一致、条目一一对应，repo-hygiene 双语结构测试保持绿）。
+- [x] 不引用 `.scratch/` 内文件作为 README 链接目标（六条均为纯文字，无链接）。
+- [x] `npm run check` 全绿（410/410）。
 
 ## Comments
 

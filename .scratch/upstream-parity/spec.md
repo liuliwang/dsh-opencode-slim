@@ -1,6 +1,6 @@
 # Spec：upstream-parity —— dsh-opencode-slim 的上游对齐优化（六项）
 
-**Status:** ready-for-agent
+**Status:** done (六票全部落地 by lead in worktree feat-opencode-slim-review-report, 2026-12-13 → 2026-12-14)
 **Date:** 2026-12-13
 **Source:** 评审报告 `.scratch/dsh-opencode-slim/review-vs-upstream-orchestration.md`（vs `alvinunreal/oh-my-opencode-slim` @3cdd726）+ 用户访谈确认（2026-12-13，六项全选落地）
 **Scope decision:** 主干 spec（`.scratch/dsh-opencode-slim/spec.md`）Out of Scope 中「council/议员」「温度」等行由本 spec 显式推翻的部分仅限本 spec 圈定的六项；其余 Out of Scope 不变。
@@ -34,6 +34,13 @@
 
 ## Acceptance（整体）
 
-- 六张票全部 done；`npm run check` 全绿；双语 README 标题结构一致（repo-hygiene 门禁）。
-- 路由段新增文本后 ≤ ~420 token（实测 1920 chars；原目标 ~300 在六项全量落地后收紧不现实，访谈确认接受）。
-- 旧配置（无 `promptAppend`、单槽 `fallbackModel`）读取即归一化为新形状，存储不丢字段。
+- [x] 六张票全部 done（01 af611f6 · 02 随 01 · 03 随 01 系列 · 05 b4b6605 + 728169b · 04 62f1898 · 06 25993da）；`npm run check` 全绿（最终 410/410）。
+- [x] 双语 README 标题结构一致（repo-hygiene 双语结构测试绿）。
+- [x] 路由段新增文本后 ≤ ~420 token（实测 1920 chars；原目标 ~300 在六项全量落地后收紧不现实，访谈确认接受）。
+- [x] 旧配置（无 `promptAppend`、单槽 `fallbackModel`）读取即归一化为新形状，存储不丢字段（config.test.js 迁移测试）。
+
+## As-built 备注
+
+- 票 05 实现偏差：重派链位由 `spawnArgs.nextRouteIndex` 携带而非进 `pendingChildren`；parent 路由 spawn 设为耗尽态，运行期不再续派（比原「至多一次」更严）。
+- 票 04 as-built：指引行逐坏项各一条；en 分隔符收进词典 `doctorJoin`；空闲态结果区为空的 role="status" live region（既有 status-region 计数断言 +1）。
+- 票 03 as-built：caption 用「补充说明」；显式保存按钮（受控 textarea 的合成 input 事件在本测试 harness 不触发 React onChange）。

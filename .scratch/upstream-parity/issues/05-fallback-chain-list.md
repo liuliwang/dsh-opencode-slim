@@ -4,7 +4,7 @@
 
 **Blocked by:** None（建议在票 03 合入后开工；两票都动 AssignmentSchema）
 
-**Status:** ready-for-human
+**Status:** done (implemented by lead in worktree feat-opencode-slim-review-report, 2026-12-14；commits b4b6605 + 728169b；npm run check 400/400 green)
 
 - [x] `config.js`：指派增 `fallbacks: []`（MAX_FALLBACKS=3）；`normalizeAssignment` 迁移规则——`fallbacks` 缺失/非法且 `fallbackModel` 为具体指派 → 迁为 `[{provider, model, effort: fallbackEffort}]`；`fallbackModel === 'inherit'` → `[]`；条目逐项修复（provider/model 须非空 string、effort 修复规则同 normalizeAssignment、超 3 条截断）；`defaultAssignment` 增 `fallbacks: []`；`applyAction` 增 `addFallback`（≤3 时追加 `{provider:'', model:'', effort:'default'}`）、`removeFallback`（index）、`selectFallbackModel(index, …)` / `selectFallbackEffort(index, …)`（原单槽动作改造为带 index；index 越界拒绝）；旧 `fallbackModel`/`fallbackEffort` 字段不再由动作写入（历史值留给迁移逻辑）。`client.js` 镜像逐字同步。（af611f6 → b4b6605；parity + config 纯层测试锁步）
 - [x] `index.js` `AssignmentSchema`：`fallbacks: z.array(z.object({provider: z.string(), model: z.string(), effort: z.string().default('default')})).max(3).default([])`；旧单槽字段从 schema 移除（宿主半 normalizeConfig 兜住历史值迁移，host-half.test.js 同步）。
@@ -21,3 +21,4 @@
 - retryDelayMs（上游 500ms）不移植：DSH 侧重派由错误终局事件驱动，无轮询场景。
 - 2026-12-14（lead）：实现偏差一条——`routeIndex` 未进 `pendingChildren`，改由 `spawnArgs.nextRouteIndex` 携带（`execute` 写入「所跑路由 +1」，watcher 从该位起沿 fresh 重建的候选表续走；`pendingChildren` 的消费者 `agent/created` 不需要链位，保持原形状）。parent 路由 spawn（spawn 时链已全败）设为耗尽态 `candidates.length`，运行期不再续派——比原「至多一次」更严，符合「沿未用过的条目续派」的字面语义。
 - 2026-12-14（lead）：纯层 + UI 已随 b4b6605 落地；delegation.js 链式预检/续派 + 新增四测与单条链改名后 400/400 绿（`npm test`）。待 `npm run check` 门禁后提交。
+- 2026-12-14（lead）：提交完成——纯层/UI 为 b4b6605，delegation.js 链式预检/续派与 ADR 0008 为 728169b；`npm run check` 400/400。测试教训留档：parity.test.js 对 vm-realm 产物用 assert.deepEqual 会因跨 realm 原型而失败（打印相同仍 strict 失败），一律用套件的 `same()`（JSON 序列化比较）。
