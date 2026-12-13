@@ -14,5 +14,8 @@ npm-debug.log*
 .scratch/dsh-opencode-slim/tmp-debug/
 .scratch/dsh-opencode-slim/ui-mock/
 .scratch/dsh-opencode-slim/host-diag.log
+
+# ACL 排障产物（SDDL 备份与诊断 jsonl）——同上，本地留存不进历史
+.scratch/acl-recovery/
 *.baiduyun.uploading.cfg
 

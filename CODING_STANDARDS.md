@@ -21,6 +21,15 @@ Review 时必读。规则按可判定性分两类：机械规则已由测试固�
 - fake host 的对齐纪律：`test/helpers/plugin-ctx.js` 只提供声明过的服务；给 fake 增加任何未声明服务都是倒退。
 - 原理与实证：R7 / R7b（`docs/research/dsh-buildfree-plugin.md`），实机探针 2026-12-10。
 
+### 3. 注入宿主服务的链式属性读必须守卫
+
+DSH 0.3.0 起 cordis 把对注入宿主服务的链式属性读（如 `ctx.remote.models`）按点分服务路径解析，未声明的路径直接抛 `cannot get property … without inject` 并让整个 client entry 失活；0.2.2 上同写法静默返回 undefined。
+
+- 对宿主服务的探测读必须整段 try/catch，失败路径降级为 null，绝不让异常逃出 apply。
+- 宿主新 face 的特性检测走运行时 fork `ctx.inject(['…'], cb)`（官方客户端包同款模式），静态 inject 列表保持旧宿主可装载——静态放宽等于让旧宿主赌一个未知注入条目。
+- 每条守卫 + fork 必须带双宿主回归测试（0.2.2 直载面 + 0.3.0 抛错面），样例 `test/client-interface.test.js` 的 0.3.0 models face 区块。
+- 依据与实证：ADR-0006；2026-12-13 实机（插件页 banner `cannot get property "remote.models" without inject`）。
+
 ## 机械规则
 
 - `npm test` 全绿（零依赖 node:test，一条命令跑完）；`npm run check` = 语法扫描 + 全量测试，是本地一键门禁。

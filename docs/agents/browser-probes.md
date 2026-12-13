@@ -23,6 +23,12 @@ Interpretation:
 
 - `$mount rejected` in EVENTS → wire-declaration regression; run
   `npm test` (test/external-tools-wire.test.js) to confirm.
+- settings-page red banner 本页面的插件未能完成同步 / console
+  `web boot: warning: 1 entry did not activate` → a client entry threw during
+  activate; the banner text names the fault verbatim (e.g.
+  `cannot get property "…" without inject`). Reproduce in
+  `npm test` (test/client-interface.test.js); see CODING_STANDARDS.md rule 3
+  and docs/adr/0006 for the injected-service read semantics.
 - no `opencode-slim` in BOOT → the composed client bundle did not load; check
   the plugin entry in the boot graph, not the client code.
 - section mounts but three rows say 未连接 → face RPC path; see tickets 13-C/D/E.

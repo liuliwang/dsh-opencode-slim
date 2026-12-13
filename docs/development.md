@@ -16,6 +16,13 @@ npm run check    # 提交门禁：全部 .js 语法检查 + 全量测试
 - 重出示意稿：`node scripts/render-design-shots.mjs [名字前缀…]` 把 `design/*/*.html` 渲染成 `design/*/img/*.png`。脚本自动做两件事——把 `<c-…>` 槽位替换为 `components/<名>.html` 片段（裸开 HTML 槽位是空的：该元素由设计工作台注入），按 `dsh-design` meta 的 `WxH` 定截图尺寸；无头浏览器取 Edge/Chrome 常见安装位，可用 `DSH_RENDER_BROWSER` 覆盖。
 - 测试数量不要写死进文档（会漂移），以 `npm test` 的输出为准。
 
+## 桌面联调链路
+
+- 部署形态：`profiles/desktop/package.json` 以 `"link:<repo>"` 钉住本仓库，profile 的 node_modules 是指向工作区的 Junction——工作区就是插件的运行源，不经 app.asar（asar 只用于**读**宿主源码，见 `scripts/asar-extract.mjs`）。
+- 客户端半改动（client.js、locale、cordis.patch.yml 的 client 段）：桌面 forwarder 对 `/plugins/` 响应 no-store，GUI `Ctrl+R` 刷新即生效。
+- 宿主半改动（index.js、typert.js、package.json）：模块随 App 主进程装载，需重启 App 才生效。
+- 改完的人工 smoke：`node scripts/boot-check.cjs <gui-port>`（见 [browser-probes.md](agents/browser-probes.md)）+ 打开模型下拉确认目录加载。
+
 ## 测试分层地图
 
 19 个测试文件（`test/*.test.js`）+ `test/helpers/`（fake-require、plugin-ctx 的 inject-guard fake、dom、host-module-hook）：
@@ -38,4 +45,5 @@ npm run check    # 提交门禁：全部 .js 语法检查 + 全量测试
 - **`__test` 约定。** 客户端工厂可在 `__test` 上暴露纯的、与宿主无关的部件供测试取用；loader 忽略未知键。保持 `__test` 无宿主耦合副作用。
 - **Top-level purity。** 求值 `client.js` 时 harness 会扣住 `document`；一切副作用都必须在物化时的工厂内运行（`<style data-plugin="dsh-opencode-slim">` 标签的注入与清除也在此时发生）。
 - **Client language。** `client.js` 是手写 classic-script JavaScript（无打包器、无 import/export、无 JSX）。宿主 React 种子：`react`、`react/jsx-runtime`。
+- **vm realm 数组比较。** 在 client.js 的 vm 上下文内捕获的数组，先 `Array.from(...)` 再交给 `assert.deepStrictEqual`——跨 realm 的 Array 原型不同，直接比较恒判不等。
 - **zod 的两副面孔。** 宿主半 `typert.js` 以 ESM 直接 `import zod`（package.json 声明 `zod ^4.6.6`）；客户端半把 zod 当宿主共享模块懒解析，缺失时惰性降级——codec 工厂不构建，页面只校验「create 是函数」且从不调用。
