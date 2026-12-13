@@ -31,7 +31,14 @@ Interpretation:
   and docs/adr/0006 for the injected-service read semantics.
 - no `opencode-slim` in BOOT → the composed client bundle did not load; check
   the plugin entry in the boot graph, not the client code.
-- section mounts but three rows say 未连接 → face RPC path; see tickets 13-C/D/E.
+- card or rows say 未连接（连接异常）→ two known causes. Client strikes
+  (mount/rpc three-strikes, tickets 13-C/D/E) leave traces in EVENTS/console.
+  A clean mount with a dead card points at a HOST-HALF service throw instead —
+  e.g. issue 24: a raw host-API call (`tools.definitions()`) TypeError'd
+  through the face, and the card renders any rpc failure the same way. For
+  that branch: grep the production sources for raw host-API calls
+  (test/repo-hygiene.test.js pins the dual-host adapters) and read the host
+  version's upgrade guide inside the asar (docs/development.md 桌面联调链路).
 
 ## Host-side source
 
