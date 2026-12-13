@@ -50,6 +50,9 @@ export function defaultAssignment() {
     fallbackModel: 'inherit',
     fallbackEffort: 'default',
     externalTools: 'all',
+    // Ticket 03 (upstream-parity): extra instructions appended after the
+    // factory prompt; '' keeps the prompt untouched.
+    promptAppend: '',
   };
 }
 
@@ -77,6 +80,9 @@ export function normalizeAssignment(value) {
   const tools = out.externalTools;
   const validList = Array.isArray(tools) && tools.every((item) => typeof item === 'string');
   out.externalTools = tools === 'all' || validList ? (tools === 'all' ? 'all' : tools.slice()) : 'all';
+  // Ticket 03 (upstream-parity): a non-string promptAppend repairs to '';
+  // a stored string is kept verbatim (no silent trimming at rest).
+  out.promptAppend = typeof out.promptAppend === 'string' ? out.promptAppend : '';
   return out;
 }
 
@@ -348,6 +354,11 @@ export function applyAction(config, action) {
     // UI shows, but stored settings stay snapshot-independent so explicit
     // lists survive services coming and going (spec B: plain stored values).
     return withSpecialistField(next, action.agent, 'externalTools', value === 'all' ? 'all' : value.slice());
+  }
+  if (action.type === 'setPromptAppend') {
+    if (!AGENT_IDS.includes(action.agent)) return null;
+    if (typeof action.value !== 'string') return null;
+    return withSpecialistField(next, action.agent, 'promptAppend', action.value);
   }
   if (action.type === 'setExternalPolicy') {
     // Service-level read-only confirmation. 'read-only' unlocks a service whose

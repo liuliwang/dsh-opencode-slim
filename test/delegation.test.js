@@ -416,6 +416,83 @@ test('agent/created: a plugin-spawned child gets exactly the specialist role sec
   assert.ok(!section.text.includes('${'));
 });
 
+// ── ticket 03 (upstream-parity): per-specialist extra instructions ──────────
+
+test('ticket 03: promptAppend appends verbatim after the role prompt, trimmed once', () => {
+  const base = buildSpecialistPrompt('designer');
+  const { ctx } = makePluginCtx();
+  const delegation = wireDelegation(ctx, configStub());
+  delegation.reserveChild('slim-abc', 'designer', 'all', '  Read the ADRs first.\nSecond line  ');
+  const agent = makeAgent({ id: 'slim-abc', parentless: false });
+  ctx.emit('agent/created', { agent });
+  assert.equal(agent.attached.sections.length, 1);
+  const text = agent.attached.sections[0].text;
+  assert.equal(
+    text,
+    `${base}\n\nRead the ADRs first.\nSecond line`,
+    'stored prose is trimmed once at attach time and otherwise appended verbatim',
+  );
+  assert.equal(text.startsWith(base), true, 'the factory role prompt is never replaced');
+});
+
+test('ticket 03: a blank or missing promptAppend leaves the section byte-identical to the base prompt', () => {
+  const base = buildSpecialistPrompt('fixer');
+  for (const append of [undefined, '', '   \n\t ']) {
+    const { ctx } = makePluginCtx();
+    const delegation = wireDelegation(ctx, configStub());
+    delegation.reserveChild('slim-abc', 'fixer', 'all', append);
+    const agent = makeAgent({ id: 'slim-abc', parentless: false });
+    ctx.emit('agent/created', { agent });
+    const text = agent.attached.sections[0]?.text;
+    assert.equal(text, base, `append ${JSON.stringify(append)} adds nothing (no trailing separator)`);
+  }
+});
+
+/** stubDelegation that records every reserveChild call's full signature. */
+function recordingDelegation() {
+  const pending = new Map();
+  const names = new Map();
+  const reservations = [];
+  return {
+    pending,
+    reservations,
+    reserveChild: (id, code, externalTools, promptAppend) => {
+      reservations.push({ id, code, externalTools, promptAppend });
+      pending.set(id, { code, externalTools, promptAppend });
+    },
+    releaseChild: (id) => pending.delete(id),
+    takenNames: (parentId) => names.get(parentId),
+    rememberName: (parentId, name) => {
+      let set = names.get(parentId);
+      if (set === undefined) names.set(parentId, (set = new Set()));
+      set.add(name);
+    },
+  };
+}
+
+test('ticket 03: reservations carry the prose, and the respawn reads the fresh assignment', async () => {
+  const { agent, specs, results, registry } = makeParent();
+  const llm = makeLlm();
+  const { config, specialists } = assignmentStub();
+  specialists.explorer = {
+    ...assignFb({ provider: 'pi-ai', model: 'main-m' }, 'high', { provider: 'acme', model: 'fb-m' }, 'mid'),
+    promptAppend: 'First prose',
+  };
+  const delegation = recordingDelegation();
+  const tool = createDelegateTool({ config, delegation, liveNow: () => true, getLlm: () => llm, subagents: registry });
+  await tool.execute({ agent: 'explorer', task: 't' }, { agent });
+  assert.equal(specs.length, 1);
+  assert.deepEqual(delegation.reservations[0], { id: specs[0].childId, code: 'explorer', externalTools: 'all', promptAppend: 'First prose' });
+
+  // The user edits the prose while the child is running; a runtime failure
+  // then respawns — the respawn reservation must carry the fresh prose.
+  specialists.explorer.promptAppend = 'Second prose';
+  results[0].resolve({ stopReason: 'error' });
+  await waitFor(() => specs.length === 2, 'the respawn spawn');
+  assert.equal(delegation.reservations[1].promptAppend, 'Second prose');
+  assert.equal(delegation.pending.size, 0, 'no reservation leaks');
+});
+
 test('agent/created: the pending child id is consumed after matching', () => {
   const { ctx } = makePluginCtx();
   const delegation = wireDelegation(ctx, configStub());

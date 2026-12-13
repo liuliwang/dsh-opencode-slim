@@ -50,6 +50,9 @@ const AssignmentSchema = z.object({
     .default('inherit'),
   fallbackEffort: z.string().default('default'),
   externalTools: z.union([z.const('all'), z.array(z.string())]).default('all'),
+  // Ticket 03 (upstream-parity): extra instructions appended after the
+  // specialist's factory prompt. Stored verbatim; '' keeps the prompt.
+  promptAppend: z.string().default(''),
 });
 
 const SchemeSchema = z.object({

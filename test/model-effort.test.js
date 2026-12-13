@@ -90,6 +90,7 @@ test('selectEffort writes effort; the lock rejects it while the model is inherit
     fallbackModel: 'inherit',
     fallbackEffort: 'default',
     externalTools: 'all',
+    promptAppend: '',
   });
 });
 

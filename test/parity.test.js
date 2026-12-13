@@ -293,6 +293,7 @@ test('both copies repair the same corrupted assignment during a toggle', () => {
     fallbackModel: 'inherit',
     fallbackEffort: 'default',
     externalTools: 'all',
+    promptAppend: '',
   });
 });
 
@@ -506,6 +507,7 @@ test('selectEffort is rejected while the model follows the main session, in both
       fallbackModel: 'inherit',
       fallbackEffort: 'default',
       externalTools: 'all',
+      promptAppend: '',
     });
     // selectModel replaces the whole pair; a later pick of another model keeps
     // the effort untouched (spec B: the two fields are independent).
@@ -556,6 +558,7 @@ test('selectFallbackModel/selectFallbackEffort agree in both halves and respect 
       fallbackModel: { provider: 'anthropic', model: 'claude' },
       fallbackEffort: 'max',
       externalTools: 'all',
+      promptAppend: '',
     }, tag);
     // Second stage on a fresh seed: the group unlocked, but with the fallback
     // model itself still on 跟随主会话 the effort half stays locked.

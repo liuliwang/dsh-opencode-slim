@@ -145,12 +145,18 @@ export async function hover(element) {
 
 // React's value tracking dedupes plain `.value = x` writes on controlled and
 // newly mounted inputs; going through the native prototype setter plus a
-// bubbling `input` event matches what a real keystroke produces.
-const nativeInputValueSetter = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, 'value').set;
+// bubbling `input` event matches what a real keystroke produces. The setter
+// is picked from the element's own prototype so textareas work the same way.
+function nativeValueSetterFor(element) {
+  const proto = element instanceof win.HTMLTextAreaElement
+    ? win.HTMLTextAreaElement.prototype
+    : win.HTMLInputElement.prototype;
+  return Object.getOwnPropertyDescriptor(proto, 'value').set;
+}
 
 export async function type(element, text) {
   await act(async () => {
-    nativeInputValueSetter.call(element, text);
+    nativeValueSetterFor(element).call(element, text);
     element.dispatchEvent(new win.Event('input', { bubbles: true }));
   });
 }

@@ -9,10 +9,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { jsx } from 'react/jsx-runtime';
+import { useState } from 'react';
 
 import { loadClientHalf, materialize } from './helpers/client-module.js';
 import { fakeRequire } from './helpers/fake-require.js';
-import { dom, mount, getByRole, getAllByRole, click, press, mouseDown } from './helpers/dom.js';
+import { dom, mount, getByRole, getAllByRole, click, press, mouseDown, type } from './helpers/dom.js';
 
 const clientHalf = loadClientHalf();
 clientHalf.exposePageGlobals({ window: dom.window, document: dom.document });
@@ -150,6 +151,7 @@ async function mountSection(page, dict) {
     selectEffort: (agent, effort) => calls.push(['selectEffort', agent, effort]),
     selectFallbackModel: (agent, model) => calls.push(['selectFallbackModel', agent, model]),
     selectFallbackEffort: (agent, effort) => calls.push(['selectFallbackEffort', agent, effort]),
+    setPromptAppend: (agent, value) => calls.push(['setPromptAppend', agent, value]),
   };
   const view = await mount(
     jsx(T.DelegationSection, { t: makeT(dict), usePage: () => page, actions: recording }),
@@ -165,7 +167,7 @@ test('the fallback columns sit between effort and tools; fresh rows lock both to
   // sub row = 备选模型 | 备选强度.
   const card = fallbackModelTrigger(view, 'explorer').closest('[class*="-card"]');
   const captions = [...card.querySelectorAll('[class*="cellcaption"]')].map((el) => el.textContent);
-  assert.deepEqual(captions, ['模型', '推理强度', '外部工具', '备选模型', '备选强度']);
+  assert.deepEqual(captions, ['模型', '推理强度', '外部工具', '备选模型', '备选强度', '补充说明']);
 
   const modelCell = fallbackModelTrigger(view, 'explorer');
   const effortCell = fallbackEffortTrigger(view, 'explorer');
@@ -551,4 +553,108 @@ test('createScheme copies the fallback slot through the form', async () => {
   const oracle = gamma.specialists.oracle;
   same(oracle.fallbackModel, { provider: 'anthropic', model: 'claude' });
   assert.equal(oracle.fallbackEffort, 'max');
+});
+
+// ── ticket 03 (upstream-parity): the extra-instructions editor ──────────────
+// One textarea + explicit save button per agent card; the draft is stored
+// verbatim (no client-side trim), the saved write folds back through the same
+// version-fenced form as every other control.
+
+/** The prompt editor inside one agent card (the only textarea there). */
+function promptEditor(view, agent, dict = zhDict) {
+  const card = fallbackModelTrigger(view, agent, dict).closest('[class*="-card"]');
+  const labels = [dict.promptAppendSave, dict.promptAppendSaved];
+  return {
+    area: card.querySelector('textarea'),
+    save: [...card.querySelectorAll('button')].find((el) => labels.includes(el.textContent.trim())),
+  };
+}
+
+/** mountSection with a live page: the wrapper component holds the page in
+ * real state, so the returned setPage swaps in a fresh snapshot through an
+ * actual re-render — a recorded write folds back into the next render exactly
+ * like the real version-fenced form does. */
+async function mountLive(initialPage, dict, extraActions = {}) {
+  const calls = [];
+  const live = {};
+  const recording = {
+    toggleMaster: (value) => calls.push(['toggleMaster', value]),
+    toggleSpecialist: (agent, value) => calls.push(['toggleSpecialist', agent, value]),
+    selectScheme: (id) => calls.push(['selectScheme', id]),
+    createScheme: (name) => calls.push(['createScheme', name]),
+    renameScheme: (id, name) => calls.push(['renameScheme', id, name]),
+    deleteScheme: (id) => calls.push(['deleteScheme', id]),
+    selectModel: (agent, model) => calls.push(['selectModel', agent, model]),
+    selectEffort: (agent, effort) => calls.push(['selectEffort', agent, effort]),
+    selectFallbackModel: (agent, model) => calls.push(['selectFallbackModel', agent, model]),
+    selectFallbackEffort: (agent, effort) => calls.push(['selectFallbackEffort', agent, effort]),
+    setPromptAppend: (agent, value) => calls.push(['setPromptAppend', agent, value]),
+    ...extraActions,
+  };
+  function LiveSection({ initial }) {
+    const state = useState(initial);
+    live.setCurrent = state[1];
+    return jsx(T.DelegationSection, { t: makeT(dict), usePage: () => state[0], actions: recording });
+  }
+  const view = await mount(jsx(LiveSection, { initial: initialPage }));
+  return { view, calls, setPage: (next) => live.setCurrent(next) };
+}
+
+test('ticket 03: the editor renders stored prose; a save posts the draft verbatim', async () => {
+  let config = configWith('oracle', { model: { provider: 'openai', model: 'gpt-6' } });
+  config = T.applyAction(config, { type: 'setPromptAppend', agent: 'oracle', value: 'Read the ADRs first.' });
+  const { view, calls } = await mountSection(pageOf(config, zhDict, readyCatalog()), zhDict);
+  const { area, save } = promptEditor(view, 'oracle');
+  assert.equal(area.value, 'Read the ADRs first.', 'the stored prose renders as the draft');
+  assert.equal(save.disabled, true, 'a clean draft has nothing to save');
+
+  await type(area, '  Second prose  ');
+  assert.equal(save.disabled, false, 'an edited draft enables the save');
+  await click(save);
+  assert.deepEqual(calls.find((entry) => entry[0] === 'setPromptAppend'),
+    ['setPromptAppend', 'oracle', '  Second prose  '], 'the draft is stored verbatim, no trim');
+  await view.unmount();
+});
+
+test('ticket 03: the saved write folds back — the save disables and shows 已保存', async () => {
+  // The editor is uncontrolled (onInput + defaultValue, the scheme-dialog
+  // pattern): the seeded prose additionally proves the key remount shows the
+  // stored value, and the fold-back below proves a write re-seeds the editor.
+  let config = configWith('explorer', { model: { provider: 'openai', model: 'gpt-6' } });
+  config = T.applyAction(config, { type: 'setPromptAppend', agent: 'explorer', value: 'Seed prose.' });
+  const { view, calls, setPage } = await mountLive(pageOf(config, zhDict, readyCatalog()), zhDict, {
+    setPromptAppend: (agent, value) => {
+      calls.push(['setPromptAppend', agent, value]);
+      config = T.applyAction(config, { type: 'setPromptAppend', agent, value });
+      setPage(pageOf(config, zhDict, readyCatalog()));
+    },
+  });
+  const before = promptEditor(view, 'explorer');
+  await type(before.area, 'Fold back');
+  assert.equal(before.save.disabled, false, 'the edited draft enables the save');
+  await click(before.save);
+  // The write folded back through the live page: the draft now equals the
+  // stored value, the save is disabled, and the label reads 已保存 (the
+  // simulated realm has timers, but the test finishes before the 2s reset).
+  const after = promptEditor(view, 'explorer');
+  assert.deepEqual(calls.find((entry) => entry[0] === 'setPromptAppend'), ['setPromptAppend', 'explorer', 'Fold back']);
+  assert.equal(after.area.value, 'Fold back');
+  assert.equal(after.save.disabled, true, 'the folded-back draft is clean again');
+  assert.equal(after.save.textContent.trim(), zhDict.promptAppendSaved);
+  await view.unmount();
+});
+
+test('ticket 03: a disabled agent greys the editor out', async () => {
+  const config = configWith('observer', { enabled: false, model: { provider: 'openai', model: 'gpt-6' } });
+  const { view } = await mountSection(pageOf(config, zhDict, readyCatalog()), zhDict);
+  const { area } = promptEditor(view, 'observer');
+  assert.equal(area.disabled, true, 'no editing on a disabled agent');
+  await view.unmount();
+});
+
+test('ticket 03: the editor carries the en copy too', async () => {
+  const { view } = await mountSection(pageOf(T.defaultConfig(), enDict, readyCatalog()), enDict);
+  const { area } = promptEditor(view, 'explorer', enDict);
+  assert.equal(area.getAttribute('placeholder'), enDict.promptAppendPlaceholder);
+  await view.unmount();
 });

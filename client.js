@@ -176,6 +176,12 @@
       '.' + CSS_PREFIX + '-asub{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;margin-top:10px;margin-left:2px;padding-left:14px;border-left:1px solid var(--dsw-alias-border-l3)}',
       '.' + CSS_PREFIX + '-agrid .' + CSS_PREFIX + '-cell,.' + CSS_PREFIX + '-asub .' + CSS_PREFIX + '-cell{min-width:0;max-width:none}',
       '.' + CSS_PREFIX + '-muted .' + CSS_PREFIX + '-agrid,.' + CSS_PREFIX + '-muted .' + CSS_PREFIX + '-asub{opacity:.4}',
+      // Ticket 03 (upstream-parity): the extra-instructions editor rides the
+      // same indent rule as the fallback sub row.
+      '.' + CSS_PREFIX + '-aprompt{margin-top:10px;margin-left:2px;padding-left:14px;border-left:1px solid var(--dsw-alias-border-l3)}',
+      '.' + CSS_PREFIX + '-apromptfield{display:block;width:100%;margin-top:6px;min-height:56px;resize:vertical}',
+      '.' + CSS_PREFIX + '-apromptacts{display:flex;justify-content:flex-end;gap:8px;margin-top:6px}',
+      '.' + CSS_PREFIX + '-muted .' + CSS_PREFIX + '-aprompt{opacity:.4}',
     ].join('\n');
   }
 
@@ -226,6 +232,9 @@
       fallbackModel: 'inherit',
       fallbackEffort: 'default',
       externalTools: 'all',
+      // Ticket 03 (upstream-parity): extra instructions appended after the
+      // factory prompt; '' keeps the prompt untouched.
+      promptAppend: '',
     };
   }
 
@@ -257,6 +266,9 @@
     var tools = out.externalTools;
     var validList = Array.isArray(tools) && tools.every(function (item) { return typeof item === 'string'; });
     out.externalTools = tools === 'all' || validList ? (tools === 'all' ? 'all' : tools.slice()) : 'all';
+    // Ticket 03 (upstream-parity): a non-string promptAppend repairs to '';
+    // a stored string is kept verbatim (no silent trimming at rest).
+    out.promptAppend = typeof out.promptAppend === 'string' ? out.promptAppend : '';
     return out;
   }
 
@@ -538,6 +550,11 @@
       // UI shows, but stored settings stay snapshot-independent so explicit
       // lists survive services coming and going (spec B: plain stored values).
       return withSpecialistField(next, action.agent, 'externalTools', toolsValue === 'all' ? 'all' : toolsValue.slice());
+    }
+    if (action.type === 'setPromptAppend') {
+      if (AGENT_IDS.indexOf(action.agent) === -1) return null;
+      if (typeof action.value !== 'string') return null;
+      return withSpecialistField(next, action.agent, 'promptAppend', action.value);
     }
     if (action.type === 'setExternalPolicy') {
       // Service-level read-only confirmation (mirror of config.js): unlocks a
@@ -1154,6 +1171,12 @@
     effortColumn: '推理强度',
     fallbackModelColumn: '备选模型',
     fallbackEffortColumn: '备选强度',
+    // Ticket 03 (upstream-parity): the per-specialist extra-instructions
+    // editor (promptAppend).
+    promptAppendLabel: '补充说明',
+    promptAppendPlaceholder: '可选。追加给这名专家的额外指示，原样附加在其角色提示之后。',
+    promptAppendSave: '保存说明',
+    promptAppendSaved: '已保存',
     toolsColumn: '外部工具',
     followMain: '跟随主会话',
     follow: '跟随',
@@ -1254,6 +1277,12 @@
     effortColumn: 'Effort',
     fallbackModelColumn: 'Fallback model',
     fallbackEffortColumn: 'Fallback effort',
+    // Ticket 03 (upstream-parity): the per-specialist extra-instructions
+    // editor (promptAppend).
+    promptAppendLabel: 'Extra instructions',
+    promptAppendPlaceholder: 'Optional. Extra instructions for this specialist, appended verbatim after its role prompt.',
+    promptAppendSave: 'Save notes',
+    promptAppendSaved: 'Saved',
     toolsColumn: 'External tools',
     followMain: 'Follow main session',
     follow: 'Follow',
@@ -1597,6 +1626,8 @@
           return ids;
         })(),
         externalValue: a.externalTools,
+        // Ticket 03 (upstream-parity): the stored extra-instructions string.
+        promptAppend: a.promptAppend,
       });
     }
     // Scheme list for the dropdown: factory scheme first (even if the stored
@@ -1924,6 +1955,48 @@
           && (visionText === t('observerVisionHint') || visionText === t('followMainVisionOffHint'))) {
           visionText = t('visionShortNote');
         }
+        // Ticket 03 (upstream-parity): the extra-instructions editor. A plain
+        // textarea with an explicit save button — no autosave, every write
+        // goes through one version-fenced action like every other control.
+        // The draft re-seeds from the stored value whenever the stored value
+        // changes (own write folding back, an external change, a scheme
+        // switch); the button reads dirty against the freshest stored value,
+        // and a save shows 「已保存」 until the next edit (or ~2s when the
+        // realm has timers).
+        var storedPrompt = typeof agent.promptAppend === 'string' ? agent.promptAppend : '';
+        var promptDraftState = react.useState(storedPrompt);
+        var promptDraft = promptDraftState[0];
+        var setPromptDraft = promptDraftState[1];
+        var promptStoredRef = react.useRef(storedPrompt);
+        if (promptStoredRef.current !== storedPrompt) {
+          promptStoredRef.current = storedPrompt;
+          if (promptDraft !== storedPrompt) setPromptDraft(storedPrompt);
+        }
+        var promptSavedState = react.useState(false);
+        var promptJustSaved = promptSavedState[0];
+        var setPromptJustSaved = promptSavedState[1];
+        var promptSavedTimer = react.useRef(null);
+        if (typeof react.useEffect === 'function') {
+          react.useEffect(function () {
+            return function () {
+              if (promptSavedTimer.current !== null && typeof clearTimeout === 'function') {
+                clearTimeout(promptSavedTimer.current);
+              }
+            };
+          }, []);
+        }
+        var promptDirty = promptDraft !== storedPrompt;
+        var savePrompt = function () {
+          if (!promptDirty || typeof props.onSetPromptAppend !== 'function') return;
+          setPromptJustSaved(true);
+          props.onSetPromptAppend(promptDraft);
+          if (typeof setTimeout === 'function') {
+            if (promptSavedTimer.current !== null && typeof clearTimeout === 'function') {
+              clearTimeout(promptSavedTimer.current);
+            }
+            promptSavedTimer.current = setTimeout(function () { setPromptJustSaved(false); }, 2000);
+          }
+        };
         return jsx.jsxs('div', { className: CSS_PREFIX + '-card' + muted, children: [
           jsx.jsxs('div', { className: CSS_PREFIX + '-arow', children: [
             jsx.jsxs('span', { className: CSS_PREFIX + '-aname', children: [
@@ -1946,6 +2019,37 @@
           ] }, 'arow'),
           jsx.jsxs('div', { className: CSS_PREFIX + '-agrid', children: [modelCell, effortCell, toolsCell] }, 'agrid'),
           jsx.jsxs('div', { className: CSS_PREFIX + '-asub', children: [fbModelCell, fbEffortCell] }, 'asub'),
+          // Ticket 03 (upstream-parity): the extra-instructions editor sits
+          // with the editor rows (under the fallback sub row), before the
+          // status lines. Uncontrolled textarea with onInput — the same
+          // pattern as the scheme dialog: the DOM owns the keystrokes and
+          // the draft state mirrors them. The element key carries the stored
+          // value, so an external write (this editor's own save folding
+          // back, another page, a scheme switch) remounts the textarea with
+          // the new stored prose instead of fighting the typed-in DOM value.
+          jsx.jsxs('div', { className: CSS_PREFIX + '-aprompt', children: [
+            jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('promptAppendLabel') }, 'cap'),
+            jsx.jsx('textarea', {
+              className: CSS_PREFIX + '-field ' + CSS_PREFIX + '-apromptfield',
+              rows: 3,
+              placeholder: t('promptAppendPlaceholder'),
+              defaultValue: storedPrompt,
+              disabled: agent.enabled === false,
+              onInput: function (event) {
+                setPromptDraft(event.target.value);
+                setPromptJustSaved(false);
+              },
+            }, 'field:' + agent.agent + ':' + storedPrompt),
+            jsx.jsx('div', { className: CSS_PREFIX + '-apromptacts', children: [
+              jsx.jsx('button', {
+                type: 'button',
+                className: CSS_PREFIX + '-btn ' + CSS_PREFIX + '-btnprimary',
+                disabled: !promptDirty,
+                onClick: savePrompt,
+                children: promptJustSaved && !promptDirty ? t('promptAppendSaved') : t('promptAppendSave'),
+              }, 'save'),
+            ] }, 'acts'),
+          ] }, 'promptappend'),
           // Selected model unavailable (glossary): red trigger above (is-bad)
           // plus an alert line under the card; the stored settings stay put.
           agent.modelUnavailableHint
@@ -2878,6 +2982,9 @@
               onSetPolicy: function (serviceId, mode) {
                 props.actions.setExternalPolicy(serviceId, mode);
               },
+              onSetPromptAppend: function (value) {
+                props.actions.setPromptAppend(agent.agent, value);
+              },
             }, 'agent-' + agent.agent));
           })(page.agents[i]);
         }
@@ -3596,6 +3703,10 @@
             },
             setExternalPolicy: function (id, mode) {
               perform({ type: 'setExternalPolicy', id: id, mode: mode });
+            },
+            // Ticket 03 (upstream-parity): the extra-instructions save button.
+            setPromptAppend: function (agent, value) {
+              perform({ type: 'setPromptAppend', agent: agent, value: value });
             },
             // Issue 23: the catalog error state's 重试 button. With no pull
             // source yet the honest answer is still 「服务未就绪」, not a
