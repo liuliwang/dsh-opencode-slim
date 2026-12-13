@@ -530,6 +530,20 @@ async function wiredPlugin(initialValue, { catalogResponses = [rawCatalog()], ca
 
 const agentRow = (page, agent) => page.agents.find((entry) => entry.agent === agent);
 
+test('ticket 04: the doctor action reports an honest face error on a face-less host', async () => {
+  const { actions, page } = await wiredPlugin();
+  // No $mount on the fake remote → the face never lands; the click must say
+  // so instead of no-oping, and leave no pending timers behind.
+  actions.runDoctor();
+  await tick();
+  const d = page().doctor;
+  assert.deepEqual({ phase: d.phase, reason: d.reason }, { phase: 'error', reason: 'face' });
+  // A second click re-arms without throwing and keeps the same verdict.
+  actions.runDoctor();
+  await tick();
+  assert.deepEqual({ phase: page().doctor.phase, reason: page().doctor.reason }, { phase: 'error', reason: 'face' });
+});
+
 test('locked chain actions write nothing; the chain grows through the form', async () => {
   const { form, actions, page } = await wiredPlugin();
   // Group lock: every chain write is rejected on a fresh config.

@@ -275,6 +275,19 @@ function routeFallbackReason(llm, parentOptions, requested, signal) {
 }
 
 /**
+ * The doctor endpoint (ticket 04) asks the same question about one route
+ * without a parent session: preflight {provider, model, …} against an empty
+ * parent route — which keeps the requested reasoning effort and never
+ * inherits the parent's — and collapse the outcome to {ok} / {ok, reason}.
+ * The llm-missing wording stays in routeFallbackReason so both faces report
+ * unavailability with the same line.
+ */
+export async function doctorRouteVerdict(llm, requested) {
+  const reason = await routeFallbackReason(llm ?? undefined, {}, requested, undefined);
+  return reason === null ? { ok: true } : { ok: false, reason };
+}
+
+/**
  * Walk the full candidate list in order — [primary, ...fallback entries] —
  * preflighting each route with the same helper and returning the first one
  * that survives, with every failed candidate's route+reason recorded for

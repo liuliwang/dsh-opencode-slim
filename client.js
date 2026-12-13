@@ -182,6 +182,17 @@
       '.' + CSS_PREFIX + '-apromptfield{display:block;width:100%;margin-top:6px;min-height:56px;resize:vertical}',
       '.' + CSS_PREFIX + '-apromptacts{display:flex;justify-content:flex-end;gap:8px;margin-top:6px}',
       '.' + CSS_PREFIX + '-muted .' + CSS_PREFIX + '-aprompt{opacity:.4}',
+      // ticket 04 (upstream-parity): the one-shot self-check — a full-width
+      // result block under its page row; verdict dots ride the state tokens.
+      '.' + CSS_PREFIX + '-doctor{flex:1 1 100%;display:flex;flex-direction:column;gap:4px;margin:2px 0 12px;padding-left:2px}',
+      '.' + CSS_PREFIX + '-doctorline{display:flex;align-items:baseline;gap:6px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);flex-wrap:wrap}',
+      '.' + CSS_PREFIX + '-doctorname{color:var(--dsw-alias-label-primary);white-space:nowrap}',
+      '.' + CSS_PREFIX + '-dot{flex:none;align-self:center;width:8px;height:8px;border-radius:50%;background:var(--dsw-alias-state-success-primary,#22c55e)}',
+      '.' + CSS_PREFIX + '-dot.is-bad{background:var(--dsw-alias-state-danger,#e5484d)}',
+      '.' + CSS_PREFIX + '-dot.is-muted{background:var(--dsw-alias-label-muted,var(--dsw-alias-text-muted,#6c6c78))}',
+      '.' + CSS_PREFIX + '-doctorreason{color:var(--dsw-alias-label-danger,var(--dsw-alias-state-danger,#e5484d))}',
+      '.' + CSS_PREFIX + '-doctorhint{color:var(--dsw-alias-label-muted,var(--dsw-alias-text-muted,#6c6c78))}',
+      '.' + CSS_PREFIX + '-doctor.is-empty{display:none}',
     ].join('\n');
   }
 
@@ -1346,6 +1357,28 @@
     'agent.observer.brief': '看图：截图与图表',
     agentsSectionHead: '子智能体设置',
     visionShortNote: '当前模型不支持图片输入',
+    // Ticket 04 (upstream-parity): the one-shot self-check row.
+    doctorLabel: '一键自检',
+    doctorDescription: '检查委派通道与每名专家的模型指派是否可用。',
+    doctorRun: '运行自检',
+    doctorRerun: '再次自检',
+    doctorRunning: '自检中…',
+    doctorOk: '可用',
+    doctorBad: '不可用',
+    doctorFaceSpawn: '子代理通道',
+    doctorFaceLlm: '模型服务',
+    doctorFaceMcp: '外部服务异常',
+    doctorMcpCount: '{n} 个',
+    doctorPrimaryLabel: '主指派',
+    doctorFallbackLabel: '备选 {n}',
+    doctorJoin: '：',
+    doctorFollowNote: '跟随主会话（委派时预检）',
+    doctorHintSpawn: '子代理通道不可用：重启 DSH 后再试。',
+    doctorHintLlm: '模型服务不可用：无法预检模型指派。',
+    doctorHintModel: '到「模型」下拉换一个可用指派。',
+    doctorHintChain: '到「备选模型链」移除或更换不可用条目。',
+    doctorFaceError: '自检服务未就绪，请稍后再试。',
+    doctorRpcError: '自检没有完成：{message}',
   };
 
   var en = {
@@ -1456,6 +1489,28 @@
     'agent.observer.brief': 'Read images: shots and charts',
     agentsSectionHead: 'Specialist settings',
     visionShortNote: 'The current model does not accept images',
+    // Ticket 04 (upstream-parity): the one-shot self-check row.
+    doctorLabel: 'Run self-check',
+    doctorDescription: 'Check the delegation channel and every specialist model assignment.',
+    doctorRun: 'Run self-check',
+    doctorRerun: 'Run again',
+    doctorRunning: 'Checking…',
+    doctorOk: 'usable',
+    doctorBad: 'unusable',
+    doctorFaceSpawn: 'Subagent channel',
+    doctorFaceLlm: 'Model service',
+    doctorFaceMcp: 'External-service failures',
+    doctorMcpCount: '{n}',
+    doctorPrimaryLabel: 'Primary',
+    doctorFallbackLabel: 'Fallback {n}',
+    doctorJoin: ': ',
+    doctorFollowNote: 'follows the main session (preflighted at delegation time)',
+    doctorHintSpawn: 'The subagent channel is unusable: restart DSH and try again.',
+    doctorHintLlm: 'The model service is unusable: assignments cannot be preflighted.',
+    doctorHintModel: 'Pick a usable assignment in the model dropdown.',
+    doctorHintChain: 'Remove or replace unusable entries in the fallback chain.',
+    doctorFaceError: 'The self-check service is not ready. Try again later.',
+    doctorRpcError: 'The self-check did not complete: {message}',
   };
 
   /**
@@ -3106,6 +3161,143 @@
               ] }, 'acts'),
             ] }, 'strategy');
           })(),
+          // Ticket 04 (upstream-parity): the one-shot self-check. A plain row
+          // (no toggle) whose result block prints the two faces and one line
+          // per specialist; the latest result stays on screen until the next
+          // run. Read-only — it never writes configuration.
+          jsx.jsxs('div', { className: CSS_PREFIX + '-prow', children: [
+            jsx.jsxs('div', { className: CSS_PREFIX + '-pinfo', children: [
+              jsx.jsx('p', { className: CSS_PREFIX + '-rowtitle', children: t('doctorLabel') }, 'label'),
+              jsx.jsx('p', { className: CSS_PREFIX + '-rowdesc', children: t('doctorDescription') }, 'desc'),
+            ] }, 'info'),
+            jsx.jsx('div', { className: CSS_PREFIX + '-pacts', children: [
+              (function () {
+                var d = page.doctor || { phase: 'idle' };
+                var btnLabel = d.phase === 'running' ? t('doctorRunning')
+                  : (d.phase === 'idle' ? t('doctorRun') : t('doctorRerun'));
+                return jsx.jsx('button', {
+                  type: 'button',
+                  className: CSS_PREFIX + '-btn',
+                  'aria-label': btnLabel,
+                  disabled: d.phase === 'running',
+                  onClick: function () { props.actions.runDoctor(); },
+                  children: btnLabel,
+                }, 'doctorbtn');
+              })(),
+            ] }, 'acts'),
+          ] }, 'doctor'),
+          (function () {
+            // The result block. Idle → an empty (hidden) container so the
+            // live region exists before the first run; the verdicts join the
+            // host result with the stored chains, so an unconfigured slot
+            // reads as 跟随主会话 rather than a bare ok.
+            var lines = [];
+            var d = page.doctor;
+            if (d && d.phase === 'error') {
+              lines.push(jsx.jsxs('p', { className: CSS_PREFIX + '-doctorline', children: [
+                jsx.jsx('span', { className: CSS_PREFIX + '-dot is-bad', 'aria-hidden': 'true' }, 'dot'),
+                jsx.jsx('span', { children: d.reason === 'face' ? t('doctorFaceError') : t('doctorRpcError', { message: d.message || '' }) }, 'text'),
+              ] }, 'err'));
+            } else if (d && d.phase === 'done') {
+              var result = d.result || {};
+              var agents = page.agents || [];
+              // Faces first — a broken channel explains everything below it.
+              lines.push(jsx.jsxs('p', { className: CSS_PREFIX + '-doctorline', children: [
+                jsx.jsx('span', { className: CSS_PREFIX + '-dot' + (result.spawnProvider === true ? '' : ' is-bad'), 'aria-hidden': 'true' }, 'dot'),
+                jsx.jsx('span', { className: CSS_PREFIX + '-doctorname', children: t('doctorFaceSpawn') }, 'name'),
+                jsx.jsx('span', { children: result.spawnProvider === true ? t('doctorOk') : t('doctorBad') }, 'state'),
+              ] }, 'face-spawn'));
+              if (result.spawnProvider !== true) {
+                lines.push(jsx.jsx('p', { className: CSS_PREFIX + '-doctorhint', children: t('doctorHintSpawn') }, 'hint-spawn'));
+              }
+              lines.push(jsx.jsxs('p', { className: CSS_PREFIX + '-doctorline', children: [
+                jsx.jsx('span', { className: CSS_PREFIX + '-dot' + (result.llmService === true ? '' : ' is-bad'), 'aria-hidden': 'true' }, 'dot'),
+                jsx.jsx('span', { className: CSS_PREFIX + '-doctorname', children: t('doctorFaceLlm') }, 'name'),
+                jsx.jsx('span', { children: result.llmService === true ? t('doctorOk') : t('doctorBad') }, 'state'),
+              ] }, 'face-llm'));
+              if (result.llmService !== true) {
+                lines.push(jsx.jsx('p', { className: CSS_PREFIX + '-doctorhint', children: t('doctorHintLlm') }, 'hint-llm'));
+              }
+              var mcpFailures = typeof result.mcpFailures === 'number' ? result.mcpFailures : 0;
+              lines.push(jsx.jsxs('p', { className: CSS_PREFIX + '-doctorline', children: [
+                jsx.jsx('span', { className: CSS_PREFIX + '-dot' + (mcpFailures === 0 ? ' is-muted' : ' is-bad'), 'aria-hidden': 'true' }, 'dot'),
+                jsx.jsx('span', { className: CSS_PREFIX + '-doctorname', children: t('doctorFaceMcp') }, 'name'),
+                jsx.jsx('span', { children: t('doctorMcpCount', { n: mcpFailures }) }, 'state'),
+              ] }, 'face-mcp'));
+              var specs = Array.isArray(result.specialists) ? result.specialists : [];
+              var byCode = {};
+              for (var sp = 0; sp < specs.length; sp++) {
+                var se = specs[sp];
+                if (se && typeof se.code === 'string') byCode[se.code] = se;
+              }
+              for (var ai = 0; ai < agents.length; ai++) {
+                (function (row) {
+                  var entry = byCode[row.agent];
+                  if (!entry) return;
+                  if (entry.enabled !== true) {
+                    lines.push(jsx.jsxs('p', { className: CSS_PREFIX + '-doctorline', children: [
+                      jsx.jsx('span', { className: CSS_PREFIX + '-dot is-muted', 'aria-hidden': 'true' }, 'dot'),
+                      jsx.jsx('span', { className: CSS_PREFIX + '-doctorname', children: row.name }, 'name'),
+                      jsx.jsx('span', { children: t('composerRowOff') }, 'state'),
+                    ] }, 'spec-' + row.agent));
+                    return;
+                  }
+                  var chain = Array.isArray(row.fallbackChain) ? row.fallbackChain : [];
+                  var parts = [];
+                  var hints = [];
+                  if (entry.primary === null || entry.primary === undefined) {
+                    parts.push({ state: 'muted', text: t('doctorPrimaryLabel') + t('doctorJoin') + t('doctorFollowNote') });
+                  } else if (entry.primary.ok === true) {
+                    parts.push({ state: 'ok', text: t('doctorPrimaryLabel') + t('doctorJoin') + t('doctorOk') });
+                  } else {
+                    parts.push({ state: 'bad', text: t('doctorPrimaryLabel') + t('doctorJoin') + t('doctorBad') + '（' + (entry.primary.reason || '') + '）' });
+                    hints.push('doctorHintModel');
+                  }
+                  var fbs = Array.isArray(entry.fallbacks) ? entry.fallbacks : [];
+                  for (var fi = 0; fi < fbs.length; fi++) {
+                    var fb = fbs[fi];
+                    var stored = chain[fi];
+                    var follow = !stored || stored.modelKey === 'inherit';
+                    var no = fi + 1;
+                    if (follow) {
+                      parts.push({ state: 'muted', text: t('doctorFallbackLabel', { n: no }) + t('doctorJoin') + t('doctorFollowNote') });
+                    } else if (fb && fb.ok === true) {
+                      parts.push({ state: 'ok', text: t('doctorFallbackLabel', { n: no }) + t('doctorJoin') + t('doctorOk') });
+                    } else {
+                      parts.push({ state: 'bad', text: t('doctorFallbackLabel', { n: no }) + t('doctorJoin') + t('doctorBad') + '（' + (fb && fb.reason ? fb.reason : '') + '）' });
+                      hints.push('doctorHintChain');
+                    }
+                  }
+                  var text = '';
+                  var overall = 'ok';
+                  for (var pi = 0; pi < parts.length; pi++) {
+                    if (parts[pi].state === 'bad') overall = 'bad';
+                    else if (parts[pi].state === 'muted' && overall === 'ok') overall = 'muted';
+                    text += (pi > 0 ? ' · ' : '') + parts[pi].text;
+                  }
+                  if (parts.length === 0) {
+                    overall = 'muted';
+                    text = t('doctorFollowNote');
+                  }
+                  lines.push(jsx.jsxs('p', { className: CSS_PREFIX + '-doctorline', children: [
+                    jsx.jsx('span', { className: CSS_PREFIX + '-dot' + (overall === 'ok' ? '' : overall === 'bad' ? ' is-bad' : ' is-muted'), 'aria-hidden': 'true' }, 'dot'),
+                    jsx.jsx('span', { className: CSS_PREFIX + '-doctorname', children: row.name }, 'name'),
+                    jsx.jsx('span', { children: text }, 'state'),
+                  ] }, 'spec-' + row.agent));
+                  for (var hi = 0; hi < hints.length; hi++) {
+                    lines.push(jsx.jsx('p', { className: CSS_PREFIX + '-doctorhint', children: t(hints[hi]) }, 'hint-' + row.agent + '-' + hints[hi]));
+                  }
+                })(agents[ai]);
+              }
+            }
+            return jsx.jsx('div', {
+              className: CSS_PREFIX + '-doctor' + (lines.length === 0 ? ' is-empty' : ''),
+              role: 'status',
+              'aria-live': 'polite',
+              'aria-label': t('doctorLabel'),
+              children: lines,
+            }, 'doctorres');
+          })(),
         ] }, 'pagecard'));
 
         // Ticket 12: generic "how to connect" guidance while nothing is
@@ -3229,6 +3421,13 @@
             parameters: [],
             result: { mode: 'src-json' },
           },
+          'opencodeSlim/doctor': {
+            service: 'opencodeSlim',
+            implementation: 'doctor',
+            invocation: { kind: 'direct' },
+            parameters: [],
+            result: { mode: 'src-json' },
+          },
           'opencodeSlim/watch': {
             service: 'opencodeSlim',
             implementation: 'watch',
@@ -3295,6 +3494,12 @@
           // Ticket 05: the connected MCP services live in a third store with
           // the same lifecycle (idle → ready → error, cleared on reset).
           var serviceStore = createSnapshotStore({ status: 'idle' });
+          // Ticket 04 (upstream-parity): the one-shot self-check result. Idle
+          // until the first run; the latest result stays on screen until the
+          // next run or a page teardown. Not part of derivePageState — this
+          // is transient UI state folded in by recompute, so the mirrored
+          // derivation stays untouched.
+          var doctorStore = createSnapshotStore({ phase: 'idle' });
           // Catalog surfaces by host line (ADR 0006): 0.3.0 exposes the
           // deployment catalog on remote.models; 0.2.2 only on
           // remote.session. Only 'remote' + 'remote.session' are declared
@@ -3392,6 +3597,10 @@
               pageStore.update(Object.assign({}, derivePageState(snap.value, makeCopy(), catalogStore.getSnapshot(), serviceStore.getSnapshot(), visionStore.getSnapshot()), {
                 reloadNotice: pageStore.getSnapshot().reloadNotice === true,
                 writeFailedNotice: pageStore.getSnapshot().writeFailedNotice === true,
+                // Ticket 04 (upstream-parity): the self-check is transient UI
+                // state, not config-derived — folded after derivation so the
+                // mirrored derivePageState contract stays untouched.
+                doctor: doctorStore.getSnapshot(),
               }));
             } else {
               pageStore.update({ status: snap.status });
@@ -3893,6 +4102,33 @@
                 return;
               }
               loadCatalog();
+            },
+            // Ticket 04 (upstream-parity): the self-check button. One-shot and
+            // read-only — it never writes configuration and never re-pulls
+            // the catalog. Without the face the honest answer is 「未就绪」,
+            // same convention as the catalog retry above; the mount chain is
+            // armed so a later click can succeed once the inject lands.
+            runDoctor: function () {
+              if (doctorStore.getSnapshot().phase === 'running') return;
+              if (remoteFace === null) {
+                mountExternalToolsRemote();
+                doctorStore.update({ phase: 'error', reason: 'face' });
+                recompute();
+                return;
+              }
+              doctorStore.update({ phase: 'running' });
+              recompute();
+              Promise.resolve().then(function () { return withRpcTimeout(remoteFace.doctor()); }).then(function (result) {
+                doctorStore.update({ phase: 'done', result: result });
+                recompute();
+              }, function (error) {
+                doctorStore.update({
+                  phase: 'error',
+                  reason: 'rpc',
+                  message: error && error.message ? error.message : String(error),
+                });
+                recompute();
+              });
             },
           };
 
