@@ -918,13 +918,31 @@ export function readonlyAllowList(registeredNames, externalTools, policies) {
  */
 export function restrictReadOnlyChild(agent, externalTools, policies) {
   const tools = agent?.ctx?.tools;
-  if (typeof tools?.definitions !== 'function' || typeof tools?.restrict !== 'function') return;
+  if (typeof tools?.restrict !== 'function') return;
+  // Dual-host enumeration (ADR 0006): 0.3.x renamed `definitions()` to
+  // `getAll()` (upgrade guide v0.2.3-alpha.2 "tool-registry-roots") and the
+  // new call THROWS while the scope has no selected root — treat that as an
+  // empty surface (the allow mask then hides everything, which is what an
+  // empty registry means anyway). 0.2.x keeps `definitions()`.
+  const enumerate =
+    typeof tools.getAll === 'function'
+      ? () => {
+          try {
+            const listed = tools.getAll(agent.ctx);
+            return Array.isArray(listed) ? listed : [];
+          } catch {
+            return [];
+          }
+        }
+      : typeof tools.definitions === 'function'
+        ? () => {
+            const listed = tools.definitions(agent.ctx);
+            return Array.isArray(listed) ? listed : [];
+          }
+        : null;
+  if (enumerate === null) return;
   const allow = () =>
-    readonlyAllowList(
-      tools.definitions(agent.ctx).map((tool) => tool?.name),
-      externalTools,
-      policies,
-    );
+    readonlyAllowList(enumerate().map((tool) => tool?.name), externalTools, policies);
   try {
     tools.restrict({ allow: allow() });
   } catch {

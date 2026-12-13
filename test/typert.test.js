@@ -165,6 +165,53 @@ test('ticket 13-A: a manager-connected server with no registry detail arrives as
   }, 'connected-without-detail counts as connected; non-terminal states stay absent');
 });
 
+test('dual-host enumeration: tools.getAll (0.3.x) drives the snapshot; a throwing getAll degrades to 13-A', async () => {
+  const { OpencodeSlimToolsService } = await import('../index.js');
+
+  const ctx = new Context();
+  const managerViews = [{ name: 'sequential-thinking', status: { state: 'connected' } }];
+
+  // 0.3.x shape (upgrade guide v0.2.3-alpha.2 "tool-registry-roots"):
+  // `definitions()` is gone; `getAll()` returns the selected root's
+  // registrations. The snapshot must read it identically.
+  const getAllService = new OpencodeSlimToolsService(
+    ctx,
+    'opencodeSlim',
+    { list: () => managerViews },
+    { getAll: () => [{ name: 'mcp__sequential-thinking__sequentialthinking' }] },
+  );
+
+  const registryCtx = new Context();
+  new TypertRegistry(registryCtx).register(TYPERT);
+  const snapshotDescriptor = registryCtx.typert.local.get('opencodeSlim/snapshot');
+
+  const withAll = await snapshotDescriptor.invoke({ opencodeSlim: getAllService }, {}, undefined);
+  assert.deepEqual(withAll, {
+    connected: [
+      { id: 'sequential-thinking', tools: [{ name: 'mcp__sequential-thinking__sequentialthinking', readOnly: null }] },
+    ],
+    failures: [],
+  }, 'the 0.3.x getAll enumeration feeds the snapshot like definitions() did');
+
+  // 0.3.x `getAll()` THROWS while the scope has no selected root
+  // (TOOL_REGISTRY_UNAVAILABLE). That means "no tools visible right now",
+  // not a broken server: the connected manager still arrives as tools: []
+  // instead of taking the whole snapshot down (the 0.3.0 connection-anomaly
+  // regression).
+  const throwingCtx = new Context(); // one service per context (cordis provide guard)
+  const throwingService = new OpencodeSlimToolsService(
+    throwingCtx,
+    'opencodeSlim',
+    { list: () => managerViews },
+    { getAll: () => { throw new Error('TOOL_REGISTRY_UNAVAILABLE: no selected root'); } },
+  );
+  const degraded = await snapshotDescriptor.invoke({ opencodeSlim: throwingService }, {}, undefined);
+  assert.deepEqual(degraded, {
+    connected: [{ id: 'sequential-thinking', tools: [] }],
+    failures: [],
+  }, 'a throwing getAll degrades to the 13-A fallback');
+});
+
 test('watch streams the first snapshot and reacts to a root event', async () => {
   const { OpencodeSlimToolsService } = await import('../index.js');
 

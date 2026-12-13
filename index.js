@@ -129,10 +129,35 @@ export const inject = ['subagents', 'llm'];
  * annotations before registering, verified against its lib/index.js); the
  * client's classifier treats null as "undetermined".
  */
+/**
+ * The global tool registry's current definitions, across host generations
+ * (ADR 0006 dual-host). 0.3.x renamed the enumeration API (upgrade guide
+ * v0.2.3-alpha.2 "tool-registry-roots"): `definitions()` is gone and
+ * `getAll()` returns the selected root's registrations — THROWING while no
+ * root is selected, which here simply means "no tools visible right now".
+ * 0.2.x keeps `definitions()`. Both return a list of `{ name, ... }` views.
+ */
+function toolDefinitions(tools) {
+  if (tools === null || typeof tools !== 'object') return [];
+  if (typeof tools.getAll === 'function') {
+    try {
+      const listed = tools.getAll();
+      return Array.isArray(listed) ? listed : [];
+    } catch {
+      return []; // no selected root on this scope: no tools visible
+    }
+  }
+  if (typeof tools.definitions === 'function') {
+    const listed = tools.definitions();
+    return Array.isArray(listed) ? listed : [];
+  }
+  return [];
+}
+
 function serverTools(tools, serverName) {
   const prefix = `mcp__${serverName}__`;
   const out = [];
-  for (const definition of tools.definitions()) {
+  for (const definition of toolDefinitions(tools)) {
     if (typeof definition?.name === 'string' && definition.name.startsWith(prefix)) {
       const hint = definition?.readOnly ?? definition?.annotations?.readOnlyHint;
       out.push({ name: definition.name, readOnly: typeof hint === 'boolean' ? hint : null });
