@@ -776,7 +776,13 @@ function attachParentSurface(agent, config, delegation, subagents, liveNow, getL
             interpolate: false,
             text: () => {
               try {
-                return liveNow() ? buildRoutingText(enabledSpecialists(config), config.specialistsFirst?.get?.() === true) : '';
+                return liveNow()
+                  ? buildRoutingText(
+                      enabledSpecialists(config),
+                      config.specialistsFirst?.get?.() === true,
+                      config.delegationStrategy?.get?.(),
+                    )
+                  : '';
               } catch {
                 return '';
               }

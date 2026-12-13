@@ -16,6 +16,7 @@
 | 通用委派 | general delegation | 通过宿主的 `subagent` / `subagent_fork` / `workflow` 起子代理；插件不接管，「专家委派优先」开启时隐藏 `subagent` |
 | 专家委派优先 | specialists-first | 默认开的设置开关：委派说明偏向专家委派，并隐藏 `subagent`；`subagent_fork` 与 `workflow` 保留。设置页标签 2026-12-12 起为「智能体团队优先」 |
 | 委派说明 | routing section | 主会话系统提示词里的一段短文字，告诉主智能体什么时候委派给谁 |
+| 子智能体调用策略 | delegation strategy | 委派说明「何时委派」倾向段的档位：保守 / 标准 / 激进（`conservative` / `balanced` / `aggressive`），默认标准。档位语义见 spec G 节与 `docs/adr/0005` |
 | 指派 | assignment | 某一个智能体的设置：是否启用、模型、推理强度、备选模型、备选强度、外部工具 |
 | 多智能体方案（简称「方案」） | scheme | 一套起过名字、保存下来的「每个智能体用什么」的搭配。设置页标签 2026-12-12 起为「智能体团队名称」 |
 | 跟随主会话 | inherit | 模型选项：主会话用哪个模型，这个智能体就用哪个 |

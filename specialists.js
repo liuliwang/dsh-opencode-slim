@@ -216,6 +216,18 @@ You're capable of extraordinary creative work. Commit fully to distinctive visio
 \${userRequestRule}`,
 };
 
+// 子智能体调用策略 (ADR 0005): short duty phrases for the trigger map in
+// buildRoutingText. Module-level constant — rebuilding it inside the builder
+// would churn the same object on every prompt assembly. Keyed by specialist
+// code; a code missing here simply contributes no trigger entry.
+const TRIGGER_PHRASES = {
+  explorer: 'codebase recon',
+  oracle: 'architecture and risk review',
+  designer: 'UI/UX work',
+  fixer: 'bounded mechanical edits from a clear spec',
+  observer: 'image/PDF analysis',
+};
+
 /**
  * Build the routing prompt section for a parent-less agent: which specialists
  * are enabled, what each is for, when to delegate and how. English, well under
@@ -223,10 +235,14 @@ You're capable of extraordinary creative work. Commit fully to distinctive visio
  *
  * @param {ReadonlyArray<{code: string, readOnly: boolean, duty: string}>} enabled
  *        enabled specialists, in AGENT_IDS order
+ * @param {boolean} [specialistsFirst=false] whether 专家委派优先 is on
+ * @param {string} [strategy='balanced'] 子智能体调用策略 tier (ADR 0005):
+ *        'conservative' | 'balanced' | 'aggressive'; unknown values fall
+ *        back to 'balanced'
  * @returns {string} section text ('' when nothing is enabled — callers keep
  *          the section registered but it then contributes nothing)
  */
-export function buildRoutingText(enabled, specialistsFirst = false) {
+export function buildRoutingText(enabled, specialistsFirst = false, strategy = 'balanced') {
   if (!Array.isArray(enabled) || enabled.length === 0) return '';
   const lines = enabled.map(
     (s) => `- \`${s.code}\`${s.readOnly ? ' (read-only)' : ' (may change files)'}: ${s.duty}`,
@@ -236,13 +252,42 @@ export function buildRoutingText(enabled, specialistsFirst = false) {
   // the parent should hand over real image files rather than a vague "look at
   // it". Other specialists' lines stay untouched.
   const hasObserver = enabled.some((s) => s.code === 'observer');
+  // 子智能体调用策略 (ADR 0005): only this propensity block changes with the
+  // delegationStrategy tier — duty list, task writing, waiting guidance and
+  // the escape-hatch note below are shared by all three tiers. The balanced
+  // and aggressive tiers add a trigger map so the delegation call is
+  // concrete instead of resting on the short duty lines above. The map is
+  // built from the enabled roster (TRIGGER_PHRASES, module constant): a
+  // disabled specialist must never leak into the routing section.
+  const triggerEntries = enabled
+    .filter((s) => TRIGGER_PHRASES[s.code])
+    .map((s) => `${TRIGGER_PHRASES[s.code]} → \`${s.code}\``);
+  const triggers = triggerEntries.length > 0
+    ? `Triggers: ${triggerEntries.join('; ')}.`
+    : '';
+  let propensity;
+  if (strategy === 'conservative') {
+    propensity = [
+      'Delegate when the work matches a specialist\'s duty AND you can state the task without this conversation\'s context. Do small, clear things yourself.',
+    ];
+  } else if (strategy === 'aggressive') {
+    propensity = [
+      'Delegate first: hand every task you can state clearly to the matching specialist — run several in parallel — and keep only integration and finishing for yourself. The only guardrail: pure confirmation or pure-opinion requests with nothing to deliver stay with you.',
+      triggers,
+    ];
+  } else {
+    propensity = [
+      'Delegation is the default action for self-contained subtasks: hand each one to the specialist whose duty matches, keep only small, clear things for yourself, and dispatch independent tasks together.',
+      triggers,
+    ];
+  }
   const lines2 = [
     '## Delegating work to specialists',
     '',
     'You can hand self-contained tasks to specialist subagents with the `slim_delegate` tool:',
     ...lines,
     '',
-    'Delegate when the work matches a specialist\'s duty AND you can state the task without this conversation\'s context. Do small, clear things yourself.',
+    ...propensity,
     '',
     'Write the task so the specialist can act without seeing this conversation: goal, scope, relevant paths, and what to return. For image/PDF analysis (observer), pass the full file path.',
   ];

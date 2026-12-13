@@ -34,14 +34,15 @@ test('exports the loader contract: name matches the Loader row id, inject is an 
   );
 });
 
-test('Config exists and declares exactly the five volatile top-level fields', () => {
+test('Config exists and declares exactly the six volatile top-level fields', () => {
   const Config = plugin.Config;
   assert.equal(typeof Config, 'function', 'Config is a schemastery schema (callable validator)');
   assert.equal(Config.type, 'object');
   const fields = Config.dict ?? {};
-  assert.deepEqual(Object.keys(fields), ['enabled', 'specialistsFirst', 'activeScheme', 'schemes', 'externalToolPolicies']);
+  assert.deepEqual(Object.keys(fields), ['enabled', 'specialistsFirst', 'delegationStrategy', 'activeScheme', 'schemes', 'externalToolPolicies']);
   assert.equal(fields.enabled?.type, 'boolean');
   assert.equal(fields.specialistsFirst?.type, 'boolean');
+  assert.equal(fields.delegationStrategy?.type, 'string');
   assert.equal(fields.activeScheme?.type, 'string');
   assert.equal(fields.schemes?.type, 'array');
   assert.equal(fields.externalToolPolicies?.type, 'dict');
@@ -55,6 +56,7 @@ test('Config validation fills spec defaults through volatile accessors', () => {
   const resolved = plugin.Config(undefined);
   assert.equal(resolved.enabled.get(), true);
   assert.equal(resolved.specialistsFirst.get(), true);
+  assert.equal(resolved.delegationStrategy.get(), 'balanced');
   assert.equal(resolved.activeScheme.get(), FACTORY_SCHEME_ID);
   const schemes = resolved.schemes.get();
   assert.deepEqual(schemes, [factoryScheme()]);

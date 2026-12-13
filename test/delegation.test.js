@@ -222,6 +222,28 @@ test('routing text: lists enabled specialists with duties and read-only markers;
   assert.ok(text.length < 1400, `routing section must stay well under ~300 tokens (got ${text.length} chars)`);
 });
 
+test('routing text: delegation strategy tiers swap only the propensity paragraph (ADR 0005)', () => {
+  const enabled = enabledSpecialists(configStub({ enabledIds: ['explorer', 'designer'] }));
+  const byTier = {
+    conservative: buildRoutingText(enabled, false, 'conservative'),
+    balanced: buildRoutingText(enabled, false, 'balanced'),
+    aggressive: buildRoutingText(enabled, false, 'aggressive'),
+  };
+  assert.ok(byTier.conservative.includes('Delegate when the work matches'), 'conservative keeps its original sentence');
+  assert.ok(byTier.balanced.includes('Delegation is the default action'), 'balanced makes delegation the default');
+  assert.ok(byTier.aggressive.includes('Delegate first'), 'aggressive delegates first');
+  assert.ok(byTier.aggressive.includes('stay with you'), 'aggressive keeps its confirmation-request guardrail');
+  assert.ok(!byTier.conservative.includes('Triggers:'), 'conservative carries no trigger map');
+  for (const tier of ['balanced', 'aggressive']) {
+    assert.ok(byTier[tier].includes('Triggers:'), `${tier} carries the trigger map`);
+  }
+  for (const tier of ['conservative', 'balanced', 'aggressive']) {
+    assert.ok(byTier[tier].includes('read-only)'), `${tier} keeps the specialist roster`);
+  }
+  assert.equal(buildRoutingText(enabled, false, 'loud'), byTier.balanced, 'unknown tiers normalize to balanced');
+  assert.equal(buildRoutingText(enabled, false, undefined), byTier.balanced, 'missing tier falls back to balanced');
+});
+
 // ---------------------------------------------------------------------------
 // Pure selectors over the live config
 

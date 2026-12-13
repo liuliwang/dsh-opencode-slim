@@ -64,6 +64,11 @@ export const Config = z.object({
   // `workflow` stay available (they have no specialist equivalent). Plugin
   // children never spawn further agents. Off restores the built-in surface.
   specialistsFirst: z.boolean().default(true).volatile(),
+  // 子智能体调用策略 (ADR 0005): propensity tier of the routing section —
+  // 'conservative' | 'balanced' (default) | 'aggressive'. Plain string like
+  // the fields above (z.const is not available in every host runtime);
+  // normalizeConfig repairs anything else back to the default.
+  delegationStrategy: z.string().default('balanced').volatile(),
   activeScheme: z.string().default(FACTORY_SCHEME_ID).volatile(),
   schemes: z.array(SchemeSchema).default([factoryScheme()]).volatile(),
   // Per-service read-only confirmations set from the external-tools picker.

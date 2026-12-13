@@ -93,6 +93,7 @@ async function mountSection(page, dict, actions) {
   const recording = actions ?? {
     toggleMaster: (value) => calls.push(['toggleMaster', value]),
     toggleSpecialist: (agent, value) => calls.push(['toggleSpecialist', agent, value]),
+    selectDelegationStrategy: (id) => calls.push(['selectDelegationStrategy', id]),
   };
   const view = await mount(
     jsx(T.DelegationSection, { t: makeT(dict), usePage: () => page, actions: recording }),
@@ -261,6 +262,7 @@ test('dictionaries carry every rendered key, non-empty, in zh and en', () => {
     'schemeNameHintEmpty', 'schemeNameHintLong', 'schemeNameHintDuplicate', 'schemeMenuTrigger',
     'masterLabel', 'masterDescription', 'specialistsFirstLabel', 'specialistsFirstDescription',
     'specialistsFirstHelp', 'specialistsFirstHelpLabel',
+    'strategyLabel', 'strategyDescription', 'strategyConservative', 'strategyBalanced', 'strategyAggressive', 'strategyMenuTrigger',
     'modelColumn', 'effortColumn', 'fallbackModelColumn', 'fallbackEffortColumn', 'toolsColumn',
     'followMain', 'follow', 'defaultEffort', 'allTools', 'noneTools', 'selectedCount',
     'notConnected', 'notConnectedError', 'noUsableTools', 'notConnectedGuide', 'notConnectedHostNote',
@@ -292,6 +294,12 @@ test('zh copy matches the spec H 2026-12-12 wording verbatim', () => {
     zhDict.specialistsFirstHelp,
     '打开后只走智能体团队，通用「子智能体」工具不再可用。要继承当前会话上下文，用 `subagent_fork`；要大规模并行扇出，用 `workflow`。关掉后恢复子智能体工具。',
   );
+  assert.equal(zhDict.strategyLabel, '子智能体调用策略');
+  assert.equal(zhDict.strategyDescription, '控制主智能体派活给智能体的积极程度。');
+  assert.equal(zhDict.strategyConservative, '保守');
+  assert.equal(zhDict.strategyBalanced, '标准');
+  assert.equal(zhDict.strategyAggressive, '激进');
+  assert.equal(zhDict.strategyMenuTrigger, '选择调用策略');
   assert.equal(zhDict.modelUnavailableHint, '该模型当前不可用，派任务时会改用备选或主会话模型');
   assert.equal(zhDict.reloaded, '设置已更新，已为你重新载入');
   assert.equal(zhDict.schemeNameDefault, '默认');
@@ -336,6 +344,9 @@ test('en copy: section title, specialist names, and key phrases', () => {
   assert.equal(enDict.composerRowLabel, 'Agent team');
   assert.equal(enDict.composerRowOff, 'Off');
   assert.equal(enDict.composerRowCount, '{n}/{total} specialists on');
+  assert.equal(enDict.strategyLabel, 'Delegation strategy');
+  assert.equal(enDict.strategyBalanced, 'Balanced');
+  assert.equal(enDict.strategyMenuTrigger, 'Choose a delegation strategy');
   same(
     T.AGENT_IDS.map((agent) => enDict[`agent.${agent}.name`]),
     ['Explorer', 'Oracle', 'Designer', 'Fixer', 'Observer'],
@@ -462,7 +473,7 @@ test('zh page renders every row of ticket 02 in order with live switches', async
   const schemeButtons = getAllByRole(view.container, 'button').filter((el) => el.getAttribute('role') !== 'switch');
   assert.deepEqual(
     schemeButtons.map((el) => el.getAttribute('aria-label') ?? el.textContent).map((s) => s.slice(0, 4)),
-    ['智能体团', '新建', '重命名', '删除', '智能体团', // the second 智能体团 is the ticket 22 help trigger
+    ['智能体团', '新建', '重命名', '删除', '智能体团', '子智能体', // the second 智能体团 is the ticket 22 help trigger; 子智能体 is the strategy dropdown
       ...['侦察', '顾问', '设计', '修复', '观察'].flatMap(() => ['模型', '推理强度', '外部工具', '备选模型', '备选强度'])],
   );
 
@@ -515,19 +526,25 @@ test('ticket 21: one page card carries the scheme/master/preference rows, then t
   const { view } = await mountSection(pageOf(T.defaultConfig(), zhDict, connectedServices()), zhDict);
   const root = view.container;
 
-  // The page card holds all three settings rows; the scheme row keeps its
-  // dropdown and the 新建/重命名/删除 buttons, the other two rows keep the
-  // master and preference switches. Row separators are CSS (-prow + -prow).
+  // The page card holds all four settings rows; the scheme row keeps its
+  // dropdown and the 新建/重命名/删除 buttons, rows 2-3 keep the master and
+  // preference switches, row 4 keeps the delegation-strategy dropdown (ADR
+  // 0005). Row separators are CSS (-prow + -prow).
   const pageCard = root.querySelector('[class*="-pagecard"]');
   assert.ok(pageCard, 'the page card exists');
   const prows = [...pageCard.querySelectorAll('[class*="-prow"]')];
-  assert.equal(prows.length, 3, 'three rows: scheme, master, specialists-first');
+  assert.equal(prows.length, 4, 'four rows: scheme, master, specialists-first, delegation strategy');
   assert.ok(prows[0].querySelector('[class*="-trigger"]'), 'the scheme dropdown sits in row 1');
   for (const name of ['新建', '重命名', '删除']) {
     assert.ok(prows[0].contains(getByRole(prows[0], 'button', { name })), `${name} sits in row 1`);
   }
   assert.equal(prows[1].querySelectorAll('[role="switch"]').length, 1, 'row 2: the master switch');
   assert.equal(prows[2].querySelectorAll('[role="switch"]').length, 1, 'row 3: the preference switch');
+  assert.equal(prows[3].querySelectorAll('[role="switch"]').length, 0, 'row 4 has no switch');
+  assert.ok(
+    prows[3].contains(getByRole(prows[3], 'button', { name: zhDict.strategyLabel })),
+    'row 4: the strategy dropdown trigger',
+  );
 
   // The specialist heading introduces the per-agent cards; the page card and
   // the agent cards stay separate (-pagecard is not matched by -card).
@@ -668,6 +685,8 @@ test('master off: every other control greys out but every setting stays visible'
     assert.equal(el.disabled, true, 'every dependent switch is disabled while the master is off');
     assert.equal(el.getAttribute('aria-checked'), 'true', 'each switch still reports its stored value');
   }
+  const strategyTrigger = getByRole(view.container, 'button', { name: zhDict.strategyLabel });
+  assert.equal(strategyTrigger.disabled, true, 'the strategy dropdown greys out while the master is off');
   // Greyed rows keep their content (设置保留): cells still show their values.
   const text = view.container.textContent;
   // 5 cells + the master description (关掉后全部停用); the footnote is gone.
@@ -703,6 +722,26 @@ test('toggles forward the right action with the flipped value', async () => {
     ['toggleSpecialist', 'explorer', false],
     ['toggleSpecialist', 'designer', false],
   ]);
+  await view.unmount();
+});
+
+test('delegation strategy dropdown forwards setDelegationStrategy and skips re-picking the tier (ADR 0005)', async () => {
+  const { view, calls } = await mountSection(pageOf(T.defaultConfig(), zhDict), zhDict);
+  const trigger = getByRole(view.container, 'button', { name: zhDict.strategyLabel });
+  assert.equal(trigger.textContent.includes(zhDict.strategyBalanced), true, 'balanced is the factory tier');
+  await click(trigger);
+  const options = getAllByRole(view.container, 'option');
+  assert.deepEqual(
+    options.map((el) => el.textContent),
+    [zhDict.strategyConservative, '✓' + zhDict.strategyBalanced, zhDict.strategyAggressive],
+    'the three ADR 0005 tiers, in canonical order, current one checked',
+  );
+  await click(options[2]); // 激进
+  assert.deepEqual(calls, [['selectDelegationStrategy', 'aggressive']]);
+  assert.equal(getAllByRole(view.container, 'listbox').length, 0, 'the popup closes after choosing');
+  await click(trigger);
+  await click(getAllByRole(view.container, 'option')[1]); // 标准 = the current tier per the snapshot
+  assert.deepEqual(calls, [['selectDelegationStrategy', 'aggressive']], 'no write for re-selecting the current tier');
   await view.unmount();
 });
 

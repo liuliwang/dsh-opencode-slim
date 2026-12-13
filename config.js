@@ -8,6 +8,9 @@
 // The settings namespace shape (volatile schema in index.js):
 //
 //   enabled       boolean            master switch, default true
+//   delegationStrategy string           routing-section propensity tier
+//                                     ('conservative' | 'balanced' |
+//                                     'aggressive'), default 'balanced'
 //   activeScheme  string             id of the selected scheme, default 'default'
 //   schemes       Array<Scheme>      at least the factory scheme 'default'
 //
@@ -23,6 +26,9 @@
 export const AGENT_IDS = ['explorer', 'oracle', 'designer', 'fixer', 'observer'];
 
 export const FACTORY_SCHEME_ID = 'default';
+
+/** 子智能体调用策略 (ADR 0005): propensity tiers of the routing section. */
+export const DELEGATION_STRATEGIES = ['conservative', 'balanced', 'aggressive'];
 
 /** Max scheme-name length after trimming (spec B: 1–40 characters). */
 export const SCHEME_NAME_MAX = 40;
@@ -85,6 +91,7 @@ export function defaultConfig() {
   return {
     enabled: true,
     specialistsFirst: true,
+    delegationStrategy: 'balanced',
     activeScheme: FACTORY_SCHEME_ID,
     schemes: [factoryScheme()],
     externalToolPolicies: {},
@@ -144,9 +151,16 @@ export function normalizeConfig(raw) {
   // subagent family untouched — the setting never changes stored schemes.
   const specialistsFirst = typeof base.specialistsFirst === 'boolean' ? base.specialistsFirst : true;
 
+  // 子智能体调用策略 (ADR 0005): only the routing section's propensity block
+  // depends on it; an unknown value is repaired back to the default.
+  const delegationStrategy = DELEGATION_STRATEGIES.includes(base.delegationStrategy)
+    ? base.delegationStrategy
+    : 'balanced';
+
   return {
     enabled,
     specialistsFirst,
+    delegationStrategy,
     activeScheme,
     schemes,
     externalToolPolicies: normalizeExternalToolPolicies(base.externalToolPolicies),
@@ -228,6 +242,11 @@ export function applyAction(config, action) {
   if (action.type === 'toggleSpecialistsFirst') {
     if (typeof action.value !== 'boolean') return null;
     next.specialistsFirst = action.value;
+    return next;
+  }
+  if (action.type === 'setDelegationStrategy') {
+    if (!DELEGATION_STRATEGIES.includes(action.value)) return null;
+    next.delegationStrategy = action.value;
     return next;
   }
   if (action.type === 'toggleSpecialist') {
@@ -372,6 +391,9 @@ export function planWrite(config, action) {
   }
   if (action.type === 'toggleSpecialistsFirst') {
     return [{ op: 'set', path: ['specialistsFirst'], value: next.specialistsFirst }];
+  }
+  if (action.type === 'setDelegationStrategy') {
+    return [{ op: 'set', path: ['delegationStrategy'], value: next.delegationStrategy }];
   }
   if (action.type === 'selectScheme') {
     return [{ op: 'set', path: ['activeScheme'], value: next.activeScheme }];

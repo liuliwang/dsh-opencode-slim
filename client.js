@@ -201,6 +201,9 @@
 
   var FACTORY_SCHEME_ID = 'default';
 
+  /** 子智能体调用策略 (ADR 0005): propensity tiers of the routing section. */
+  var DELEGATION_STRATEGIES = ['conservative', 'balanced', 'aggressive'];
+
   /** Max scheme-name length after trimming (spec B: 1–40 characters). */
   var SCHEME_NAME_MAX = 40;
 
@@ -230,7 +233,7 @@
   }
 
   function defaultConfig() {
-    return { enabled: true, specialistsFirst: true, activeScheme: FACTORY_SCHEME_ID, schemes: [factoryScheme()], externalToolPolicies: {} };
+    return { enabled: true, specialistsFirst: true, delegationStrategy: 'balanced', activeScheme: FACTORY_SCHEME_ID, schemes: [factoryScheme()], externalToolPolicies: {} };
   }
 
   function isModelRef(value) {
@@ -310,9 +313,12 @@
     }
     if (!known) activeScheme = FACTORY_SCHEME_ID;
 
+    var delegationStrategy = DELEGATION_STRATEGIES.indexOf(base.delegationStrategy) !== -1 ? base.delegationStrategy : 'balanced';
+
     return {
       enabled: enabled,
       specialistsFirst: typeof base.specialistsFirst === 'boolean' ? base.specialistsFirst : true,
+      delegationStrategy: delegationStrategy,
       activeScheme: activeScheme,
       schemes: schemes,
       externalToolPolicies: normalizeExternalToolPolicies(base.externalToolPolicies),
@@ -402,6 +408,11 @@
     if (action.type === 'toggleSpecialistsFirst') {
       if (typeof action.value !== 'boolean') return null;
       next.specialistsFirst = action.value;
+      return next;
+    }
+    if (action.type === 'setDelegationStrategy') {
+      if (DELEGATION_STRATEGIES.indexOf(action.value) === -1) return null;
+      next.delegationStrategy = action.value;
       return next;
     }
     if (action.type === 'toggleSpecialist') {
@@ -571,6 +582,9 @@
     }
     if (action.type === 'toggleSpecialistsFirst') {
       return [{ op: 'set', path: ['specialistsFirst'], value: next.specialistsFirst }];
+    }
+    if (action.type === 'setDelegationStrategy') {
+      return [{ op: 'set', path: ['delegationStrategy'], value: next.delegationStrategy }];
     }
     if (action.type === 'selectScheme') {
       return [{ op: 'set', path: ['activeScheme'], value: next.activeScheme }];
@@ -1127,6 +1141,12 @@
     specialistsFirstDescription: '默认只走智能体团队，隐藏通用「子智能体」工具。',
     specialistsFirstHelp: '打开后只走智能体团队，通用「子智能体」工具不再可用。要继承当前会话上下文，用 `subagent_fork`；要大规模并行扇出，用 `workflow`。关掉后恢复子智能体工具。',
     specialistsFirstHelpLabel: '智能体团队优先说明',
+    strategyLabel: '子智能体调用策略',
+    strategyDescription: '控制主智能体派活给智能体的积极程度。',
+    strategyConservative: '保守',
+    strategyBalanced: '标准',
+    strategyAggressive: '激进',
+    strategyMenuTrigger: '选择调用策略',
     modelColumn: '模型',
     effortColumn: '推理强度',
     fallbackModelColumn: '备选模型',
@@ -1216,6 +1236,12 @@
     specialistsFirstDescription: 'By default only the agent team runs; the generic "Subagents" tools are hidden.',
     specialistsFirstHelp: 'When on, only the agent team runs and the generic "Subagents" tools are unavailable. To inherit the current session context, use `subagent_fork`; for large parallel fan-out, use `workflow`. Turning it off brings the subagent tools back.',
     specialistsFirstHelpLabel: 'About agent team first',
+    strategyLabel: 'Delegation strategy',
+    strategyDescription: 'How eagerly the main agent hands work to the agent team.',
+    strategyConservative: 'Conservative',
+    strategyBalanced: 'Balanced',
+    strategyAggressive: 'Aggressive',
+    strategyMenuTrigger: 'Choose a delegation strategy',
     modelColumn: 'Model',
     effortColumn: 'Effort',
     fallbackModelColumn: 'Fallback model',
@@ -1575,6 +1601,7 @@
       status: 'ready',
       masterEnabled: normalized.enabled === true,
       specialistsFirst: normalized.specialistsFirst === true,
+      delegationStrategy: normalized.delegationStrategy,
       catalogStatus: catalogStatus,
       schemeId: scheme.id,
       schemeName: scheme.id === FACTORY_SCHEME_ID ? copy.schemeDefault : scheme.name,
@@ -2714,6 +2741,41 @@
               }, 'switch'),
             ] }, 'acts'),
           ] }, 'specialistsfirst'),
+          // 子智能体调用策略 (ADR 0005, spec H row 4): three-tier dropdown that
+          // picks the routing section's propensity paragraph. Greyed out while
+          // delegation is off — the tier only matters when the team runs.
+          (function () {
+            // Labels derive from the tier id via the dict-key convention
+            // ('strategy' + Capitalized id) inside the DELEGATION_STRATEGIES
+            // loop itself, so a tier added to the mirror list cannot be
+            // missed by a separately hardcoded label map.
+            var labels = {};
+            var entries = [];
+            for (var si = 0; si < DELEGATION_STRATEGIES.length; si++) {
+              var sid = DELEGATION_STRATEGIES[si];
+              var label = t('strategy' + sid.charAt(0).toUpperCase() + sid.slice(1));
+              labels[sid] = label;
+              entries.push({ kind: 'option', key: sid, value: sid, label: label, tag: null });
+            }
+            return jsx.jsxs('div', { className: CSS_PREFIX + '-prow' + (page.masterEnabled === false ? ' ' + CSS_PREFIX + '-muted' : ''), children: [
+              jsx.jsxs('div', { className: CSS_PREFIX + '-pinfo', children: [
+                jsx.jsx('p', { className: CSS_PREFIX + '-rowtitle', children: t('strategyLabel') }, 'label'),
+                jsx.jsx('p', { className: CSS_PREFIX + '-rowdesc', children: t('strategyDescription') }, 'desc'),
+              ] }, 'info'),
+              jsx.jsx('div', { className: CSS_PREFIX + '-pacts', children: [
+                jsx.jsx(Dropdown, {
+                  entries: entries,
+                  currentKey: page.delegationStrategy,
+                  currentLabel: labels[page.delegationStrategy] || page.delegationStrategy,
+                  label: t('strategyLabel'),
+                  menuLabel: t('strategyMenuTrigger'),
+                  idPrefix: NS + '-strategy-option-',
+                  disabled: page.masterEnabled === false,
+                  onPick: function (id) { if (id !== page.delegationStrategy) props.actions.selectDelegationStrategy(id); },
+                }, 'dropdown'),
+              ] }, 'acts'),
+            ] }, 'strategy');
+          })(),
         ] }, 'pagecard'));
 
         // Ticket 12: generic "how to connect" guidance while nothing is
@@ -3309,6 +3371,9 @@
             toggleSpecialistsFirst: function (next) {
               perform({ type: 'toggleSpecialistsFirst', value: !!next });
             },
+            selectDelegationStrategy: function (value) {
+              perform({ type: 'setDelegationStrategy', value: value });
+            },
             toggleSpecialist: function (agent, next) {
               perform({ type: 'toggleSpecialist', agent: agent, value: !!next });
             },
@@ -3525,6 +3590,7 @@
           // Pure layer mirror (parity-tested against config.js):
           AGENT_IDS: AGENT_IDS,
           FACTORY_SCHEME_ID: FACTORY_SCHEME_ID,
+          DELEGATION_STRATEGIES: DELEGATION_STRATEGIES,
           SCHEME_NAME_MAX: SCHEME_NAME_MAX,
           isPlainObject: isPlainObject,
           cloneJson: cloneJson,

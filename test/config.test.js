@@ -56,6 +56,7 @@ test('defaultConfig: master on, factory scheme selected, exactly one scheme', ()
   assert.deepEqual(config, {
     enabled: true,
     specialistsFirst: true,
+    delegationStrategy: 'balanced',
     activeScheme: FACTORY_SCHEME_ID,
     schemes: [factoryScheme()],
     externalToolPolicies: {},
@@ -317,6 +318,16 @@ test('applyAction toggleSpecialistsFirst flips only that switch', () => {
   assert.equal(applyAction(next, { type: 'toggleSpecialistsFirst', value: true }).specialistsFirst, true);
 });
 
+test('applyAction setDelegationStrategy accepts only known tiers', () => {
+  assert.equal(applyAction(defaultConfig(), { type: 'setDelegationStrategy', value: 'conservative' }).delegationStrategy, 'conservative');
+  assert.equal(applyAction(defaultConfig(), { type: 'setDelegationStrategy', value: 'aggressive' }).delegationStrategy, 'aggressive');
+  assert.equal(applyAction(defaultConfig(), { type: 'setDelegationStrategy', value: 'loud' }), null);
+  assert.equal(applyAction(defaultConfig(), { type: 'setDelegationStrategy', value: 42 }), null);
+  // normalizeConfig repairs an unknown stored tier back to the default.
+  assert.equal(normalizeConfig({ delegationStrategy: 'loud' }).delegationStrategy, 'balanced');
+  assert.equal(normalizeConfig({}).delegationStrategy, 'balanced');
+});
+
 test('applyAction toggleSpecialist flips one agent and repairs a corrupted assignment', () => {
   const corrupted = {
     enabled: true,
@@ -350,6 +361,9 @@ test('planWrite maps actions to whole-volatile-field writes with a version fence
   const specialistsFirst = planWrite(config, { type: 'toggleSpecialistsFirst', value: false });
   assert.deepEqual(specialistsFirst, [{ op: 'set', path: ['specialistsFirst'], value: false }]);
 
+  const strategy = planWrite(config, { type: 'setDelegationStrategy', value: 'conservative' });
+  assert.deepEqual(strategy, [{ op: 'set', path: ['delegationStrategy'], value: 'conservative' }]);
+
   const specialist = planWrite(config, { type: 'toggleSpecialist', agent: 'fixer', value: false });
   assert.equal(specialist.length, 1);
   assert.equal(specialist[0].op, 'set');
@@ -375,11 +389,13 @@ test('planned writes round-trip: apply them to a stored config, re-read stays st
   applyOps(planWrite(stored, { type: 'toggleSpecialist', agent: 'explorer', value: false }));
   applyOps(planWrite(stored, { type: 'toggleMaster', value: false }));
   applyOps(planWrite(stored, { type: 'toggleSpecialistsFirst', value: false }));
+  applyOps(planWrite(stored, { type: 'setDelegationStrategy', value: 'conservative' }));
   applyOps(planWrite(stored, { type: 'toggleSpecialist', agent: 'designer', value: false }));
 
   const reread = normalizeConfig(stored);
   assert.equal(reread.enabled, false);
   assert.equal(reread.specialistsFirst, false);
+  assert.equal(reread.delegationStrategy, 'conservative');
   const scheme = activeSchemeOf(reread);
   assert.equal(scheme.specialists.explorer.enabled, false);
   assert.equal(scheme.specialists.designer.enabled, false);

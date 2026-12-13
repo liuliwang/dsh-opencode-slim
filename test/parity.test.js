@@ -80,6 +80,8 @@ test('the mirror exposes every paired pure function under __test', () => {
   same(mirrored.QUERY_TOOL_PREFIXES, host.QUERY_TOOL_PREFIXES);
   same(mirrored.READ_ONLY_AGENT_IDS, host.READ_ONLY_AGENT_IDS);
   assert.equal(mirrored.MCP_TOOL_PREFIX, host.MCP_TOOL_PREFIX);
+  // ADR 0005: the delegation-strategy tier list mirrors too.
+  same(mirrored.DELEGATION_STRATEGIES, host.DELEGATION_STRATEGIES);
 });
 
 // Shared inputs: representative valid, degraded, and hostile states.
@@ -92,6 +94,8 @@ const INPUTS = [
   defaultShape(),
   { enabled: false },
   { enabled: 0, activeScheme: 9 },
+  // ADR 0005: an unknown tier normalizes to balanced in both halves.
+  { delegationStrategy: 'loud' },
   { schemes: [] },
   { schemes: [{ id: 'x' }], activeScheme: 'x' },
   { schemes: [{ id: 'x', name: 7, specialists: 'nope' }], activeScheme: 'x' },
@@ -145,6 +149,12 @@ const ACTIONS = [
   { type: 'toggleSpecialist', agent: 'chief', value: true },
   { type: 'toggleSpecialist', agent: 'explorer', value: 'yes' },
   { type: 'toggleSpecialist' },
+  // ADR 0005: the delegation-strategy action — three legal tiers plus hostile
+  // shapes (unknown tier, non-string, missing value).
+  ...['conservative', 'balanced', 'aggressive'].map((id) => ({ type: 'setDelegationStrategy', value: id })),
+  { type: 'setDelegationStrategy', value: 'loud' },
+  { type: 'setDelegationStrategy', value: 42 },
+  { type: 'setDelegationStrategy' },
   // ticket 03: scheme actions — select, create, rename, delete — in valid and
   // hostile shapes.
   { type: 'selectScheme', id: 'a' },
