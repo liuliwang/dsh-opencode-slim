@@ -465,17 +465,18 @@ test('zh page renders every row of ticket 02 in order with live switches', async
   assert.equal(getByRole(view.container, 'button', { name: '新建' }).disabled, false, '新建 stays enabled');
   assert.equal(getByRole(view.container, 'button', { name: '重命名' }).disabled, true, 'the factory scheme cannot be renamed');
   assert.equal(getByRole(view.container, 'button', { name: '删除' }).disabled, true, 'the factory scheme cannot be deleted');
-  // Button inventory (ticket 04 + 05 + 17 + 21 + 03): the page card contributes
-  // the scheme dropdown trigger + 新建/重命名/删除; every agent card contributes a
-  // model, an effort, an external-tools, a fallback model, a fallback effort
-  // trigger, and the extra-instructions save button (the read-write rows'
-  // tools trigger is disabled but still a button). Switches carry
-  // role="switch" and are excluded by the filter.
+  // Button inventory (ticket 04 + 21 + 03): the page card contributes the
+  // scheme dropdown trigger + 新建/重命名/删除; every agent card contributes a
+  // model, an effort, an external-tools trigger, the fallback chain panel's
+  // add button, and the extra-instructions save button (the read-write rows'
+  // tools trigger is disabled but still a button; ticket 05 replaced the two
+  // fallback slots with one panel whose entries are created on demand).
+  // Switches carry role="switch" and are excluded by the filter.
   const schemeButtons = getAllByRole(view.container, 'button').filter((el) => el.getAttribute('role') !== 'switch');
   assert.deepEqual(
     schemeButtons.map((el) => el.getAttribute('aria-label') ?? el.textContent).map((s) => s.slice(0, 4)),
     ['智能体团', '新建', '重命名', '删除', '智能体团', '子智能体', // the second 智能体团 is the ticket 22 help trigger; 子智能体 is the strategy dropdown
-      ...['侦察', '顾问', '设计', '修复', '观察'].flatMap(() => ['模型', '推理强度', '外部工具', '备选模型', '备选强度', '保存说明'])],
+      ...['侦察', '顾问', '设计', '修复', '观察'].flatMap(() => ['模型', '推理强度', '外部工具', '添加备选', '保存说明'])],
   );
 
   // Switches: master first, then 专家委派优先, then the five specialists in the
@@ -511,11 +512,12 @@ test('zh page renders every row of ticket 02 in order with live switches', async
   // The display-only cells keep their captions and current values.
   assert.ok(text.includes('模型'), 'model column caption');
   assert.ok(text.includes('推理强度'), 'effort column caption');
-  assert.ok(text.includes('备选模型'), 'fallback model column caption');
-  assert.ok(text.includes('备选强度'), 'fallback effort column caption');
+  assert.ok(text.includes(zhDict.fallbackChainColumn), 'fallback chain panel caption (ticket 05)');
+  assert.ok(!text.includes('备选强度'), 'the old fallback effort column caption is gone');
   assert.ok(text.includes('外部工具'), 'tools column caption');
-  // 5 agent cells; the footnote is gone, nothing else says 跟随主会话.
-  assert.ok((text.match(/跟随主会话/g) ?? []).length === 5, 'every agent shows the inherited model');
+  // Ticket 05: 5 agent model cells + 5 chain-lock notes (one per chain panel)
+  // say 跟随主会话; the footnote is gone.
+  assert.ok((text.match(/跟随主会话/g) ?? []).length === 10, 'every agent shows the inherited model');
   // 5 agent cells + 1 master-description mention (关掉后全部停用…).
   assert.ok((text.match(/全部/g) ?? []).length === 6, 'every agent shows the all-tools default');
 
@@ -557,7 +559,7 @@ test('ticket 21: one page card carries the scheme/master/preference rows, then t
   await view.unmount();
 });
 
-test('ticket 21: every specialist card is a name row over a 3-cell grid and a 2-cell sub row', async () => {
+test('ticket 21: every specialist card is a name row over a 3-cell grid and a fallback-chain panel', async () => {
   const { view } = await mountSection(pageOf(T.defaultConfig(), zhDict, connectedServices()), zhDict);
   const root = view.container;
   const cards = [...root.querySelectorAll('[class*="-card"]')];
@@ -585,15 +587,15 @@ test('ticket 21: every specialist card is a name row over a 3-cell grid and a 2-
       cells.map((cell) => cell.querySelector('[class*="-cellcaption"]').textContent),
       ['模型', '推理强度', '外部工具'],
     );
-    // Sub row: 备选模型 / 备选强度, two cells.
-    const sub = card.querySelector('[class*="-asub"]');
-    assert.ok(sub, `${agent}: sub row`);
-    const subCells = [...sub.children];
-    assert.equal(subCells.length, 2, `${agent}: two sub cells`);
-    assert.deepEqual(
-      subCells.map((cell) => cell.querySelector('[class*="-cellcaption"]').textContent),
-      ['备选模型', '备选强度'],
-    );
+    // Fallback chain panel (ticket 05): one 备选模型链 panel below the grid.
+    // On the fresh default (primary on 跟随主会话) it shows no entries, a
+    // disabled add button, and the group-lock note.
+    const panel = card.querySelector('[class*="-fbpanel"]');
+    assert.ok(panel, `${agent}: fallback chain panel`);
+    assert.equal(panel.querySelector('[class*="-cellcaption"]').textContent, zhDict.fallbackChainColumn);
+    assert.equal(panel.querySelectorAll('button').length, 1, `${agent}: only the add button on a fresh chain`);
+    assert.equal(panel.querySelector('[class*="-fbadd"]').disabled, true, `${agent}: add disabled while the primary follows`);
+    assert.ok(panel.textContent.includes(zhDict.fallbackGroupLockNote), `${agent}: group-lock note`);
   });
   await view.unmount();
 });
@@ -690,8 +692,10 @@ test('master off: every other control greys out but every setting stays visible'
   assert.equal(strategyTrigger.disabled, true, 'the strategy dropdown greys out while the master is off');
   // Greyed rows keep their content (设置保留): cells still show their values.
   const text = view.container.textContent;
-  // 5 cells + the master description (关掉后全部停用); the footnote is gone.
-  assert.ok((text.match(/跟随主会话/g) ?? []).length === 5);
+  // Ticket 05: 5 model triggers + 5 chain-lock notes under the chain panels
+  // (the panels replace the old 备选模型/备选强度 sub row), plus the master
+  // description (关掉后全部停用); the footnote is gone.
+  assert.ok((text.match(/跟随主会话/g) ?? []).length === 10);
   assert.ok((text.match(/全部/g) ?? []).length === 6);
   for (const el of switches.slice(1)) {
     assert.ok(el.closest('[class*="-muted"]') !== null, 'the row is visually muted');

@@ -216,6 +216,9 @@
   /** Max scheme-name length after trimming (spec B: 1–40 characters). */
   var SCHEME_NAME_MAX = 40;
 
+  /** Ticket 05 (ADR 0008): at most three ordered fallback routes per specialist. */
+  var MAX_FALLBACKS = 3;
+
   function isPlainObject(value) {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
   }
@@ -229,8 +232,10 @@
       enabled: true,
       model: 'inherit',
       effort: 'default',
-      fallbackModel: 'inherit',
-      fallbackEffort: 'default',
+      // Ticket 05 (ADR 0008): ordered fallback list replacing the legacy
+      // fallbackModel/fallbackEffort single slot; entries are concrete routes
+      // ({provider, model, effort}) or the '' placeholder addFallback writes.
+      fallbacks: [],
       externalTools: 'all',
       // Ticket 03 (upstream-parity): extra instructions appended after the
       // factory prompt; '' keeps the prompt untouched.
@@ -252,17 +257,47 @@
     return isPlainObject(value) && typeof value.provider === 'string' && typeof value.model === 'string';
   }
 
+  /** Repair one fallback-list entry into schema-valid shape (ADR 0008): a
+   * non-string provider/model repairs to '' (the unset placeholder addFallback
+   * writes), an unknown effort repairs to 'default' — tiers are
+   * catalog-dependent, so stored values stay plain strings. */
+  function normalizeFallbackEntry(value) {
+    var entry = isPlainObject(value) ? cloneJson(value) : {};
+    return {
+      provider: typeof entry.provider === 'string' ? entry.provider : '',
+      model: typeof entry.model === 'string' ? entry.model : '',
+      effort: typeof entry.effort === 'string' ? entry.effort : 'default',
+    };
+  }
+
+  /** A concrete fallback entry: both the provider and the model are set. */
+  function isConcreteFallback(entry) {
+    return isPlainObject(entry)
+      && typeof entry.provider === 'string' && entry.provider !== ''
+      && typeof entry.model === 'string' && entry.model !== '';
+  }
+
   /** Repair one assignment object into schema-valid shape (never mutating input). */
   function normalizeAssignment(value) {
     var out = isPlainObject(value) ? cloneJson(value) : {};
     out.enabled = typeof out.enabled === 'boolean' ? out.enabled : true;
     out.model = isModelRef(out.model) ? out.model : 'inherit';
     out.effort = typeof out.effort === 'string' ? out.effort : 'default';
-    // Ticket 15 fallback slot: 'inherit' (= no fallback, current behavior) or
-    // a model ref; a bad value is repaired back to 'inherit', never dropped —
-    // stored schemes keep every field they were written with.
-    out.fallbackModel = isModelRef(out.fallbackModel) ? out.fallbackModel : 'inherit';
-    out.fallbackEffort = typeof out.fallbackEffort === 'string' ? out.fallbackEffort : 'default';
+    // Ticket 05 (ADR 0008): the ordered fallback list replaced the legacy
+    // fallbackModel/fallbackEffort single slot. A stored legacy shape migrates
+    // into the list on read (a concrete legacy slot becomes entry 0); the old
+    // fields are dropped afterwards, so the next whole-schemes write stores the
+    // converged shape and the migration happens exactly once. Entries repair
+    // item by item and the list truncates to MAX_FALLBACKS.
+    if (Array.isArray(out.fallbacks)) {
+      out.fallbacks = out.fallbacks.slice(0, MAX_FALLBACKS).map(normalizeFallbackEntry);
+    } else if (isModelRef(out.fallbackModel)) {
+      out.fallbacks = [normalizeFallbackEntry({ provider: out.fallbackModel.provider, model: out.fallbackModel.model, effort: out.fallbackEffort })];
+    } else {
+      out.fallbacks = [];
+    }
+    delete out.fallbackModel;
+    delete out.fallbackEffort;
     var tools = out.externalTools;
     var validList = Array.isArray(tools) && tools.every(function (item) { return typeof item === 'string'; });
     out.externalTools = tools === 'all' || validList ? (tools === 'all' ? 'all' : tools.slice()) : 'all';
@@ -510,33 +545,58 @@
     }
     if (action.type === 'selectFallbackModel') {
       if (AGENT_IDS.indexOf(action.agent) === -1) return null;
+      if (!Number.isInteger(action.index) || action.index < 0) return null;
       var fbModel = action.model;
-      if (fbModel !== 'inherit' && !isModelRef(fbModel)) return null;
+      // Ticket 05: a list entry is always a concrete route — 跟随主会话 is the
+      // empty list, not an entry state; removal goes through removeFallback.
+      if (!isModelRef(fbModel)) return null;
       var fbScheme = activeSchemeOf(next);
       if (fbScheme === null) return null;
       // The whole fallback group is locked while the primary model follows
-      // the main session (spec H, ticket 17): no fallback write may slip
+      // the main session (spec H, tickets 17/05): no fallback write slips
       // through in that state.
       if (normalizeAssignment(fbScheme.specialists[action.agent]).model === 'inherit') return null;
-      // Shape-only validation on purpose (same as selectModel): the catalog
-      // gates which options the UI lists, but stored settings stay
-      // catalog-independent so schemes survive catalogs changing underneath
-      // them (spec B: plain stored values).
-      var fbWritten = fbModel === 'inherit'
-        ? 'inherit'
-        : { provider: fbModel.provider, model: fbModel.model };
-      return withSpecialistField(next, action.agent, 'fallbackModel', fbWritten);
+      var fbAssignment = normalizeAssignment(fbScheme.specialists[action.agent]);
+      if (action.index >= fbAssignment.fallbacks.length) return null;
+      return withFallbackEntry(next, action.agent, action.index, {
+        provider: fbModel.provider,
+        model: fbModel.model,
+      });
     }
     if (action.type === 'selectFallbackEffort') {
       if (AGENT_IDS.indexOf(action.agent) === -1) return null;
+      if (!Number.isInteger(action.index) || action.index < 0) return null;
       if (typeof action.effort !== 'string' || action.effort === '') return null;
       var fbeScheme = activeSchemeOf(next);
       if (fbeScheme === null) return null;
       var fbeAssignment = normalizeAssignment(fbeScheme.specialists[action.agent]);
       // Locked while the primary model follows the main session (group lock)
-      // or the fallback model itself follows (spec H): no write slips through.
-      if (fbeAssignment.model === 'inherit' || fbeAssignment.fallbackModel === 'inherit') return null;
-      return withSpecialistField(next, action.agent, 'fallbackEffort', action.effort);
+      // or the entry's own model is unset (two-stage lock, per entry — spec H):
+      // no write slips through.
+      if (fbeAssignment.model === 'inherit') return null;
+      if (action.index >= fbeAssignment.fallbacks.length) return null;
+      if (!isConcreteFallback(fbeAssignment.fallbacks[action.index])) return null;
+      return withFallbackEntry(next, action.agent, action.index, { effort: action.effort });
+    }
+    if (action.type === 'addFallback') {
+      if (AGENT_IDS.indexOf(action.agent) === -1) return null;
+      var addScheme = activeSchemeOf(next);
+      if (addScheme === null) return null;
+      // Group lock (spec H): no fallback write while the primary follows.
+      if (normalizeAssignment(addScheme.specialists[action.agent]).model === 'inherit') return null;
+      var addAssignment = normalizeAssignment(addScheme.specialists[action.agent]);
+      if (addAssignment.fallbacks.length >= MAX_FALLBACKS) return null;
+      return withFallbackEntry(next, action.agent, addAssignment.fallbacks.length, { provider: '', model: '', effort: 'default' });
+    }
+    if (action.type === 'removeFallback') {
+      if (AGENT_IDS.indexOf(action.agent) === -1) return null;
+      if (!Number.isInteger(action.index) || action.index < 0) return null;
+      var rmScheme = activeSchemeOf(next);
+      if (rmScheme === null) return null;
+      if (normalizeAssignment(rmScheme.specialists[action.agent]).model === 'inherit') return null;
+      var rmAssignment = normalizeAssignment(rmScheme.specialists[action.agent]);
+      if (action.index >= rmAssignment.fallbacks.length) return null;
+      return withoutFallbackEntry(next, action.agent, action.index);
     }
     if (action.type === 'selectExternalTools') {
       // Only the read-only agents (侦察/顾问/观察) may narrow their tool set;
@@ -588,6 +648,48 @@
     return next;
   }
 
+  /** Patch one fallback-list entry (ticket 05): merges the given fields into
+   * the entry at `index` and stores the whole assignment back. */
+  function withFallbackEntry(next, agent, index, patch) {
+    var scheme = activeSchemeOf(next);
+    if (scheme === null) return null;
+    var schemeIndex = -1;
+    for (var w = 0; w < next.schemes.length; w++) {
+      if (next.schemes[w] === scheme) schemeIndex = w;
+    }
+    var assignment = normalizeAssignment(scheme.specialists[agent]);
+    var specialists = cloneJson(scheme.specialists);
+    specialists[agent] = cloneJson(assignment);
+    var fallbacks = specialists[agent].fallbacks.slice();
+    fallbacks[index] = { ...fallbacks[index], ...patch };
+    specialists[agent].fallbacks = fallbacks;
+    var nextScheme = cloneJson(scheme);
+    nextScheme.specialists = specialists;
+    next.schemes[schemeIndex] = nextScheme;
+    return next;
+  }
+
+  /** Remove the fallback-list entry at `index` (ticket 05) and store the whole
+   * assignment back. */
+  function withoutFallbackEntry(next, agent, index) {
+    var scheme = activeSchemeOf(next);
+    if (scheme === null) return null;
+    var schemeIndex = -1;
+    for (var w = 0; w < next.schemes.length; w++) {
+      if (next.schemes[w] === scheme) schemeIndex = w;
+    }
+    var assignment = normalizeAssignment(scheme.specialists[agent]);
+    var specialists = cloneJson(scheme.specialists);
+    specialists[agent] = cloneJson(assignment);
+    var fallbacks = specialists[agent].fallbacks.slice();
+    fallbacks.splice(index, 1);
+    specialists[agent].fallbacks = fallbacks;
+    var nextScheme = cloneJson(scheme);
+    nextScheme.specialists = specialists;
+    next.schemes[schemeIndex] = nextScheme;
+    return next;
+  }
+
   /**
    * Turn one user action into settings path operations (version-checked writes).
    * Whole-top-level-field writes only: every path targets a volatile field, the
@@ -622,7 +724,8 @@
       return [{ op: 'set', path: ['externalToolPolicies'], value: next.externalToolPolicies }];
     }
     // toggleSpecialist, renameScheme, selectModel, selectEffort,
-    // selectFallbackModel, selectFallbackEffort and selectExternalTools only
+    // selectFallbackModel, selectFallbackEffort, addFallback, removeFallback,
+    // setPromptAppend and selectExternalTools only
     // touch the schemes subtree.
     return [{ op: 'set', path: ['schemes'], value: next.schemes }];
   }
@@ -1169,6 +1272,11 @@
     strategyMenuTrigger: '选择调用策略',
     modelColumn: '模型',
     effortColumn: '推理强度',
+    fallbackChainColumn: '备选模型链',
+    fallbackAdd: '添加备选',
+    fallbackRemove: '移除',
+    fallbackGroupLockNote: '主模型跟随主会话时，备选链不可编辑',
+    fallbackCapNote: '最多 3 条，已满',
     fallbackModelColumn: '备选模型',
     fallbackEffortColumn: '备选强度',
     // Ticket 03 (upstream-parity): the per-specialist extra-instructions
@@ -1275,6 +1383,11 @@
     strategyMenuTrigger: 'Choose a delegation strategy',
     modelColumn: 'Model',
     effortColumn: 'Effort',
+    fallbackChainColumn: 'Fallback chain',
+    fallbackAdd: 'Add fallback',
+    fallbackRemove: 'Remove',
+    fallbackGroupLockNote: 'The chain is locked while the primary model follows the main session',
+    fallbackCapNote: 'Up to 3 entries',
     fallbackModelColumn: 'Fallback model',
     fallbackEffortColumn: 'Fallback effort',
     // Ticket 03 (upstream-parity): the per-specialist extra-instructions
@@ -1533,56 +1646,73 @@
           }
         }
       }
-      // Fallback model/effort cells (ticket 17). The whole fallback group
-      // locks to 「跟随」 while the primary model follows the main session
-      // (spec H); the fallback effort additionally locks while the fallback
-      // model itself follows, exactly mirroring the primary effort control.
-      // The fallback model dropdown shares the primary model list (spec H:
-      // same catalog view, 「跟随主会话」 first, grouped models with the
-      // 「当前不可用」 tag) — entries are only rebuilt when the group unlocks.
+      // Fallback chain (ticket 05, ADR 0008). Each entry carries its own
+      // model + effort pair; the whole group locks to 「跟随」 while the
+      // primary model follows the main session (spec H), and one entry's
+      // effort half locks while that entry's own model is unset (the
+      // two-stage lock, per entry — the group-level shape mirrors the
+      // legacy slot behavior the primary route already has).
+      // Model dropdowns share the primary model list (same catalog view,
+      // 「跟随主会话」 first, grouped with the 「当前不可用」 tag); effort
+      // dropdowns follow the entry's own model's tiers. Entries are only
+      // rebuilt when their half unlocks (ticket 18 dedupe, per entry).
       var fallbackLocked = a.model === 'inherit';
       var fallbackModelEntries = fallbackLocked ? null : modelEntries;
-      var fallbackModelLabel;
-      if (fallbackLocked) {
-        fallbackModelLabel = copy.follow;
-      } else if (a.fallbackModel === 'inherit') {
-        fallbackModelLabel = copy.followMain;
-      } else {
-        var knownFallback = view !== null
-          ? findCatalogModel(view, a.fallbackModel.provider, a.fallbackModel.model)
-          : null;
-        fallbackModelLabel = knownFallback !== null
-          ? knownFallback.name
-          : a.fallbackModel.provider + ' · ' + a.fallbackModel.model;
-      }
-      var fallbackEffortLocked = fallbackLocked || a.fallbackModel === 'inherit';
-      // Computed once for both consumers below (entries build and label
-      // lookup run on the same unlocked path — ticket 18 dedupe); empty when
-      // locked or the catalog view is missing.
-      var fallbackEffortTiers = !fallbackEffortLocked && view !== null ? effortTiers(view, a.fallbackModel).tiers : [];
-      var fallbackEffortEntries = null;
-      if (!fallbackEffortLocked) {
-        fallbackEffortEntries = [{ kind: 'option', key: 'default', value: 'default', label: copy.defaultEffort, tag: null }];
-        for (var fe = 0; fe < fallbackEffortTiers.length; fe++) {
-          fallbackEffortEntries.push({
-            kind: 'option',
-            key: fallbackEffortTiers[fe].id,
-            value: fallbackEffortTiers[fe].id,
-            label: fallbackEffortTiers[fe].name,
-            tag: null,
-          });
+      var fallbackChain = [];
+      for (var fb = 0; fb < a.fallbacks.length; fb++) {
+        var entry = a.fallbacks[fb];
+        var entryConcrete = entry.provider !== '' && entry.model !== '';
+        var entryModelLabel;
+        if (entryConcrete) {
+          var knownFallback = view !== null
+            ? findCatalogModel(view, entry.provider, entry.model)
+            : null;
+          entryModelLabel = knownFallback !== null
+            ? knownFallback.name
+            : entry.provider + ' · ' + entry.model;
+        } else {
+          entryModelLabel = copy.followMain;
         }
-      }
-      var fallbackEffortLabel;
-      if (fallbackEffortLocked) {
-        fallbackEffortLabel = copy.follow;
-      } else if (a.fallbackEffort === 'default') {
-        fallbackEffortLabel = copy.defaultEffort;
-      } else {
-        fallbackEffortLabel = a.fallbackEffort;
-        for (var fk = 0; fk < fallbackEffortTiers.length; fk++) {
-          if (fallbackEffortTiers[fk].id === a.fallbackEffort) fallbackEffortLabel = fallbackEffortTiers[fk].name;
+        var entryEffortLocked = fallbackLocked || !entryConcrete;
+        var entryEffortTiers = !entryEffortLocked && view !== null
+          ? effortTiers(view, { provider: entry.provider, model: entry.model }).tiers
+          : [];
+        var entryEffortEntries = null;
+        if (!entryEffortLocked) {
+          entryEffortEntries = [{ kind: 'option', key: 'default', value: 'default', label: copy.defaultEffort, tag: null }];
+          for (var fe = 0; fe < entryEffortTiers.length; fe++) {
+            entryEffortEntries.push({
+              kind: 'option',
+              key: entryEffortTiers[fe].id,
+              value: entryEffortTiers[fe].id,
+              label: entryEffortTiers[fe].name,
+              tag: null,
+            });
+          }
         }
+        var entryEffortLabel;
+        if (entryEffortLocked) {
+          entryEffortLabel = copy.follow;
+        } else if (entry.effort === 'default') {
+          entryEffortLabel = copy.defaultEffort;
+        } else {
+          entryEffortLabel = entry.effort;
+          for (var fk = 0; fk < entryEffortTiers.length; fk++) {
+            if (entryEffortTiers[fk].id === entry.effort) entryEffortLabel = entryEffortTiers[fk].name;
+          }
+        }
+        fallbackChain.push({
+          index: fb,
+          // An unset entry follows the main session until a model is picked:
+          // reuse the 'inherit' key so the shared list marks 「跟随主会话」.
+          modelKey: entryConcrete ? entry.provider + '/' + entry.model : 'inherit',
+          modelLabel: entryModelLabel,
+          modelEntries: fallbackModelEntries,
+          effortLocked: entryEffortLocked,
+          effortKey: entry.effort,
+          effortLabel: entryEffortLabel,
+          effortEntries: entryEffortEntries,
+        });
       }
       agents.push({
         agent: agent,
@@ -1603,13 +1733,9 @@
         effortLabel: effortLabel,
         effortEntries: effortEntries,
         fallbackLocked: fallbackLocked,
-        fallbackModelKey: a.fallbackModel === 'inherit' ? 'inherit' : a.fallbackModel.provider + '/' + a.fallbackModel.model,
-        fallbackModelLabel: fallbackModelLabel,
-        fallbackModelEntries: fallbackModelEntries,
-        fallbackEffortLocked: fallbackEffortLocked,
-        fallbackEffortKey: a.fallbackEffort,
-        fallbackEffortLabel: fallbackEffortLabel,
-        fallbackEffortEntries: fallbackEffortEntries,
+        fallbackChain: fallbackChain,
+        fallbackCount: a.fallbacks.length,
+        fallbackFull: a.fallbacks.length >= MAX_FALLBACKS,
         externalLabel: externalLabel,
         externalMode: externalMode,
         externalDisabled: externalDisabled,
@@ -1901,51 +2027,90 @@
             onSetPolicy: typeof props.onSetPolicy === 'function' ? props.onSetPolicy : undefined,
           }, 'menu'),
         ] }, 'cell-tools');
-        // Ticket 17: the fallback pair (备选模型 / 备选强度) lives in the sub row
-        // under the grid. Same Dropdown control and accessibility behavior as
-        // the primary route; the model cell additionally cannot open while
-        // the primary model follows the main session (group lock), and the
-        // effort cell cannot open while the fallback model itself follows.
-        var fbModelCell = jsx.jsxs('div', { className: CSS_PREFIX + '-cell', children: [
-          jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('fallbackModelColumn') }, 'cap'),
-          jsx.jsx(Dropdown, {
-            entries: agent.fallbackModelEntries !== null && agent.fallbackModelEntries !== undefined
-              ? agent.fallbackModelEntries
-              : [],
-            currentKey: agent.fallbackModelKey,
-            currentLabel: agent.fallbackModelLabel,
-            label: t('fallbackModelColumn'),
-            menuLabel: agent.name + ' · ' + t('fallbackModelColumn'),
-            idPrefix: NS + '-fallback-model-option-' + agent.agent + '-',
-            emptyText: emptyText,
-            emptyRetry: emptyRetry,
-            retryLabel: t('catalogRetry'),
-            onRetry: emptyRetry ? props.onRetryCatalog : undefined,
-            disabled: agent.enabled === false || agent.fallbackLocked === true,
-            bad: false,
-            onPick: typeof props.onSelectFallbackModel === 'function' ? props.onSelectFallbackModel : undefined,
-          }, 'dropdown'),
-        ] }, 'cell-fallback-model');
-        var fbEffortCell = jsx.jsxs('div', { className: CSS_PREFIX + '-cell', children: [
-          jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('fallbackEffortColumn') }, 'cap'),
-          jsx.jsx(Dropdown, {
-            entries: agent.fallbackEffortEntries !== null && agent.fallbackEffortEntries !== undefined
-              ? agent.fallbackEffortEntries
-              : [],
-            currentKey: agent.fallbackEffortKey,
-            currentLabel: agent.fallbackEffortLabel,
-            label: t('fallbackEffortColumn'),
-            menuLabel: agent.name + ' · ' + t('fallbackEffortColumn'),
-            idPrefix: NS + '-fallback-effort-option-' + agent.agent + '-',
-            emptyText: emptyText,
-            emptyRetry: emptyRetry,
-            retryLabel: t('catalogRetry'),
-            onRetry: emptyRetry ? props.onRetryCatalog : undefined,
-            disabled: agent.enabled === false || agent.fallbackEffortLocked === true,
-            bad: false,
-            onPick: typeof props.onSelectFallbackEffort === 'function' ? props.onSelectFallbackEffort : undefined,
-          }, 'dropdown'),
-        ] }, 'cell-fallback-effort');
+        // Ticket 05 (ADR 0008): the fallback chain panel replaces the legacy
+        // single-slot pair. One row per entry (model + effort dropdowns +
+        // remove button), an 添加备选 button under the rows, and the lock/cap
+        // notes as muted lines. Controls reuse the same Dropdown behavior as
+        // the primary route; a locked group renders every row with 跟随
+        // labels and no menus, an entry with an unset model keeps its effort
+        // half locked (two-stage lock, per entry).
+        var fbEntries = [];
+        for (var fbi = 0; fbi < agent.fallbackChain.length; fbi++) {
+          // A fresh scope per row: a bare var capture would point every
+          // row's handlers at the last entry of the loop.
+          (function (entry) {
+            var entryNo = entry.index + 1;
+            fbEntries.push(jsx.jsxs('div', { className: CSS_PREFIX + '-fbentry', children: [
+              jsx.jsx('span', { className: CSS_PREFIX + '-fbno', children: String(entryNo) }, 'no'),
+              jsx.jsx(Dropdown, {
+                entries: entry.modelEntries !== null && entry.modelEntries !== undefined ? entry.modelEntries : [],
+                currentKey: entry.modelKey,
+                currentLabel: entry.modelLabel,
+                label: t('fallbackModelColumn'),
+                menuLabel: agent.name + ' · ' + t('fallbackModelColumn') + ' ' + entryNo,
+                idPrefix: NS + '-fallback-model-option-' + agent.agent + '-' + entryNo + '-',
+                emptyText: emptyText,
+                emptyRetry: emptyRetry,
+                retryLabel: t('catalogRetry'),
+                onRetry: emptyRetry ? props.onRetryCatalog : undefined,
+                disabled: agent.enabled === false || agent.fallbackLocked === true,
+                bad: false,
+                onPick: typeof props.onSelectFallbackModel === 'function'
+                  ? function (value) { props.onSelectFallbackModel(entry.index, value); }
+                  : undefined,
+              }, 'model'),
+              jsx.jsx(Dropdown, {
+                entries: entry.effortEntries !== null && entry.effortEntries !== undefined ? entry.effortEntries : [],
+                currentKey: entry.effortKey,
+                currentLabel: entry.effortLabel,
+                label: t('fallbackEffortColumn'),
+                menuLabel: agent.name + ' · ' + t('fallbackEffortColumn') + ' ' + entryNo,
+                idPrefix: NS + '-fallback-effort-option-' + agent.agent + '-' + entryNo + '-',
+                emptyText: emptyText,
+                emptyRetry: emptyRetry,
+                retryLabel: t('catalogRetry'),
+                onRetry: emptyRetry ? props.onRetryCatalog : undefined,
+                disabled: agent.enabled === false || entry.effortLocked === true,
+                bad: false,
+                onPick: typeof props.onSelectFallbackEffort === 'function'
+                  ? function (value) { props.onSelectFallbackEffort(entry.index, value); }
+                  : undefined,
+              }, 'effort'),
+              jsx.jsx('button', {
+                type: 'button',
+                className: CSS_PREFIX + '-btn ' + CSS_PREFIX + '-fbremove',
+                disabled: agent.enabled === false || agent.fallbackLocked === true,
+                'aria-label': agent.name + ' · ' + t('fallbackRemove') + ' ' + entryNo,
+                onClick: typeof props.onRemoveFallback === 'function'
+                  ? function () { props.onRemoveFallback(entry.index); }
+                  : undefined,
+                children: t('fallbackRemove'),
+              }, 'remove'),
+            ] }, 'fb-' + entryNo));
+          })(agent.fallbackChain[fbi]);
+        }
+        var fbNotes = [];
+        if (agent.fallbackLocked === true) fbNotes.push(t('fallbackGroupLockNote'));
+        if (agent.fallbackFull === true) fbNotes.push(t('fallbackCapNote'));
+        var fbPanel = jsx.jsxs('div', { className: CSS_PREFIX + '-fbpanel', children: [
+          jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('fallbackChainColumn') }, 'cap'),
+          fbEntries.length > 0
+            ? jsx.jsx('div', { className: CSS_PREFIX + '-fbrows', children: fbEntries }, 'rows')
+            : null,
+          fbNotes.length > 0
+            ? jsx.jsx('div', { className: CSS_PREFIX + '-fbnotes', children: fbNotes.map(function (note, ni) {
+                return jsx.jsx('p', { className: CSS_PREFIX + '-fbnote', children: note }, 'n' + ni);
+              }) }, 'notes')
+            : null,
+          jsx.jsx('button', {
+            type: 'button',
+            className: CSS_PREFIX + '-btn ' + CSS_PREFIX + '-fbadd',
+            disabled: agent.enabled === false || agent.fallbackLocked === true || agent.fallbackFull === true,
+            'aria-label': t('fallbackAdd'),
+            onClick: typeof props.onAddFallback === 'function' ? props.onAddFallback : undefined,
+            children: t('fallbackAdd'),
+          }, 'add'),
+        ] }, 'fbpanel');
         // Ticket 21: the two long soft warnings collapse to the one-line gray
         // note on the card; the positive standing sentence renders verbatim.
         // Matching goes through t() so every face compares against its own
@@ -2018,7 +2183,7 @@
             }, 'switch'),
           ] }, 'arow'),
           jsx.jsxs('div', { className: CSS_PREFIX + '-agrid', children: [modelCell, effortCell, toolsCell] }, 'agrid'),
-          jsx.jsxs('div', { className: CSS_PREFIX + '-asub', children: [fbModelCell, fbEffortCell] }, 'asub'),
+          jsx.jsxs('div', { className: CSS_PREFIX + '-asub', children: [fbPanel] }, 'asub'),
           // Ticket 03 (upstream-parity): the extra-instructions editor sits
           // with the editor rows (under the fallback sub row), before the
           // status lines. Uncontrolled textarea with onInput — the same
@@ -2970,8 +3135,10 @@
               onToggle: function (next) { props.actions.toggleSpecialist(agent.agent, next); },
               onSelectModel: function (value) { props.actions.selectModel(agent.agent, value); },
               onSelectEffort: function (value) { props.actions.selectEffort(agent.agent, value); },
-              onSelectFallbackModel: function (value) { props.actions.selectFallbackModel(agent.agent, value); },
-              onSelectFallbackEffort: function (value) { props.actions.selectFallbackEffort(agent.agent, value); },
+              onSelectFallbackModel: function (index, value) { props.actions.selectFallbackModel(agent.agent, index, value); },
+              onSelectFallbackEffort: function (index, value) { props.actions.selectFallbackEffort(agent.agent, index, value); },
+              onAddFallback: function () { props.actions.addFallback(agent.agent); },
+              onRemoveFallback: function (index) { props.actions.removeFallback(agent.agent, index); },
               onToggleExternalTools: function (serviceId, checked) {
                 // The toggle→config mapping is a pure derivation (parity
                 // mirror): compute the next explicit list from the row's
@@ -3692,11 +3859,17 @@
             selectEffort: function (agent, effort) {
               perform({ type: 'selectEffort', agent: agent, effort: effort });
             },
-            selectFallbackModel: function (agent, model) {
-              perform({ type: 'selectFallbackModel', agent: agent, model: model });
+            selectFallbackModel: function (agent, index, model) {
+              perform({ type: 'selectFallbackModel', agent: agent, index: index, model: model });
             },
-            selectFallbackEffort: function (agent, effort) {
-              perform({ type: 'selectFallbackEffort', agent: agent, effort: effort });
+            selectFallbackEffort: function (agent, index, effort) {
+              perform({ type: 'selectFallbackEffort', agent: agent, index: index, effort: effort });
+            },
+            addFallback: function (agent) {
+              perform({ type: 'addFallback', agent: agent });
+            },
+            removeFallback: function (agent, index) {
+              perform({ type: 'removeFallback', agent: agent, index: index });
             },
             selectExternalTools: function (agent, value) {
               perform({ type: 'selectExternalTools', agent: agent, value: value });

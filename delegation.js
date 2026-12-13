@@ -36,8 +36,9 @@
 //     names, and retries on the host's DUPLICATE_AGENT_NAME error code, which
 //     is thrown before any state is reserved — retrying with the next suffix
 //     is safe.
-//   * Model assignment (ticket 07/15): each specialist's live `model`/`effort`
-//     assignment (plus its `fallbackModel`/`fallbackEffort` slot) is read per
+//   * Model assignment (ticket 07/05): each specialist's live `model`/`effort`
+//     assignment (plus its ordered `fallbacks` chain, up to MAX_FALLBACKS=3
+//     entries of {provider, model, effort}) is read per
 //     delegation call and shipped to the spawn spec as `agentOptions` (DSH
 //     `AgentOptions`: {provider, model, reasoningEffort?}): `inherit` omits
 //     the field entirely; 「默认」 effort sends the model only. Before
@@ -47,10 +48,10 @@
 //     index.ts:913), which rejects unregistered providers (NO_ADAPTER),
 //     unknown models (UNKNOWN_MODEL) and unsupported efforts
 //     (UNSUPPORTED_REASONING_EFFORT) before any child exists. A preflight
-//     failure walks the chain 指派模型 → 备选模型 → 跟随主会话 (ticket 15):
-//     a configured fallback is preflighted with the same helper and the child
-//     spawns on it (with fallbackEffort) when it passes; only when no
-//     configured route survives does the child spawn on the parent's route.
+//     failure walks the chain 指派模型 → 备选模型 → 跟随主会话 (ticket 05):
+//     the first concrete fallback entry is preflighted with the same helper
+//     and the child spawns on it (with its effort) when it passes; only when
+//     no configured route survives does the child spawn on the parent's route.
 //     The tool result always names the route actually used and carries the
 //     full reason. Runtime-only model failures (ticket 16): the child still
 //     settles with stopReason 'error' and the subagent manager injects the
@@ -141,8 +142,8 @@ export function enabledSpecialists(config) {
 /**
  * Read the live model assignment of one specialist from the volatile config
  * (fresh on every call, so a settings change applies to the next delegation).
- * Returns the normalized assignment ({enabled, model, effort, fallbackModel,
- * fallbackEffort, externalTools}) or undefined when the active scheme has no
+ * Returns the normalized assignment ({enabled, model, effort, fallbacks,
+ * externalTools}) or undefined when the active scheme has no
  * entry for the code — note that normalizeAssignment coerces a malformed model
  * ref back to 'inherit', so a hand-edited scheme can never leak a broken route
  * into the spawn spec.
@@ -170,24 +171,27 @@ export function assignmentAgentOptions(assignment) {
 }
 
 /**
- * Map one assignment's fallback slot onto the same spawn `agentOptions` shape
- * (ticket 15). 'inherit'/missing → undefined (no fallback configured); a
- * concrete fallbackModel → {provider, model} with fallbackEffort semantics
- * identical to assignmentAgentOptions. The slot is inactive whenever the
- * primary model is 'inherit' — the chain 指派模型 → 备选模型 → 跟随主会话
- * only ever starts from an assigned route (spec D: 跟随主会话 has nothing to
- * fall back from, and the fallback fields are locked in the UI for it).
+ * Map one assignment's fallback chain onto the same spawn `agentOptions`
+ * shape (ticket 05, replacing ticket 15's single slot). The first concrete
+ * entry of `fallbacks` (provider and model both set) is the configured
+ * fallback route; its effort rides along like `fallbackEffort` did.
+ * Unconfigured (no concrete entry) → undefined. The chain is inactive
+ * whenever the primary model is 'inherit' — the chain 指派模型 → 备选模型 →
+ * 跟随主会话 only ever starts from an assigned route (spec D: 跟随主会话 has
+ * nothing to fall back from, and the chain is locked in the UI for it).
  */
 export function assignmentFallbackOptions(assignment) {
   if (assignment?.model === undefined || assignment.model === 'inherit') return undefined;
-  const fallback = assignment?.fallbackModel;
-  if (fallback === undefined || fallback === 'inherit') return undefined;
+  const fallback = (assignment.fallbacks ?? []).find(
+    (entry) => entry.provider !== '' && entry.model !== '',
+  );
+  if (fallback === undefined) return undefined;
   return {
     provider: fallback.provider,
     model: fallback.model,
-    ...(assignment.fallbackEffort === 'default' || !assignment.fallbackEffort
+    ...(fallback.effort === 'default' || !fallback.effort
       ? {}
-      : { reasoningEffort: assignment.fallbackEffort }),
+      : { reasoningEffort: fallback.effort }),
   };
 }
 

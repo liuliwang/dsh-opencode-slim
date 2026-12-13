@@ -39,16 +39,20 @@ const AssignmentSchema = z.object({
     ])
     .default('inherit'),
   effort: z.string().default('default'),
-  // Ticket 15 fallback slot: 'inherit' (= no fallback configured) or a model
-  // ref the delegation preflight may fall back to. Same normalization as the
-  // primary route (config.js normalizeAssignment).
-  fallbackModel: z
-    .union([
-      z.const('inherit'),
-      z.object({ provider: z.string().required(), model: z.string().required() }),
-    ])
-    .default('inherit'),
-  fallbackEffort: z.string().default('default'),
+  // Ticket 05 fallback chain: an ordered list (max MAX_FALLBACKS=3) of
+  // {provider, model, effort} routes the delegation preflight tries in order.
+  // An empty list means 跟随主会话. Legacy single-slot writes
+  // (fallbackModel/fallbackEffort) are migrated by the pure layer's
+  // normalizeAssignment (config.js) on the next read.
+  fallbacks: z
+    .array(
+      z.object({
+        provider: z.string().default(''),
+        model: z.string().default(''),
+        effort: z.string().default('default'),
+      }),
+    )
+    .default([]),
   externalTools: z.union([z.const('all'), z.array(z.string())]).default('all'),
   // Ticket 03 (upstream-parity): extra instructions appended after the
   // specialist's factory prompt. Stored verbatim; '' keeps the prompt.

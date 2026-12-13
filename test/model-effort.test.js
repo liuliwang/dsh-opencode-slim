@@ -87,11 +87,10 @@ test('selectEffort writes effort; the lock rejects it while the model is inherit
     enabled: true,
     model: { provider: 'openai', model: 'gpt-6' },
     effort: 'high',
-    fallbackModel: 'inherit',
-    fallbackEffort: 'default',
+    fallbacks: [],
     externalTools: 'all',
     promptAppend: '',
-  });
+  }, 'selectEffort keeps the empty chain intact');
 });
 
 test('model and effort actions are shape-validating and never mutate the input', () => {

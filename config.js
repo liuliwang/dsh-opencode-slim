@@ -16,7 +16,8 @@
 //
 //   Scheme      { id: string, name: string, specialists: Record<agent, Assignment> }
 //   Assignment  { enabled: boolean, model: 'inherit' | { provider, model },
-//                 effort: string, externalTools: 'all' | string[] }
+//                 effort: string, fallbacks: Array<{provider, model, effort}>,
+//                 externalTools: 'all' | string[], promptAppend: string }
 //
 // Read-time normalization (normalizeConfig) repairs anything a hand edit or an
 // older version may have written WITHOUT losing data: unknown fields and
@@ -33,6 +34,9 @@ export const DELEGATION_STRATEGIES = ['conservative', 'balanced', 'aggressive'];
 /** Max scheme-name length after trimming (spec B: 1–40 characters). */
 export const SCHEME_NAME_MAX = 40;
 
+/** Ticket 05 (ADR 0008): at most three ordered fallback routes per specialist. */
+export const MAX_FALLBACKS = 3;
+
 export function isPlainObject(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -47,8 +51,10 @@ export function defaultAssignment() {
     enabled: true,
     model: 'inherit',
     effort: 'default',
-    fallbackModel: 'inherit',
-    fallbackEffort: 'default',
+    // Ticket 05 (ADR 0008): ordered fallback list replacing the legacy
+    // fallbackModel/fallbackEffort single slot; entries are concrete routes
+    // ({provider, model, effort}) or the '' placeholder addFallback writes.
+    fallbacks: [],
     externalTools: 'all',
     // Ticket 03 (upstream-parity): extra instructions appended after the
     // factory prompt; '' keeps the prompt untouched.
@@ -59,6 +65,26 @@ export function defaultAssignment() {
 /** A valid model reference: { provider: string, model: string }. */
 export function isModelRef(value) {
   return isPlainObject(value) && typeof value.provider === 'string' && typeof value.model === 'string';
+}
+
+/** Repair one fallback-list entry into schema-valid shape (ADR 0008): a
+ * non-string provider/model repairs to '' (the unset placeholder addFallback
+ * writes), an unknown effort repairs to 'default' — tiers are
+ * catalog-dependent, so stored values stay plain strings. */
+function normalizeFallbackEntry(value) {
+  const entry = isPlainObject(value) ? cloneJson(value) : {};
+  return {
+    provider: typeof entry.provider === 'string' ? entry.provider : '',
+    model: typeof entry.model === 'string' ? entry.model : '',
+    effort: typeof entry.effort === 'string' ? entry.effort : 'default',
+  };
+}
+
+/** A concrete fallback entry: both the provider and the model are set. */
+export function isConcreteFallback(entry) {
+  return isPlainObject(entry)
+    && typeof entry.provider === 'string' && entry.provider !== ''
+    && typeof entry.model === 'string' && entry.model !== '';
 }
 
 /**
@@ -72,11 +98,21 @@ export function normalizeAssignment(value) {
   out.enabled = typeof out.enabled === 'boolean' ? out.enabled : true;
   out.model = isModelRef(out.model) ? out.model : 'inherit';
   out.effort = typeof out.effort === 'string' ? out.effort : 'default';
-  // Ticket 15 fallback slot: 'inherit' (= no fallback, current behavior) or a
-  // model ref; a bad value is repaired back to 'inherit', never dropped —
-  // stored schemes keep every field they were written with.
-  out.fallbackModel = isModelRef(out.fallbackModel) ? out.fallbackModel : 'inherit';
-  out.fallbackEffort = typeof out.fallbackEffort === 'string' ? out.fallbackEffort : 'default';
+  // Ticket 05 (ADR 0008): the ordered fallback list replaced the legacy
+  // fallbackModel/fallbackEffort single slot. A stored legacy shape migrates
+  // into the list on read (a concrete legacy slot becomes entry 0); the old
+  // fields are dropped afterwards, so the next whole-schemes write stores the
+  // converged shape and the migration happens exactly once. Entries repair
+  // item by item and the list truncates to MAX_FALLBACKS.
+  if (Array.isArray(out.fallbacks)) {
+    out.fallbacks = out.fallbacks.slice(0, MAX_FALLBACKS).map(normalizeFallbackEntry);
+  } else if (isModelRef(out.fallbackModel)) {
+    out.fallbacks = [normalizeFallbackEntry({ provider: out.fallbackModel.provider, model: out.fallbackModel.model, effort: out.fallbackEffort })];
+  } else {
+    out.fallbacks = [];
+  }
+  delete out.fallbackModel;
+  delete out.fallbackEffort;
   const tools = out.externalTools;
   const validList = Array.isArray(tools) && tools.every((item) => typeof item === 'string');
   out.externalTools = tools === 'all' || validList ? (tools === 'all' ? 'all' : tools.slice()) : 'all';
@@ -317,31 +353,58 @@ export function applyAction(config, action) {
   }
   if (action.type === 'selectFallbackModel') {
     if (!AGENT_IDS.includes(action.agent)) return null;
+    if (!Number.isInteger(action.index) || action.index < 0) return null;
     const model = action.model;
-    if (model !== 'inherit' && !isModelRef(model)) return null;
+    // Ticket 05: a list entry is always a concrete route — 跟随主会话 is the
+    // empty list, not an entry state; removal goes through removeFallback.
+    if (!isModelRef(model)) return null;
     const scheme = activeSchemeOf(next);
     if (scheme === null) return null;
     // The whole fallback group is locked while the primary model follows the
-    // main session (spec H, ticket 17): no fallback write may slip through
+    // main session (spec H, tickets 17/05): no fallback write slips through
     // in that state.
     if (normalizeAssignment(scheme.specialists[action.agent]).model === 'inherit') return null;
-    // Shape-only validation on purpose (same as selectModel): the catalog
-    // gates which options the UI lists, but stored settings stay
-    // catalog-independent so schemes survive catalogs changing underneath
-    // them (spec B: plain stored values).
-    const written = model === 'inherit' ? 'inherit' : { provider: model.provider, model: model.model };
-    return withSpecialistField(next, action.agent, 'fallbackModel', written);
+    const assignment = normalizeAssignment(scheme.specialists[action.agent]);
+    if (action.index >= assignment.fallbacks.length) return null;
+    return withFallbackEntry(next, action.agent, action.index, {
+      provider: model.provider,
+      model: model.model,
+    });
   }
   if (action.type === 'selectFallbackEffort') {
     if (!AGENT_IDS.includes(action.agent)) return null;
+    if (!Number.isInteger(action.index) || action.index < 0) return null;
     if (typeof action.effort !== 'string' || action.effort === '') return null;
     const scheme = activeSchemeOf(next);
     if (scheme === null) return null;
     const assignment = normalizeAssignment(scheme.specialists[action.agent]);
     // Locked while the primary model follows the main session (group lock)
-    // or the fallback model itself follows (spec H): no write slips through.
-    if (assignment.model === 'inherit' || assignment.fallbackModel === 'inherit') return null;
-    return withSpecialistField(next, action.agent, 'fallbackEffort', action.effort);
+    // or the entry's own model is unset (two-stage lock, per entry — spec H):
+    // no write slips through.
+    if (assignment.model === 'inherit') return null;
+    if (action.index >= assignment.fallbacks.length) return null;
+    if (!isConcreteFallback(assignment.fallbacks[action.index])) return null;
+    return withFallbackEntry(next, action.agent, action.index, { effort: action.effort });
+  }
+  if (action.type === 'addFallback') {
+    if (!AGENT_IDS.includes(action.agent)) return null;
+    const scheme = activeSchemeOf(next);
+    if (scheme === null) return null;
+    // Group lock (spec H): no fallback write while the primary follows.
+    if (normalizeAssignment(scheme.specialists[action.agent]).model === 'inherit') return null;
+    const assignment = normalizeAssignment(scheme.specialists[action.agent]);
+    if (assignment.fallbacks.length >= MAX_FALLBACKS) return null;
+    return withFallbackEntry(next, action.agent, assignment.fallbacks.length, { provider: '', model: '', effort: 'default' });
+  }
+  if (action.type === 'removeFallback') {
+    if (!AGENT_IDS.includes(action.agent)) return null;
+    if (!Number.isInteger(action.index) || action.index < 0) return null;
+    const scheme = activeSchemeOf(next);
+    if (scheme === null) return null;
+    if (normalizeAssignment(scheme.specialists[action.agent]).model === 'inherit') return null;
+    const assignment = normalizeAssignment(scheme.specialists[action.agent]);
+    if (action.index >= assignment.fallbacks.length) return null;
+    return withoutFallbackEntry(next, action.agent, action.index);
   }
   if (action.type === 'selectExternalTools') {
     // Only the read-only agents (侦察/顾问/观察) may narrow their tool set;
@@ -387,6 +450,38 @@ function withSpecialistField(next, agent, field, value) {
   return next;
 }
 
+/** Patch one fallback-list entry (ticket 05): merges the given fields into
+ * the entry at `index` and stores the whole assignment back. */
+function withFallbackEntry(next, agent, index, patch) {
+  const scheme = activeSchemeOf(next);
+  if (scheme === null) return null;
+  const schemeIndex = next.schemes.indexOf(scheme);
+  const assignment = normalizeAssignment(scheme.specialists[agent]);
+  const fallbacks = assignment.fallbacks.slice();
+  fallbacks[index] = { ...fallbacks[index], ...patch };
+  next.schemes[schemeIndex] = {
+    ...cloneJson(scheme),
+    specialists: { ...cloneJson(scheme.specialists), [agent]: { ...cloneJson(assignment), fallbacks } },
+  };
+  return next;
+}
+
+/** Remove the fallback-list entry at `index` (ticket 05) and store the whole
+ * assignment back. */
+function withoutFallbackEntry(next, agent, index) {
+  const scheme = activeSchemeOf(next);
+  if (scheme === null) return null;
+  const schemeIndex = next.schemes.indexOf(scheme);
+  const assignment = normalizeAssignment(scheme.specialists[agent]);
+  const fallbacks = assignment.fallbacks.slice();
+  fallbacks.splice(index, 1);
+  next.schemes[schemeIndex] = {
+    ...cloneJson(scheme),
+    specialists: { ...cloneJson(scheme.specialists), [agent]: { ...cloneJson(assignment), fallbacks } },
+  };
+  return next;
+}
+
 /**
  * Turn one user action into settings path operations (version-checked writes).
  * Whole-top-level-field writes only: every path targets a volatile field, the
@@ -422,8 +517,8 @@ export function planWrite(config, action) {
     return [{ op: 'set', path: ['externalToolPolicies'], value: next.externalToolPolicies }];
   }
   // toggleSpecialist, renameScheme, selectModel, selectEffort,
-  // selectFallbackModel, selectFallbackEffort and selectExternalTools only
-  // touch the schemes subtree.
+  // selectFallbackModel, selectFallbackEffort, addFallback, removeFallback,
+  // setPromptAppend and selectExternalTools only touch the schemes subtree.
   return [{ op: 'set', path: ['schemes'], value: next.schemes }];
 }
 
