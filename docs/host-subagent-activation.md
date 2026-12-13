@@ -1,6 +1,6 @@
 # 宿主子代理激活接口事实（dsh-subagent）
 
-Review 与改动 `delegation.js` 运行期监听/重派逻辑前的事实速查。全部行号级事实提取自安装目录 app.asar 内的宿主源码（提取命令：`node scripts/asar-extract.mjs <app.asar> <path> <dest>`，见 `docs/agents/browser-probes.md`）。**锚点：DSH 0.2.2-rc.5，核实于 2026-12-12（ticket 16，fixer-2）**；宿主升级后行号与语义须重新核实。
+Review 与改动 `delegation.js` 运行期监听/重派逻辑前的事实速查。全部行号级事实提取自安装目录 app.asar 内的宿主源码（提取命令：`node scripts/asar-extract.mjs <app.asar> <path> <dest>`，见 `docs/agents/browser-probes.md`）。**锚点：DSH 0.2.2-rc.5，核实于 2026-12-12（ticket 16，fixer-2）；2026-12-13 于 DSH 0.3.0-rc.1 复核：官方升级指南（rc.5 → v0.3.0-alpha.1 全量 92 份）无 startActivation / stopReason 语义变化，本地源码复核 settle 段序与事件面不变**。宿主升级后行号与语义须重新核实。
 
 ## 类型形状
 

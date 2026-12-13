@@ -29,3 +29,4 @@
 | 市场面 | market surface | 插件可被「搜索并安装」的三个分发面：① Market Pro 市场（客户端插件，读社区目录）；② 官方「发现」页（宿主内置 @deepseek-ai/dsh-plugin-market，消费订阅索引）；③ npm 直装（任何安装入口手输名字，无列表展示） |
 | 订阅索引 | discovery index | 官方「发现」页消费的 format-1 索引 JSON URL，由用户在插件页「更多 → 自定义插件市场 → 添加索引源」手动添加；宿主不内置任何默认索引。公共社区实例唯一：`https://dsh-market-pro.com/index.json` |
 | 目录收录 | catalog inclusion | 进入社区目录仓库 bruc3van/awesome-dsh-plugin-pro（`data/approved.json` 门控）：每日快照抓取带 `dsh-plugin` topic 的公开仓库 → 维护者人工核实 → 出现在 Market Pro 搜索与上述订阅索引。收录是 Market Pro 与官方发现页共同的唯一入口；作者自荐位（SHOWCASE）另有 >10★ 硬门槛，仅影响首页展示位，不影响收录本身 |
+| 目录面 | catalog face | 部署级模型目录的远程面。DSH 0.3.0 起在 `remote.models`（`models/catalog` 动作），0.2.2 在 `remote.session`（`modelCatalog` 方法）；两者返回同一 `{ok, value}` 信封，插件按特性探测分叉（ADR 0006） |

@@ -27,6 +27,7 @@
 import z from '@deepseek-ai/schemastery';
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
 import { FACTORY_SCHEME_ID, factoryScheme } from './config.js';
+import { rootOf } from './root-context.js';
 import { wireDelegation } from './delegation.js';
 
 const AssignmentSchema = z.object({
@@ -265,7 +266,9 @@ export class OpencodeSlimToolsService extends TypertRemoteService {
     // Status changes surface on the manager's own context events, tool
     // registrations on the registry's — both bubble to the root, where
     // listeners survive regardless of which fiber did the emitting.
-    const root = this.ctx.root ?? this.ctx;
+    // rootOf handles the cordis generation split (0.2.x string property vs
+    // 0.3.0 Context.root symbol); see root-context.js and ADR 0007.
+    const root = rootOf(this.ctx);
     const disposers = [];
     for (const event of ['mcp-manager/status', 'tools/change', 'loader/volatile-update']) {
       if (typeof root.on === 'function') disposers.push(root.on(event, notify));

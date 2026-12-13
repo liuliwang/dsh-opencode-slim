@@ -402,24 +402,34 @@ const settle = async () => {
 };
 
 /**
- * Wire the real plugin with a fake form and a fake remote.session exposing the
- * model catalog API. catalogResponses is a FIFO of payloads (or Errors); once
- * empty, further loadCatalog calls repeat the last payload.
+ * Wire the real plugin with a fake form and a fake remote exposing the model
+ * catalog API. catalogResponses is a FIFO of payloads (or Errors); once
+ * empty, further pulls repeat the last payload. catalogSurface picks which
+ * faces the fake host serves: 'both' (default — a 0.3.0 host), 'models'
+ * (0.3.0 without the legacy face) or 'session' (a 0.2.2 host); the fork
+ * preference itself is covered in model-effort-ui.test.js.
  */
-async function wiredPlugin(initialValue, { catalogResponses = [rawCatalog()] } = {}) {
+async function wiredPlugin(initialValue, { catalogResponses = [rawCatalog()], catalogSurface = 'both' } = {}) {
   const form = makeFakeForm({ status: 'ready', value: initialValue ?? T.defaultConfig(), revision: 1 });
-  const calls = { localeRegister: [], slotInject: [], slotRegister: [], events: {}, remoteEvents: {}, catalogRequests: 0 };
+  const calls = { localeRegister: [], slotInject: [], slotRegister: [], events: {}, remoteEvents: {}, catalogRequests: 0, legacyCatalogRequests: 0 };
   let queue = [...catalogResponses];
+  const pullCatalog = async () => {
+    const next = queue.length > 0 ? queue.shift() : queue.at(-1);
+    if (next instanceof Error) throw next;
+    if (next && next.__fail) return { ok: false, error: 'catalog unavailable' };
+    return { ok: true, value: next };
+  };
+  const pullViaModels = async () => {
+    calls.catalogRequests += 1;
+    return pullCatalog();
+  };
+  const pullViaSession = async () => {
+    calls.legacyCatalogRequests += 1;
+    return pullCatalog();
+  };
   const remoteSession = {
-    session: {
-      modelCatalog: async () => {
-        calls.catalogRequests += 1;
-        const next = queue.length > 0 ? queue.shift() : queue.at(-1);
-        if (next instanceof Error) throw next;
-        if (next && next.__fail) return { ok: false, error: 'catalog unavailable' };
-        return { ok: true, value: next };
-      },
-    },
+    ...(catalogSurface !== 'session' ? { models: { catalog: pullViaModels } } : {}),
+    ...(catalogSurface !== 'models' ? { session: { modelCatalog: pullViaSession } } : {}),
     $on: (event, fn) => {
       (calls.remoteEvents[event] ??= []).push(fn);
       return () => {

@@ -208,6 +208,7 @@ test('client.js evaluates as a classic script registering exactly one factory un
   assert.equal(typeof clientHalf.registrations[0].factory, 'function');
 });
 
+
 test('materializing the factory yields the loader contract with its client services', () => {
   assert.equal(typeof mod.apply, 'function');
   same(mod.inject, ['slots', 'locale', 'configForms', 'remote', 'remote.session']);
@@ -1004,6 +1005,79 @@ test('unavailable and locale events flow through the wired store', () => {
   form.setReady(T.applyAction(T.defaultConfig(), { type: 'toggleMaster', value: false }));
   assert.equal(store.getSnapshot().masterEnabled, true, 'stale on purpose: disposed wiring stays disposed');
 });
+// ── 0.3.0 models face: the throwing probe and the runtime fork (ADR 0006) ────
+
+test('0.3.0 host: the remote.models probe throws, apply survives, and the runtime fork picks the face up', async () => {
+  const form = makeFakeForm({ status: 'ready', value: T.normalizeConfig() });
+  const { ctx, calls, face } = makeFakeCtx(form, zhT);
+
+  // cordis on 0.3.0 resolves chained reads on injected services as dotted
+  // service paths: 'remote.models' is not in the module inject list, so the
+  // read throws AccessError instead of returning undefined. The session face
+  // lost modelCatalog on 0.3.0 — it must not satisfy the pull either.
+  const modelsFace = {
+    catalog: async () => ({ ok: true, value: { groups: [{ id: 'p1', name: 'P1', models: [{ id: 'm1', name: 'M1' }] }] } }),
+  };
+  const remoteFace = { session: {} };
+  Object.defineProperty(remoteFace, 'models', {
+    get() { throw new Error('cannot get property "remote.models" without inject'); },
+  });
+  ctx.remote = remoteFace;
+
+  // Cordis inject fork: the callback fires once the service exists.
+  const forks = [];
+  ctx.inject = (deps, cb) => { forks.push({ deps, cb }); return { dispose: () => {} }; };
+
+  const disposer = mod.apply(ctx);
+  try {
+    assert.equal(calls.slotInject.includes('settings.section'), true, 'apply survived the throwing probe');
+    assert.equal(forks.length, 1, 'exactly one runtime fork');
+    // deps comes from the client realm (vm sandbox): copy before comparing,
+    // deepStrictEqual would reject the foreign Array prototype.
+    assert.deepEqual(Array.from(forks[0].deps), ['remote.models']);
+    assert.equal(face().hooks.page.getSnapshot().catalogStatus, 'idle', 'no pull before the face arrives');
+
+    // The fork resolves: the face arrives, loadCatalog runs and lands ready.
+    forks[0].cb({ remote: { models: modelsFace } });
+    await tick();
+    await tick();
+    await tick();
+    assert.equal(face().hooks.page.getSnapshot().catalogStatus, 'ready', 'the fork-fed models face loads the catalog');
+  } finally {
+    disposer();
+  }
+});
+
+test('0.2.2 host: the session face loads the catalog and the armed fork stays inert', async () => {
+  const form = makeFakeForm({ status: 'ready', value: T.normalizeConfig() });
+  const { ctx, calls, face } = makeFakeCtx(form, zhT);
+
+  // 0.2.2: plain property reads — no models face at all (undefined, no
+  // throw), the session face carries the only catalog pull.
+  ctx.remote = {
+    session: { modelCatalog: async () => ({ ok: true, value: { groups: [{ id: 'p2', name: 'P2', models: [{ id: 'm2', name: 'M2' }] }] } }) },
+  };
+  const forks = [];
+  ctx.inject = (deps, cb) => { forks.push({ deps, cb }); return { dispose: () => {} }; };
+
+  const disposer = mod.apply(ctx);
+  try {
+    assert.equal(forks.length, 1, 'the fork is armed on 0.2.2 too (it just never fires there)');
+    assert.deepEqual(Array.from(forks[0].deps), ['remote.models']);
+    await tick();
+    await tick();
+    await tick();
+    assert.equal(face().hooks.page.getSnapshot().catalogStatus, 'ready', 'the session face loads the catalog directly');
+
+    // A late fork delivery without a usable face must not clobber anything.
+    forks[0].cb({ remote: {} });
+    await tick();
+    assert.equal(face().hooks.page.getSnapshot().catalogStatus, 'ready', 'empty fork delivery is a no-op');
+  } finally {
+    disposer();
+  }
+});
+
 
 // ── ticket 13-B: the service face survives failure ──────────────────────────
 

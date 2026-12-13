@@ -84,6 +84,7 @@ import {
   normalizeExternalTools,
 } from './config.js';
 import { SPECIALISTS, buildSpecialistPrompt, buildRoutingText } from './specialists.js';
+import { rootOf } from './root-context.js';
 
 /** The host spawn backend this plugin delegates through (ships with DSH). */
 const SPAWN_PROVIDER = 'spawn';
@@ -1133,9 +1134,10 @@ export function wireDelegation(ctx, config) {
       mountMainSurface(agent, subagents);
     });
     // Volatile config writes reach the root context; listeners there fire
-    // regardless of which fiber did the emitting (ctx.root ?? ctx keeps the
-    // minimal fake hosts of the tests working).
-    const root = ctx.root ?? ctx;
+    // regardless of which fiber did the emitting (rootOf falls back to ctx
+    // for the minimal fake hosts of the tests, and handles the 0.2.x/0.3.0
+    // root-key split — see root-context.js and ADR 0007).
+    const root = rootOf(ctx);
     const offUpdate =
       typeof root?.on === 'function' ? root.on('loader/volatile-update', syncParentSurfaces) : undefined;
     // A provider (re)mount refreshes already-attached surfaces; NEW agents

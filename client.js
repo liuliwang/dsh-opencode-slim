@@ -2936,8 +2936,11 @@
       ensureStylesheet(document);
 
       return {
-        // 'remote' + 'remote.session' (ticket 04): the session model catalog
-        // that feeds the per-specialist model/effort dropdowns.
+        // 'remote' + 'remote.session' (ticket 04): the deployment model
+        // catalog that feeds the per-specialist model/effort dropdowns.
+        // Dual-host (ADR 0006): 0.3.0 serves it on the models face, 0.2.2
+        // on the session face — both stay injected and loadCatalog
+        // feature-detects the newer one.
         inject: ['slots', 'locale', 'configForms', 'remote', 'remote.session'],
         apply: function apply(ctx) {
           // Locale dictionaries (zh + en) under the plugin namespace; a
@@ -2955,9 +2958,46 @@
           // Ticket 05: the connected MCP services live in a third store with
           // the same lifecycle (idle → ready → error, cleared on reset).
           var serviceStore = createSnapshotStore({ status: 'idle' });
-          // remote.session is the *current* session's catalog surface; the
-          // fake-host tests inject no remote at all, so every touch is guarded.
+          // Catalog surfaces by host line (ADR 0006): 0.3.0 exposes the
+          // deployment catalog on remote.models; 0.2.2 only on
+          // remote.session. Only 'remote' + 'remote.session' are declared
+          // in the inject list — 0.2.2 has no remote.models service, and
+          // statically injecting an id that host cannot resolve risks
+          // failing its whole module load (ADR 0007: 0.2.2 must keep
+          // working). On 0.3.0 the cordis context resolves chained reads
+          // on injected services as dotted SERVICE paths and throws an
+          // AccessError ("cannot get property \"remote.models\" without
+          // inject") for any path outside the inject list — so the probe
+          // below runs inside try/catch: caught means the face is not
+          // statically available on this host; the runtime fork right below
+          // then picks it up on 0.3.0, and loadCatalog falls back to the
+          // session face where the fork never fires. The fake-host tests
+          // inject no remote at all, so every touch stays guarded.
           var remoteSession = ctx.remote && ctx.remote.session ? ctx.remote.session : null;
+          var remoteModels = null;
+          try {
+            remoteModels = ctx.remote && ctx.remote.models ? ctx.remote.models : null;
+          } catch (modelsProbeError) {
+            // 0.3.0 cordis AccessError — face not statically injected.
+            remoteModels = null;
+          }
+          // 0.3.0-only pickup (ADR 0006): the deployment catalog lives on the
+          // models face, which this module deliberately does NOT statically
+          // inject — 0.2.2 has no such service, and a static inject id that
+          // host cannot resolve risks failing its whole module load. Runtime
+          // fork instead (official client packages use the same shape,
+          // e.g. remote-connection's ctx.inject(['remote.deviceHub'])): on
+          // 0.3.0 the service exists and the callback fires, handing us the
+          // face; on 0.2.2 the service never appears and the fork simply
+          // stays pending — no error, disposed with this module's context.
+          if (remoteModels === null && typeof ctx.inject === 'function') {
+            ctx.inject(['remote.models'], function (modelsScope) {
+              var face = modelsScope.remote && modelsScope.remote.models ? modelsScope.remote.models : null;
+              if (face === null || remoteModels !== null) return;
+              remoteModels = face;
+              loadCatalog();
+            });
+          }
 
           // Display-copy bundle for derivePageState, rebuilt per derivation so
           // a locale switch (locale/change below) re-derives fresh strings.
@@ -3023,17 +3063,27 @@
           // starts from a non-ready store (first load, post-error retry)
           // shows the loading state, and a genuine failure still degrades to
           // the error state (spec-accepted). Trigger sources: provider
-          // adapter updates only; a connection reset clears the store (the
-          // catalog is session-scoped).
+          // adapter updates, plus (0.3.0 hosts) model-list updates; a
+          // connection reset clears the store (the catalog follows the
+          // connection).
           var catalogGeneration = 0;
           function loadCatalog() {
-            if (remoteSession === null || typeof remoteSession.modelCatalog !== 'function') return;
+            // Dual-host pull (ADR 0006): prefer the 0.3.0 models face and
+            // fall back to the 0.2.2 session face; both resolve the same
+            // { ok, value } envelope into the same catalog view.
+            var pull = null;
+            if (remoteModels !== null && typeof remoteModels.catalog === 'function') {
+              pull = function () { return remoteModels.catalog(); };
+            } else if (remoteSession !== null && typeof remoteSession.modelCatalog === 'function') {
+              pull = function () { return remoteSession.modelCatalog(); };
+            }
+            if (pull === null) return;
             var generation = ++catalogGeneration;
             if (catalogStore.getSnapshot().status !== 'ready') {
               catalogStore.update({ status: 'loading' });
               recompute();
             }
-            Promise.resolve().then(function () { return remoteSession.modelCatalog(); }).then(function (response) {
+            Promise.resolve().then(pull).then(function (response) {
               if (generation !== catalogGeneration) return;
               if (response && response.ok === true && isPlainObject(response.value)) {
                 var freshView = normalizeCatalogView(response.value);
@@ -3054,7 +3104,7 @@
             });
           }
           function resetCatalog() {
-            if (remoteSession === null) return;
+            if (remoteSession === null && remoteModels === null) return;
             catalogGeneration += 1; // retire any in-flight load
             catalogStore.update({ status: 'idle' });
             recompute();
@@ -3448,8 +3498,11 @@
           });
 
           // Catalog refresh (ADR 0002): provider adapter updates re-pull the
-          // catalog without reopening settings; a connection reset clears it
-          // (the catalog is session-scoped). Settings-document changes are
+          // catalog without reopening settings; 0.3.0 hosts additionally
+          // emit a model-list event when the catalog content itself changes
+          // (the models face adopted at ADR 0006 — on 0.2.2 the event never
+          // fires, so the listener is inert). A connection reset clears the
+          // store. Settings-document changes are
           // NOT a trigger (ADR 0002): a settings write cannot change the
           // catalog, and mirroring that event made every write re-pull the
           // whole list (the select-a-model lag this effort removes). Every
@@ -3458,13 +3511,14 @@
           var disposeCatalogEvents = [];
           if (ctx.remote && typeof ctx.remote.$on === 'function') {
             disposeCatalogEvents.push(ctx.remote.$on('llm/adapters-updated', function () { loadCatalog(); }));
+            disposeCatalogEvents.push(ctx.remote.$on('llm/models-updated', function () { loadCatalog(); }));
           }
           var disposeConnectionReset = ctx.on('connection/reset', function () {
             resetCatalog();
             resetServices();
             resetVision();
           });
-          if (remoteSession !== null) loadCatalog();
+          if (remoteSession !== null || remoteModels !== null) loadCatalog();
           var disposeCatalog = catalogStore.subscribe(function () {
             recompute();
           });

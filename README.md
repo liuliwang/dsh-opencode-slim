@@ -35,7 +35,7 @@ English · 简体中文
 plugin_manager install_bundle --target "dsh-opencode-slim"
 ```
 
-兼容性：包内 `engines.dsh` 声明 `>=0.2.2-rc.5 <0.2.3`——插件使用宿主 0.2.2-rc.5 的设置分区、模型菜单与工具接口，跨 rc 不保证可用。
+兼容性：包内 `engines.dsh` 声明双窗口区间 `>=0.2.2-rc.5 <0.2.3 || >=0.3.0-rc.1`——插件按特性探测同时适配两条宿主线（0.2.2 走 session 模型目录面，0.3.0 走 models 目录面，见 ADR 0006），其余 rc 不保证可用。
 
 ## 本机安装
 
@@ -121,7 +121,7 @@ plugin_manager install_bundle --target "dsh-opencode-slim"
 
 ## 已知限制
 
-- 面向 DSH **0.2.2-rc.5** 的内部接口：设置分区 API、模型菜单 options 槽位、tools DSL、typert 远程服务标记、subagent spawn 选项。DSH 升级可能使插件失效，直至适配。
+- 面向 DSH **0.2.2-rc.5 / 0.3.0-rc.1** 的内部接口：设置分区 API、模型目录面（双宿主分叉，ADR 0006）、模型菜单 options 槽位、tools DSL、typert 远程服务标记、subagent spawn 选项。DSH 升级可能使插件失效，直至适配。
 - 备选链依赖同样的内部接口：运行期重派依赖宿主的子代理错误终态事件，宿主的 subagent 消息接口不提供会话中途的模型覆盖——同样随版本锚定。
 - MCP 工具在其服务连接后才注册、断开即注销，因此外部工具列表与只读掩码总在每次读取/委派时现算。
 - 「全部是查询类」服务清单（`ALWAYS_QUERY_SERVICES`）与内置只读候选清单是维护常量；各自扩一行即可。

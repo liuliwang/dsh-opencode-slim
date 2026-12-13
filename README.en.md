@@ -35,7 +35,7 @@ No need to wait for inclusion — install by package name from any entry point r
 plugin_manager install_bundle --target "dsh-opencode-slim"
 ```
 
-Compatibility: the package declares `engines.dsh` `>=0.2.2-rc.5 <0.2.3` — the plugin uses the host's 0.2.2-rc.5 settings-section, model-menu and tool interfaces, and other rc builds are not guaranteed to work.
+Compatibility: the package declares a dual-window `engines.dsh` range `>=0.2.2-rc.5 <0.2.3 || >=0.3.0-rc.1` — the plugin feature-detects and serves both host lines (0.2.2 via the session catalog face, 0.3.0 via the models face, see ADR 0006); other rc builds are not guaranteed to work.
 
 ## Install on this machine
 
@@ -120,7 +120,7 @@ They can never see write/execute/browser/config/scheduling/messaging/delegation 
 
 ## Known limitations
 
-- Targets DSH **0.2.2-rc.5** internal interfaces: the settings-section API, the model-menu options slot, the tools DSL, typert remote-service markers, and the subagent spawn options. A DSH upgrade can break the plugin until it is adjusted.
+- Targets DSH **0.2.2-rc.5 / 0.3.0-rc.1** internal interfaces: the settings-section API, the model catalog faces (dual-host fork, ADR 0006), the model-menu options slot, the tools DSL, typert remote-service markers, and the subagent spawn options. A DSH upgrade can break the plugin until it is adjusted.
 - The fallback chain leans on the same internals: the runtime re-delegation relies on the host's error-terminal child events, and the host's subagent message interface offers no model override mid-conversation — also version-anchored.
 - MCP tools register only after their service connects and unregister on disconnect, so the external-tools list and the read-only mask are always computed live per read/delegation.
 - The 「全部是查询类」 service list (`ALWAYS_QUERY_SERVICES`) and the built-in read-only candidate list are maintained constants; widening them is a one-line change each.

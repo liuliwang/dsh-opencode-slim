@@ -1,6 +1,6 @@
 {
   "name": "dsh-opencode-slim",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "module",
   "description": "Agent delegation for DeepSeek Harness: hand bounded tasks to specialist agents (explorer, oracle, designer, fixer, observer) and pick a model for each. Port of the OpenCode plugin oh-my-opencode-slim.",
   "license": "MIT",
@@ -19,7 +19,7 @@
     "url": "git+https://github.com/liuliwang/dsh-opencode-slim.git"
   },
   "engines": {
-    "dsh": ">=0.2.2-rc.5 <0.2.3"
+    "dsh": ">=0.2.2-rc.5 <0.2.3 || >=0.3.0-rc.1"
   },
   "main": "index.js",
   "exports": {
@@ -34,6 +34,7 @@
     "client.js",
     "typert.js",
     "config.js",
+    "root-context.js",
     "specialists.js",
     "delegation.js",
     "cordis.patch.yml",
@@ -60,14 +61,15 @@
     }
   },
   "peerDependencies": {
+    "@deepseek-ai/cordis": "*",
     "@deepseek-ai/dsh-tools": "*",
     "@deepseek-ai/dsh-typert-protocol": "*",
     "@deepseek-ai/schemastery": "*"
   },
   "devDependencies": {
     "happy-dom": "^21.0.4",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "dependencies": {
     "zod": "^4.6.6"

@@ -398,26 +398,36 @@ const settle = async () => {
  * model catalog API. catalogResponses is a FIFO of payloads (or Errors); once
  * empty, further loadCatalog calls repeat the last payload.
  */
-async function wiredPlugin(initialValue, { catalogResponses = [rawCatalog()], remote = true } = {}) {
+async function wiredPlugin(initialValue, { catalogResponses = [rawCatalog()], remote = true, catalogSurface = 'both' } = {}) {
   const form = makeFakeForm({ status: 'ready', value: initialValue ?? T.defaultConfig(), revision: 1 });
-  const calls = { localeRegister: [], slotInject: [], slotRegister: [], events: {}, remoteEvents: {}, catalogRequests: 0 };
+  const calls = { localeRegister: [], slotInject: [], slotRegister: [], events: {}, remoteEvents: {}, catalogRequests: 0, legacyCatalogRequests: 0 };
   let queue = [...catalogResponses];
+  const pullCatalog = async () => {
+    const next = queue.length > 0 ? queue.shift() : queue.at(-1);
+    if (next instanceof Error) throw next;
+    if (next && next.__fail) return { ok: false, error: 'catalog unavailable' };
+    // A queued thenable stands in for a pull that is still in flight
+    // (stale-while-revalidate tests release it manually). It must resolve
+    // back INTO the {ok, value} envelope — a bare `return next` would
+    // unwrap it and look like a failure.
+    if (next && typeof next.then === 'function') return next.then((value) => ({ ok: true, value }));
+    return { ok: true, value: next };
+  };
+  const pullViaModels = async () => {
+    calls.catalogRequests += 1;
+    return pullCatalog();
+  };
+  const pullViaSession = async () => {
+    calls.legacyCatalogRequests += 1;
+    return pullCatalog();
+  };
   const remoteSession = remote
     ? {
-        session: {
-          modelCatalog: async () => {
-            calls.catalogRequests += 1;
-            const next = queue.length > 0 ? queue.shift() : queue.at(-1);
-            if (next instanceof Error) throw next;
-            if (next && next.__fail) return { ok: false, error: 'catalog unavailable' };
-            // A queued thenable stands in for a pull that is still in
-            // flight (stale-while-revalidate tests release it manually).
-            // It must resolve back INTO the {ok, value} envelope — a bare
-            // `return next` would unwrap it and look like a failure.
-            if (next && typeof next.then === 'function') return next.then((value) => ({ ok: true, value }));
-            return { ok: true, value: next };
-          },
-        },
+        // ADR 0006 fork faces: the models face is the 0.3.0 surface, the
+        // session face the 0.2.2 one; catalogSurface controls which of the
+        // two the fake host actually exposes.
+        ...(catalogSurface !== 'session' ? { models: { catalog: pullViaModels } } : {}),
+        ...(catalogSurface !== 'models' ? { session: { modelCatalog: pullViaSession } } : {}),
         $on: (event, fn) => {
           (calls.remoteEvents[event] ??= []).push(fn);
           return () => {
@@ -561,7 +571,7 @@ test('an unavailable stored model shows the red flag and the exact hint after th
 
 test('catalog refresh: adapters-updated swaps the option lists without reopening settings', async () => {
   const { form, page, calls, refreshCatalogWith } = await wiredPlugin();
-  assert.deepEqual(Object.keys(calls.remoteEvents).sort(), ['llm/adapters-updated'], 'only the adapter event is subscribed (ADR 0002)');
+  assert.deepEqual(Object.keys(calls.remoteEvents).sort(), ['llm/adapters-updated', 'llm/models-updated'], 'adapter + model-list events are subscribed (ADR 0002 + ADR 0006); settings/document-updated is not');
 
   const next = rawCatalog();
   next.groups.push({ id: 'moonshot', name: 'Moonshot', models: [
@@ -717,4 +727,20 @@ test('a failed model write does not wedge the model controls', async () => {
   await tick();
   assert.equal(form.calls.mutate.length, 2, 'writes resume');
   assert.equal(agentRow(page(), 'explorer').modelKey, 'openai/gpt-6');
+});
+
+test('catalog fork (ADR 0006): the 0.3.0 models face is preferred when both faces exist', async () => {
+  const { page, calls } = await wiredPlugin();
+  assert.equal(calls.catalogRequests, 1, 'the models face serves the initial pull');
+  assert.equal(calls.legacyCatalogRequests, 0, 'the 0.2.2 session face stays untouched');
+  assert.equal(page().catalogStatus, 'ready');
+});
+
+test('catalog fork (ADR 0006): a session-only host (0.2.2) still loads through the legacy face', async () => {
+  const { page, calls } = await wiredPlugin(undefined, { catalogSurface: 'session' });
+  assert.equal(calls.legacyCatalogRequests, 1, 'the session face serves the initial pull');
+  assert.equal(calls.catalogRequests, 0, 'no models face is offered, none is touched');
+  assert.equal(page().catalogStatus, 'ready');
+  const row = agentRow(page(), 'explorer');
+  assert.equal(row.modelEntries.length, 6, 'the fallback pull yields the same catalog view');
 });

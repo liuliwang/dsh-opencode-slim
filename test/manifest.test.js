@@ -23,7 +23,9 @@ test('package identity: dsh-opencode-slim, publishable (ADR 0004), ESM, minimal 
   // market feed and detail pages read.
   assert.ok(!('private' in manifest), 'private must stay removed so npm publish is possible');
   assert.equal(manifest.repository?.url, 'git+https://github.com/liuliwang/dsh-opencode-slim.git');
-  assert.equal(manifest.engines?.dsh, '>=0.2.2-rc.5 <0.2.3');
+  // ADR 0006: two supported host windows — 0.2.2 (session catalog face) and
+  // 0.3.0 (models catalog face); the client forks on feature detection.
+  assert.equal(manifest.engines?.dsh, '>=0.2.2-rc.5 <0.2.3 || >=0.3.0-rc.1');
   // zod is the strict result codec of the typert face (typert.js) — the one
   // deliberate runtime dependency; nothing else may sneak in.
   assert.deepEqual(manifest.dependencies, { zod: '^4.6.6' });
