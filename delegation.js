@@ -117,16 +117,34 @@ const NAME_ATTEMPT_LIMIT = 99;
  * @returns {object | null} The normalized active scheme, or null when none.
  */
 function liveActiveScheme(config) {
-  if (config === undefined) return null;
+  const snapshot = liveConfigSnapshot(config);
+  if (snapshot === null) return null;
   // Normalize first: a user-written scheme may omit specialist entries, and
   // the pure layer's contract is that missing entries mean factory defaults.
-  return activeSchemeOf(
-    normalizeConfig({
-      enabled: config.enabled.get(),
-      activeScheme: config.activeScheme.get(),
-      schemes: config.schemes.get(),
-    }),
-  );
+  return activeSchemeOf(normalizeConfig(snapshot));
+}
+
+/**
+ * Unwrap the volatile Config the host hands apply() into the plain snapshot
+ * the pure layer expects. Every declared field arrives as a Volatile ref
+ * ({get()}), so a bare `normalizeConfig(config)` sees refs where it expects
+ * values: Array.isArray(schemes.get) is false, the scheme list silently
+ * empties and the active scheme falls back to factory defaults — the face
+ * then reports 跟随主会话 for assignments the settings page clearly shows.
+ * A plain-object config (tests, minimal fake hosts) passes through
+ * untouched, so both shapes stay readable through one helper.
+ *
+ * @param {{ enabled?: unknown, activeScheme?: unknown, schemes?: unknown } | undefined | null} config
+ * @returns {object | null} {enabled, activeScheme, schemes} plain values, or null without a config.
+ */
+export function liveConfigSnapshot(config) {
+  if (config === undefined || config === null) return null;
+  const read = (field) => (field !== null && typeof field === 'object' && typeof field.get === 'function' ? field.get() : field);
+  return {
+    enabled: read(config.enabled),
+    activeScheme: read(config.activeScheme),
+    schemes: read(config.schemes),
+  };
 }
 
 /**

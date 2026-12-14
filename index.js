@@ -28,7 +28,7 @@ import z from '@deepseek-ai/schemastery';
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
 import { AGENT_IDS, FACTORY_SCHEME_ID, MAX_FALLBACKS, factoryScheme, activeSchemeOf, isModelRef, normalizeConfig } from './config.js';
 import { rootOf } from './root-context.js';
-import { describeService, doctorRouteVerdict, wireDelegation } from './delegation.js';
+import { describeService, doctorRouteVerdict, liveConfigSnapshot, wireDelegation } from './delegation.js';
 
 const AssignmentSchema = z.object({
   enabled: z.boolean().default(true),
@@ -354,7 +354,11 @@ export class OpencodeSlimToolsService extends TypertRemoteService {
     }
     let normalized = null;
     try {
-      normalized = normalizeConfig(this.config ?? null);
+      // The host config is volatile: every field is a ref with .get(), so the
+      // snapshot must be unwrapped first (issue 25 follow-up — a bare
+      // normalizeConfig(config) read refs as values and silently fell back to
+      // the factory scheme, reporting 跟随主会话 for assigned routes).
+      normalized = normalizeConfig(liveConfigSnapshot(this.config) ?? null);
     } catch {
       normalized = null;
     }
