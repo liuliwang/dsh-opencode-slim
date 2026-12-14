@@ -71,3 +71,4 @@ doctor 结果新增四个只读探针（全部降级安全、字符串化）：
   随后暴露 ensureStylesheet 对已有 `<style data-plugin>` 短路复用旧文本、而宿主 GUI
   document 长驻导致新 CSS 永不生效（无约束 svg 渲染成大黑三角），改为就地刷新
   textContent + chevron svg 内联尺寸，3be0ef5。门禁全程 413/413。
+- 2026-12-14：code-review 双轴收尾（5929b0a）：上述 docstring 遗留修订完成（wireDelegation 头注释改写为 inject-realm 捕获设计并引 R10）；Standards #1 信封失败形状收进 unwrapRpcError，扫描测试双模式唯一断言。两轴 0 硬违规、0 缺失。
