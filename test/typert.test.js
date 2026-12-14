@@ -21,6 +21,7 @@ const { TypertRegistry } = await import('@deepseek-ai/dsh-typert-registry/lib/in
 
 const here = dirname(fileURLToPath(import.meta.url));
 const { TYPERT } = await import('../typert.js');
+const { volatileConfig } = await import('./helpers/volatile-config.js');
 
 test('manifest passes the host typert-loader validation', () => {
   const manifest = validateTypertManifest('dsh-opencode-slim', TYPERT);
@@ -332,7 +333,7 @@ test('doctor dispatch reports the faces and per-specialist route verdicts', asyn
       return config;
     },
   };
-  const config = {
+  const config = volatileConfig({
     schemes: [{
       id: 'default',
       specialists: {
@@ -345,7 +346,7 @@ test('doctor dispatch reports the faces and per-specialist route verdicts', asyn
         observer: { enabled: false },
       },
     }],
-  };
+  });
   const service = new OpencodeSlimToolsService(
     ctx,
     'opencodeSlim',
@@ -416,20 +417,18 @@ test('doctor unwraps the volatile config refs before resolving assignments', asy
       return config;
     },
   };
-  const config = {
-    enabled: { get: () => true },
-    activeScheme: { get: () => 'scheme-1' },
-    schemes: {
-      get: () => [
-        {
-          id: 'scheme-1',
-          specialists: {
-            explorer: { enabled: true, model: { provider: 'gone', model: 'gpt-x' }, fallbacks: [] },
-          },
+  const config = volatileConfig({
+    enabled: true,
+    activeScheme: 'scheme-1',
+    schemes: [
+      {
+        id: 'scheme-1',
+        specialists: {
+          explorer: { enabled: true, model: { provider: 'gone', model: 'gpt-x' }, fallbacks: [] },
         },
-      ],
-    },
-  };
+      },
+    ],
+  });
   const service = new OpencodeSlimToolsService(
     ctx,
     'opencodeSlim',
@@ -476,14 +475,14 @@ test('doctor degrades a broken environment in place and never throws', async () 
 test('doctor without an llm service fails every concrete verdict with the llm-missing reason', async () => {
   const { OpencodeSlimToolsService } = await import('../index.js');
   const ctx = new Context();
-  const config = {
+  const config = volatileConfig({
     schemes: [{
       id: 'default',
       specialists: {
         explorer: { model: { provider: 'openai', model: 'gpt-5' }, fallbacks: [{ provider: 'anthropic', model: 'claude' }] },
       },
     }],
-  };
+  });
   const service = new OpencodeSlimToolsService(
     ctx,
     'opencodeSlim',

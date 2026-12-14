@@ -247,6 +247,16 @@
     return typeof value === 'object' && value !== null && !Array.isArray(value);
   }
 
+  // Connection hands every unary RPC back as the {ok, value} envelope; a bare
+  // read of the shell is the issue-25 bug (permanent 不可用). Every consumer
+  // goes through here — the envelope scan test asserts no naked reads remain.
+  function unwrapRpc(response) {
+    if (response !== null && typeof response === 'object' && response.ok === true && isPlainObject(response.value)) {
+      return response.value;
+    }
+    return null;
+  }
+
   function cloneJson(value) {
     return JSON.parse(JSON.stringify(value));
   }
@@ -3745,8 +3755,9 @@
                 catalogPullTimer = null;
               }
               if (generation !== catalogGeneration) return;
-              if (response && response.ok === true && isPlainObject(response.value)) {
-                var freshView = normalizeCatalogView(response.value);
+              var catalogPayload = unwrapRpc(response);
+              if (catalogPayload !== null) {
+                var freshView = normalizeCatalogView(catalogPayload);
                 catalogStore.update({ status: 'ready', value: freshView });
                 // Ticket 10: the vision query follows the catalog — one call
                 // covering every provider the session exposes.
@@ -3792,10 +3803,11 @@
             var generation = ++visionGeneration;
             Promise.resolve().then(function () { return remoteFace.vision(providers); }).then(function (response) {
               if (generation !== visionGeneration) return;
-              if (response && response.ok === true && isPlainObject(response.value)) {
+              var visionPayload = unwrapRpc(response);
+              if (visionPayload !== null) {
                 // Stored raw: derivePageState normalizes defensively, so the
                 // store mirrors the wire shape like the catalog store does.
-                visionStore.update({ status: 'ready', value: response.value });
+                visionStore.update({ status: 'ready', value: visionPayload });
               } else {
                 visionStore.update({ status: 'error' });
               }
@@ -3927,8 +3939,9 @@
             var generation = ++serviceGeneration;
             Promise.resolve().then(function () { return withRpcTimeout(remoteFace.snapshot()); }).then(function (response) {
               if (generation !== serviceGeneration) return;
-              if (response && response.ok === true && isPlainObject(response.value)) {
-                noteServiceSnapshot(response.value);
+              var servicesPayload = unwrapRpc(response);
+              if (servicesPayload !== null) {
+                noteServiceSnapshot(servicesPayload);
               } else {
                 noteServiceFailure('rpc');
                 scheduleServiceRetry();
@@ -4164,23 +4177,19 @@
               doctorStore.update({ phase: 'running' });
               recompute();
               Promise.resolve().then(function () { return withRpcTimeout(remoteFace.doctor()); }).then(function (response) {
-                // Connection hands every unary call back as the {ok, value}
-                // envelope — snapshot/vision/catalog unwrap it above, and the
-                // doctor probe (issue 25) proved this path was reading the
-                // envelope shell, hence the permanent 不可用. Unwrap here.
-                var view = null;
-                if (response && response.ok === true && isPlainObject(response.value)) {
-                  view = response.value;
-                } else if (response && response.ok === false && response.error && response.error.message) {
-                  doctorStore.update({ phase: 'error', reason: 'rpc', message: String(response.error.message) });
-                  recompute();
-                  return;
-                } else {
-                  doctorStore.update({ phase: 'error', reason: 'face' });
+                // Unwrap via the shared helper (issue 25: this path once read
+                // the {ok, value} envelope shell, hence the permanent 不可用).
+                var view = unwrapRpc(response);
+                if (view !== null) {
+                  doctorStore.update({ phase: 'done', result: view });
                   recompute();
                   return;
                 }
-                doctorStore.update({ phase: 'done', result: view });
+                if (response && response.ok === false && response.error && response.error.message) {
+                  doctorStore.update({ phase: 'error', reason: 'rpc', message: String(response.error.message) });
+                } else {
+                  doctorStore.update({ phase: 'error', reason: 'face' });
+                }
                 recompute();
               }, function (error) {
                 doctorStore.update({
@@ -4380,6 +4389,8 @@
           pluginId: PLUGIN_ID,
           ns: NS,
           clientCss: clientCssText(),
+          ensureStylesheet: ensureStylesheet,
+          unwrapRpc: unwrapRpc,
           Probe: Probe,
           DelegationSection: DelegationSection,
           ComposerDelegationRow: ComposerDelegationRow,

@@ -9,6 +9,9 @@
 
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { jsx } from 'react/jsx-runtime';
 
 import { loadClientHalf, materialize } from './helpers/client-module.js';
@@ -16,6 +19,7 @@ import { fakeRequire } from './helpers/fake-require.js';
 import { dom, mount, getByRole, getAllByRole, click, press, mouseDown } from './helpers/dom.js';
 
 const PLUGIN_ID = 'dsh-opencode-slim';
+const here = dirname(fileURLToPath(import.meta.url));
 
 // Materialization IS production: the factory runs with the page realm active
 // (it injects the claimed stylesheet there), so the realm is exposed first.
@@ -1445,4 +1449,57 @@ test('ticket 13-C wiring: a boot that never settles is counted, re-mounted, then
     Object.defineProperty(dom.document, 'visibilityState', { value: 'visible', configurable: true });
     mock.timers.reset();
   }
+});
+
+test('ensureStylesheet refreshes a stale <style> in place (long-lived host document)', () => {
+  // Materialization may already have installed the tag; start from a clean
+  // head so the three phases below are observed from scratch.
+  for (const stale of dom.document.head.querySelectorAll('style[data-plugin="' + PLUGIN_ID + '"]')) {
+    stale.remove();
+  }
+  try {
+    // Phase 1: fresh document — create the tag with the bundle's CSS.
+    const tag = T.ensureStylesheet(dom.document);
+    assert.equal(tag.getAttribute('data-plugin'), PLUGIN_ID);
+    assert.equal(tag.textContent, T.clientCss, 'a fresh tag carries the current bundle CSS');
+
+    // Phase 2: the 3be0ef5 regression — the host GUI document is long-lived,
+    // so a bundle update must refresh the existing tag's text in place; the
+    // old short-circuit kept the stale CSS forever (unconstrained svg fell
+    // back to the SVG defaults and rendered as a giant triangle).
+    tag.textContent = '.stale-probe{}';
+    const again = T.ensureStylesheet(dom.document);
+    assert.equal(again, tag, 'the existing tag is reused, not duplicated');
+    assert.equal(again.textContent, T.clientCss, 'stale CSS is refreshed to the current bundle');
+
+    // Phase 3: identical content keeps the node and skips the write.
+    const third = T.ensureStylesheet(dom.document);
+    assert.equal(third, tag, 'idempotent: identical content reuses the same tag');
+    assert.equal(
+      dom.document.head.querySelectorAll('style[data-plugin="' + PLUGIN_ID + '"]').length,
+      1,
+      'exactly one plugin stylesheet remains',
+    );
+  } finally {
+    for (const stale of dom.document.head.querySelectorAll('style[data-plugin="' + PLUGIN_ID + '"]')) {
+      stale.remove();
+    }
+  }
+});
+
+test('envelope scan: every unary RPC consumption unwraps through unwrapRpc', async () => {
+  // issue 25, root cause one: the doctor path consumed the raw {ok, value}
+  // envelope shell while catalog/vision/snapshot hand-unwrapped it. The
+  // helper is now the single unwrap point — the source must contain the
+  // success pattern exactly once (inside unwrapRpc).
+  const source = await readFile(join(here, '..', 'client.js'), 'utf8');
+  const okTrueHits = source.split('response.ok === true').length - 1;
+  assert.equal(okTrueHits, 1, '.ok === true appears only inside unwrapRpc — new consumers call unwrapRpc');
+  assert.ok(source.includes('function unwrapRpc(response)'), 'the unwrap helper exists');
+  assert.equal(typeof T.unwrapRpc, 'function', 'unwrapRpc is exported through __test');
+  // Behavior spot-checks against the live helper (mirror realm JSON-safe).
+  assert.deepEqual(JSON.parse(JSON.stringify(T.unwrapRpc({ ok: true, value: { a: 1 } }))), { a: 1 });
+  assert.equal(T.unwrapRpc({ ok: false, error: { message: 'x' } }), null, 'an error envelope unwraps to null');
+  assert.equal(T.unwrapRpc(null), null);
+  assert.equal(T.unwrapRpc('envelope'), null);
 });
