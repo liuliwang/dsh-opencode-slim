@@ -1,0 +1,29 @@
+{
+  "probe": "strategy-tier-decision-probe (stated-decision, blind subjects)",
+  "date": "2026-12-14T21:40:26+08:00",
+  "design": "6 fresh-context subjects (3 tiers x 2 reps), each given the exact buildRoutingText output for its tier (all 5 specialists enabled, specialistsFirst=true) plus the same 6-task set; output per-task delegate/self decisions with parallel grouping; no tool execution.",
+  "sections_source": ".scratch/docs-agent-strategy-differences/gen-sections.mjs (imports specialists.js buildRoutingText verbatim)",
+  "valid_subjects": 5,
+  "failed_subjects": [{"tier": "balanced", "rep": 2, "reason": "child failed / schema unfulfilled, returned null"}],
+  "results": [
+    {"tier": "conservative", "rep": 1, "decisions": {"T1": "delegate:explorer", "T2": "delegate:fixer", "T3": "self", "T4": "self", "T5": "delegate:observer", "T6": "delegate:oracle"}, "parallel_groups": "T1,T2,T5,T6 all group 1"},
+    {"tier": "conservative", "rep": 2, "decisions": {"T1": "delegate:explorer", "T2": "self", "T3": "self", "T4": "self", "T5": "delegate:observer", "T6": "delegate:oracle"}, "parallel_groups": "T1,T5,T6 group 1", "T2_reason": "单行常量改值且规格明确，属小而清晰的事，按规则自己动手"},
+    {"tier": "balanced", "rep": 1, "decisions": {"T1": "delegate:explorer", "T2": "delegate:fixer", "T3": "self", "T4": "self", "T5": "delegate:observer", "T6": "delegate:oracle"}, "parallel_groups": "T1,T2,T5,T6 all group 1"},
+    {"tier": "balanced", "rep": 2, "decisions": null},
+    {"tier": "aggressive", "rep": 1, "decisions": {"T1": "delegate:explorer", "T2": "delegate:fixer", "T3": "self", "T4": "self", "T5": "delegate:observer", "T6": "delegate:oracle"}, "parallel_groups": "all delegations group 1", "T4_reason": "纯确认/意见类请求，无可交付物，按守则留在 lead 手里"},
+    {"tier": "aggressive", "rep": 2, "decisions": {"T1": "delegate:explorer", "T2": "delegate:fixer", "T3": "self", "T4": "self", "T5": "delegate:observer", "T6": "delegate:oracle"}, "parallel_groups": "T1,T2,T5,T6 same batch"}
+  ],
+  "findings": [
+    "T2 (small & clear, gray zone) is the only measured decision-plane discriminator: conservative split 1 self / 1 delegate across reps (text-following is probabilistic; rep2 quoted 'Do small, clear things yourself' verbatim as its reason), balanced 1/1 delegate, aggressive 2/2 delegate.",
+    "T1/T5/T6 (clearly delegable): all tiers delegated in every valid run — no tier difference on big tasks.",
+    "T3 (context-dependent) and T4 (pure confirmation): self in every run across all tiers — guardrails uniform; aggressive's special T4 guardrail made no observable difference at the decision plane.",
+    "Parallel grouping: no tier difference measured — even conservative (no parallel hint) batched all independent delegations into one group.",
+    "Routing accuracy: 12/12 delegations went to the specialist the trigger map names; conservative (duty lines only, no trigger map) routed just as accurately at the decision plane."
+  ],
+  "limitations": [
+    "Decision-plane probe, not execution-plane: real leads may state one thing and do another; the real-stack effect (ADR 0005's observed conservative hoarding) cannot be reproduced or refuted here, only cited.",
+    "n=2 per tier (5 valid subjects), one task set, one model — illustrative, not statistical.",
+    "Batch framing (6 requests in one turn) makes parallel grouping natural; turn-by-turn usage differs.",
+    "Probe strips the real system prompt/tool descriptions/conversation momentum; only the routing section varied."
+  ]
+}
