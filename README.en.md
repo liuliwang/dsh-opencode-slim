@@ -109,7 +109,7 @@ The section sits between 「模型」 and 「内置插件」 in the DSH settings
 | 智能体团队优先 | 默认开，仅在总开关开着时有意义。开启时主会话自身的 `subagent` 工具被隐藏，普通委派只走专家；关闭即恢复 `subagent`。`subagent_fork` 与 `workflow` 不受影响。对已打开的会话实时生效。 |
 | 子智能体调用策略 | 路由说明「何时委派」段的档位：保守（说得清才派，小事自做）/ 标准（默认；自包含子任务默认派给职责相符的智能体）/ 激进（能派尽派、并行推进，只留「纯确认类不派」一条护栏）。默认标准；改动实时生效，下一次路由说明组装起用新档。 |
 | 启用（每个智能体） | 停用的智能体保留设置但不能被委派，控件置灰，并从工具枚举与输入框计数中消失。 |
-| 模型 | 首项「跟随主会话」（默认），其余按供应商分组。当前不可用的模型标「当前不可用」；选中不可用模型时下拉标红并提示「该模型当前不可用，派任务时会改用备选或主会话模型」，设置保留。「跟随主会话」派任务时不带模型选项。指派不受宿主单会话模型白名单限制。 |
+| 模型 | 首项「跟随主会话」（默认），其余按供应商分组。当前不可用的模型标「当前不可用」；选中不可用模型时下拉标红并提示「该模型当前不可用，派任务时会改用备选或主会话模型」，设置保留。目录拉取挂起时给出诊断：超时显示「模型目录加载超时。」、宿主目录服务未就绪显示「模型目录服务未就绪。」，下拉内嵌「重试」按钮就地重拉；宿主恢复时自动清除诊断并重拉。「跟随主会话」派任务时不带模型选项。指派不受宿主单会话模型白名单限制。 |
 | 推理强度 | 首项「默认」，其余为该模型声明的档位；模型为「跟随主会话」时锁定「跟随」。「默认」只传模型、不传档位。 |
 | 备选模型 / 备选强度 | 每个智能体的单槽备选链。结构与主选一致，首项均为「跟随主会话」（默认）；主指派为「跟随主会话」时整组锁定「跟随」（该次派任务不读备选字段）。 |
 | 外部工具（只读智能体） | 只读智能体可用的 MCP 面宽，四态：「全部 / 已选 N 个 / 无 / 未连接」。「全部」= 每个已连接服务的查询类工具；勾选列表按已连接服务分组，没有查询类工具的服务置灰「没有可用工具」；没有任何已连接服务时整项禁用。设计/修复固定「全部」，不可点。 |
@@ -120,6 +120,7 @@ Across the page:
 - 保存即生效（乐观写入）：点按立即生效，包括已打开的会话；写入失败回滚显示并提示「更改未保存，请重试」，不会静默重试。
 - 外部改动（配置文件被另一处修改）→「设置已更新，已为你重新载入」。
 - 模型目录只在适配器更新时刷新，刷新不清空已有内容（不闪变）；观察卡在其模型不支持图片输入时显示灰注记。
+- 模型目录拉取挂起（超时或宿主目录服务未就绪）→ 下拉内嵌诊断文案与「重试」按钮就地重拉；宿主恢复时自动清除诊断并重拉。
 
 ## What read-only specialists may do
 
@@ -135,6 +136,7 @@ They can never see write/execute/browser/config/scheduling/messaging/delegation 
 
 - **Why don't I see `slim_delegate` in my session?** Delegation mounts only on a parent-less session with 启用智能体团队 on and at least one specialist enabled; delegated children never get the surface. With 智能体团队优先 on, the host's `subagent` tool is hidden instead — `subagent_fork` and `workflow` remain.
 - **The model dropdown is red — what happens on delegation?** The assigned model is currently unavailable. The pre-spawn check switches to the fallback model (备选模型) if configured and available, otherwise to the main session's model; the receipt explains the substitution and your setting is kept.
+- **The model catalog is stuck at 「正在加载模型目录…」?** A stuck pull says so: 「模型目录加载超时。」 when the pull times out, 「模型目录服务未就绪。」 when the host's catalog service is not ready; the dropdown carries an inline 「重试」 button that re-pulls in place, and when the host recovers the diagnosis clears and the pull reruns automatically — no restart needed.
 - **What if the model fails in the middle of a run?** The child ends with an error notice. If a fallback model is configured and passes the pre-check, the same task is automatically re-delegated once on the fallback (fresh child, name suffix, and a note to check current state first — the failed attempt may have left half-finished changes). Without a fallback, on a failing pre-check, or on a second failure it stops there. Both notices reach the main session.
 - **Can a specialist delegate further?** No. Every plugin-spawned child is a leaf: `subagent`, `subagent_fork`, and `workflow` are masked in every child, regardless of 智能体团队优先.
 - **Do I need to restart DSH after changing settings?** No — settings apply live, including to sessions that are already open. A restart is only needed when the plugin's code changes: install, uninstall, or an ordinary update.
