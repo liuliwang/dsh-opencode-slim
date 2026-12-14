@@ -1098,11 +1098,15 @@ export function restrictReadOnlyChild(agent, externalTools, policies) {
  * the older tests working). Safe to call once from apply(); everything
  * registers under an effect and dies with the plugin scope.
  *
- * The `subagents` service is session-scoped on the real host (loader patch
- * row `subagent`, session leaf), so the live check resolves it from each
- * agent's own context at event time rather than through a root-level
- * inject — a profile-root plugin never sees the service, and a root
- * `ctx.inject(['subagents'])` would never fire.
+ * Liveness rides the plugin's own inject realm: index.js declares
+ * `inject = ['subagents', 'llm']`, cordis resolves both onto the plugin
+ * context before apply runs, and wireDelegation captures the shared
+ * instances once (the in-body design note below details why per-agent
+ * re-resolution is wrong on the real host). A cordis Service provides
+ * itself under `super(ctx, key)` (R10 in docs/research/dsh-buildfree-plugin.md),
+ * so a null capture means the first apply cycle raced the bundle — the
+ * doctor probe quadruple separates that race from a genuinely absent
+ * service (issue 25).
  *
  * @param {object} ctx plugin (host extension) context
  * @param {object} config resolved volatile Config (index.js export)

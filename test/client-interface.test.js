@@ -1502,4 +1502,17 @@ test('envelope scan: every unary RPC consumption unwraps through unwrapRpc', asy
   assert.equal(T.unwrapRpc({ ok: false, error: { message: 'x' } }), null, 'an error envelope unwraps to null');
   assert.equal(T.unwrapRpc(null), null);
   assert.equal(T.unwrapRpc('envelope'), null);
+
+  // The failure half of the envelope lives in unwrapRpcError — the review
+  // finding that the doctor branch inlined the failure shape, leaving it
+  // outside every mechanical enforcement.
+  assert.ok(source.includes('function unwrapRpcError(response)'), 'the error-variant helper exists');
+  assert.equal(typeof T.unwrapRpcError, 'function', 'unwrapRpcError is exported through __test');
+  const okFalseHits = source.split('response.ok === false').length - 1;
+  assert.equal(okFalseHits, 1, '.ok === false appears only inside unwrapRpcError');
+  assert.equal(T.unwrapRpcError({ ok: false, error: { message: 'gateway refused' } }), 'gateway refused');
+  assert.equal(T.unwrapRpcError({ ok: true, value: { a: 1 } }), null, 'a success envelope has no error message');
+  assert.equal(T.unwrapRpcError({ ok: false, error: { message: '' } }), null, 'an empty message is not a usable error');
+  assert.equal(T.unwrapRpcError({ ok: false, error: null }), null, 'a null error object unwraps to null');
+  assert.equal(T.unwrapRpcError(null), null);
 });

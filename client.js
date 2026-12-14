@@ -257,6 +257,25 @@
     return null;
   }
 
+  // The failure half of the same envelope: the gateway answers a failed face
+  // call with {ok: false, error: {message}}. One reader keeps the failure
+  // shape out of the consumer too — a shape change stays a one-place edit,
+  // and the scan test keeps both ok-comparisons inside these two helpers.
+  function unwrapRpcError(response) {
+    if (
+      response !== null &&
+      typeof response === 'object' &&
+      response.ok === false &&
+      response.error !== null &&
+      typeof response.error === 'object' &&
+      typeof response.error.message === 'string' &&
+      response.error.message !== ''
+    ) {
+      return response.error.message;
+    }
+    return null;
+  }
+
   function cloneJson(value) {
     return JSON.parse(JSON.stringify(value));
   }
@@ -4185,8 +4204,9 @@
                   recompute();
                   return;
                 }
-                if (response && response.ok === false && response.error && response.error.message) {
-                  doctorStore.update({ phase: 'error', reason: 'rpc', message: String(response.error.message) });
+                var rpcMessage = unwrapRpcError(response);
+                if (rpcMessage !== null) {
+                  doctorStore.update({ phase: 'error', reason: 'rpc', message: rpcMessage });
                 } else {
                   doctorStore.update({ phase: 'error', reason: 'face' });
                 }
@@ -4391,6 +4411,7 @@
           clientCss: clientCssText(),
           ensureStylesheet: ensureStylesheet,
           unwrapRpc: unwrapRpc,
+          unwrapRpcError: unwrapRpcError,
           Probe: Probe,
           DelegationSection: DelegationSection,
           ComposerDelegationRow: ComposerDelegationRow,
