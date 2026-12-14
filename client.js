@@ -192,6 +192,12 @@
       '.' + CSS_PREFIX + '-dot.is-muted{background:var(--dsw-alias-label-muted,var(--dsw-alias-text-muted,#6c6c78))}',
       '.' + CSS_PREFIX + '-doctorreason{color:var(--dsw-alias-label-danger,var(--dsw-alias-state-danger,#e5484d))}',
       '.' + CSS_PREFIX + '-doctorhint{color:var(--dsw-alias-label-muted,var(--dsw-alias-text-muted,#6c6c78))}',
+      '.' + CSS_PREFIX + '-doctorprobe{margin:0;padding-left:2px}',
+      '.' + CSS_PREFIX + '-doctorprobesummary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;gap:4px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-muted,var(--dsw-alias-text-muted,#6c6c78))}',
+      '.' + CSS_PREFIX + '-doctorprobesummary::-webkit-details-marker{display:none}',
+      '.' + CSS_PREFIX + '-doctorprobe[open] .' + CSS_PREFIX + '-probechevron svg{transform:rotate(180deg)}',
+      '.' + CSS_PREFIX + '-probechevron{display:inline-flex}',
+      '.' + CSS_PREFIX + '-probechevron svg{width:12px;height:12px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;transition:transform .15s ease}',
       '.' + CSS_PREFIX + '-doctor.is-empty{display:none}',
     ].join('\n');
   }
@@ -3237,7 +3243,17 @@
                   probeBits.push('fiber: child=' + (result.fiber.childState || '?') + ' plugin=' + (result.fiber.pluginState || '?') + ' inject=[' + (result.fiber.pluginInject || '') + ']');
                 }
                 if (probeBits.length > 0) {
-                  lines.push(jsx.jsx('p', { className: CSS_PREFIX + '-doctorhint', children: t('doctorProbeLabel') + t('doctorJoin') + probeBits.join(' · ') }, 'probe'));
+                  // Issue-25 follow-up: the raw probe string is debugging
+                  // plumbing, not a verdict — collapse it under a native
+                  // <details> so the panel defaults to the dots-only read
+                  // and expands on demand without any component state.
+                  lines.push(jsx.jsxs('details', { className: CSS_PREFIX + '-doctorprobe', children: [
+                    jsx.jsxs('summary', { className: CSS_PREFIX + '-doctorprobesummary', children: [
+                      jsx.jsx('span', { children: t('doctorProbeLabel') }, 'label'),
+                      jsx.jsx('span', { className: CSS_PREFIX + '-probechevron', 'aria-hidden': 'true', children: jsx.jsx('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', children: jsx.jsx('path', { d: 'M6 9l6 6 6-6' }, 'path') }, 'chevron') }, 'arrow'),
+                    ] }, 'summary'),
+                    jsx.jsx('p', { className: CSS_PREFIX + '-doctorhint', children: probeBits.join(' · ') }, 'probe'),
+                  ] }, 'probe'));
                 }
               }
               var mcpFailures = typeof result.mcpFailures === 'number' ? result.mcpFailures : 0;

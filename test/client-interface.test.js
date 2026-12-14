@@ -813,6 +813,10 @@ test('ticket 04: a finished doctor joins the host verdicts with the stored chain
         llmService: true,
         mcpFailures: 2,
         generatedAt: '2026-12-14T00:00:00.000Z',
+        capture: { at: '2026-12-14T00:00:00.000Z', subagents: 'SubagentRuntime', llm: 'LlmRuntime' },
+        wire: { at: '2026-12-14T00:00:00.000Z', liveAtCapture: 'live', liveNow: 'live', parentSurfaces: 1 },
+        rootLive: { subagents: 'SubagentRuntime', llm: 'LlmRuntime' },
+        fiber: { childState: 2, pluginState: 2, pluginInject: 'webServer' },
         specialists: [
           { code: 'explorer', enabled: true, primary: null, fallbacks: [{ ok: true }] },
           { code: 'oracle', enabled: true, primary: { ok: true }, fallbacks: [] },
@@ -845,6 +849,14 @@ test('ticket 04: a finished doctor joins the host verdicts with the stored chain
   assert.equal(view.container.querySelectorAll('[class*="-dot is-bad"]').length, 2);
   assert.equal(view.container.querySelectorAll('[class*="-dot is-muted"]').length, 3);
   assert.equal(view.container.querySelectorAll('[class*="-dot"]').length, 8);
+  // The issue-25 probe string collapses into a native <details> that stays
+  // closed by default — the panel reads dots-first, diagnostics on demand.
+  const probe = view.container.querySelector('[class*="-doctorprobe"]');
+  assert.ok(probe, 'the probe disclosure exists when capture data is present');
+  assert.equal(probe.tagName, 'DETAILS', 'the probe is a native details disclosure');
+  assert.equal(probe.hasAttribute('open'), false, 'the probe stays closed by default');
+  assert.ok(probe.querySelector('summary').textContent.includes(zhDict.doctorProbeLabel), 'the summary shows the 诊断详情 label');
+  assert.ok(probe.textContent.includes('SubagentRuntime'), 'the expanded content keeps the probe facts');
   await view.unmount();
 });
 
