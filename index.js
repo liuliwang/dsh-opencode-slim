@@ -8,9 +8,9 @@
 //                settings service is a soft dependency, declared per-child
 //                inside apply() instead, so the plugin still loads without it.
 //   * `Config` — the volatile settings schema (the 智能体委派 page's data).
-//                Only the three top-level fields are volatile; everything
-//                inside a scheme is an ordinary value carried by the schemes
-//                subtree (schemastery forbids volatile fields nested inside a
+//                All six top-level fields are volatile; everything inside a
+//                scheme is an ordinary value carried by the schemes subtree
+//                (schemastery forbids volatile fields nested inside a
 //                volatile field).
 //   * `apply(ctx, config)` — the module body. It registers a settings
 //                presentation with `auto: false`: no auto-generated form page
