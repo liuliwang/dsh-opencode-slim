@@ -207,14 +207,21 @@
     if (head === null) {
       throw new Error('dsh-opencode-slim: document.head missing at materialization');
     }
+    var cssText = clientCssText();
     var existing = head.querySelector('style[data-plugin="' + PLUGIN_ID + '"]');
     if (existing !== null) {
+      // A long-lived host document keeps the first <style> across face
+      // reloads, so an updated CSS payload would never apply if we just
+      // reused it — refresh the text in lockstep with this bundle.
+      if (existing.textContent !== cssText) {
+        existing.textContent = cssText;
+      }
       return existing;
     }
     var tag = document.createElement('style');
     tag.setAttribute('data-plugin', PLUGIN_ID);
     tag.setAttribute('data-plugin-css', PLUGIN_ID + '/client.css');
-    tag.textContent = clientCssText();
+    tag.textContent = cssText;
     head.appendChild(tag);
     return tag;
   }
@@ -3250,7 +3257,7 @@
                   lines.push(jsx.jsxs('details', { className: CSS_PREFIX + '-doctorprobe', children: [
                     jsx.jsxs('summary', { className: CSS_PREFIX + '-doctorprobesummary', children: [
                       jsx.jsx('span', { children: t('doctorProbeLabel') }, 'label'),
-                      jsx.jsx('span', { className: CSS_PREFIX + '-probechevron', 'aria-hidden': 'true', children: jsx.jsx('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', children: jsx.jsx('path', { d: 'M6 9l6 6 6-6' }, 'path') }, 'chevron') }, 'arrow'),
+                      jsx.jsx('span', { className: CSS_PREFIX + '-probechevron', 'aria-hidden': 'true', children: jsx.jsx('svg', { viewBox: '0 0 24 24', width: '12', height: '12', fill: 'none', 'aria-hidden': 'true', children: jsx.jsx('path', { d: 'M6 9l6 6 6-6' }, 'path') }, 'chevron') }, 'arrow'),
                     ] }, 'summary'),
                     jsx.jsx('p', { className: CSS_PREFIX + '-doctorhint', children: probeBits.join(' · ') }, 'probe'),
                   ] }, 'probe'));
