@@ -19,4 +19,4 @@
 - 依据：上游 `docs/research/upstream/src__agents__orchestrator.ts:20-36`（resolvePrompt：inline > file > builtin，append 追加语义）与 `:39-76`（buildOrchestratorPrompt 追加段位置在正文之后）；评审报告 §1 差异 19（prompt 定制三轨）；spec 共同设计决策 1（单轨）。
 - 追加位置定在 RETURN_CONVENTION 之后（最靠近委派出口），与上游「append 最后生效」语义一致；不 trim 内部换行，保留用户排版。
 - textarea 与现有控件同样走插件自绘 + 主题变量（--dsw-alias-*），禁裸色值（workspace 指令）。
-- as-built 与原设计两处偏离（2026-12-13，lead 实测后定案）：①caption 用「补充说明」而非「补充指令」（按钮成对出现更自然）；②提交时机从 change/blur 一次性写入改为显式保存按钮——受控 textarea 的合成 input 事件在本测试 harness（happy-dom + React 19）不触发 React 的 onChange 变更检测（input 与 textarea 均如此，探针 .scratch/probe-textarea*.mjs 已验证，留存未跟踪待清理），非受控 + onInput 是 scheme-ui.test.js 早已验证的唯一可行路径，顺带换来显式保存语义（上游 TUI 也是显式提交）。
+- as-built 与原设计两处偏离（2026-12-13，lead 实测后定案）：①caption 用「补充说明」而非「补充指令」（按钮成对出现更自然）；②提交时机从 change/blur 一次性写入改为显式保存按钮——受控 textarea 的合成 input 事件在本测试 harness（happy-dom + React 19）不触发 React 的 onChange 变更检测（input 与 textarea 均如此，探针 .scratch/probe-textarea*.mjs 已验证；2026-12-14 确认留档——探针的删除路径被 Composer Plus 删除护栏拦截（用户批准语两轮均不放行），改为由维护者手动删除，文件保留在 .scratch/ 与 repo 根，均为未跟踪状态），非受控 + onInput 是 scheme-ui.test.js 早已验证的唯一可行路径，顺带换来显式保存语义（上游 TUI 也是显式提交）。
