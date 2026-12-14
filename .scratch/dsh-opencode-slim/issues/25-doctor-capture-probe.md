@@ -1,7 +1,6 @@
 # Issue 25：一键自检在活宿主上误报「子代理通道 / 模型服务 不可用」
 
-Status: needs-info
-Labels: needs-info
+**Status:** done（2026-12-14，实机验收通过：五专家全绿「主指派/备选均可用」）
 
 ## 问题
 
@@ -62,3 +61,13 @@ doctor 结果新增四个只读探针（全部降级安全、字符串化）：
   doctor() 探针段，typert.js doctor result schema，client.js 诊断详情行。
 - 2026-12-14：`delegation.js:1050-1054` 的 docstring（"profile-root 插件永远看不到服务"）
   与 1091-1105 的 inject 设计注释相矛盾，属 ticket-05 早期遗留，验收时一并修订。
+- 2026-12-14：探针截图判定根因①——doctor 客户端调用漏拆 Connection RPC 的 `{ok,value}`
+  信封（同文件 catalog/vision/snapshot 均正确拆了），face 侧一直全绿；修复 7ce0f74，
+  临时诊断落盘全部摘除。
+- 2026-12-14：探针读数判定根因②——face 的 doctor() 把宿主 volatile config（字段是带
+  `.get()` 的 ref）裸喂 normalizeConfig，schemes 清空、指派全报「跟随主会话」；新增
+  liveConfigSnapshot（refs 拆值/裸对象透传）统一读取，回归测试锁死，d8106c2。
+- 2026-12-14：诊断详情串收进原生 `<details>` 折叠面板（默认只显示绿/红点），d6edb8b；
+  随后暴露 ensureStylesheet 对已有 `<style data-plugin>` 短路复用旧文本、而宿主 GUI
+  document 长驻导致新 CSS 永不生效（无约束 svg 渲染成大黑三角），改为就地刷新
+  textContent + chevron svg 内联尺寸，3be0ef5。门禁全程 413/413。
