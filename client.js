@@ -192,6 +192,12 @@
       '.' + CSS_PREFIX + '-dot.is-muted{background:var(--dsw-alias-label-muted,var(--dsw-alias-text-muted,#6c6c78))}',
       '.' + CSS_PREFIX + '-doctorreason{color:var(--dsw-alias-label-danger,var(--dsw-alias-state-danger,#e5484d))}',
       '.' + CSS_PREFIX + '-doctorhint{color:var(--dsw-alias-label-muted,var(--dsw-alias-text-muted,#6c6c78))}',
+      '.' + CSS_PREFIX + '-doctorprobe{margin:0;padding-left:2px}',
+      '.' + CSS_PREFIX + '-doctorprobesummary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;gap:4px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-muted,var(--dsw-alias-text-muted,#6c6c78))}',
+      '.' + CSS_PREFIX + '-doctorprobesummary::-webkit-details-marker{display:none}',
+      '.' + CSS_PREFIX + '-doctorprobe[open] .' + CSS_PREFIX + '-probechevron svg{transform:rotate(180deg)}',
+      '.' + CSS_PREFIX + '-probechevron{display:inline-flex}',
+      '.' + CSS_PREFIX + '-probechevron svg{width:12px;height:12px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;transition:transform .15s ease}',
       '.' + CSS_PREFIX + '-doctor.is-empty{display:none}',
     ].join('\n');
   }
@@ -201,14 +207,21 @@
     if (head === null) {
       throw new Error('dsh-opencode-slim: document.head missing at materialization');
     }
+    var cssText = clientCssText();
     var existing = head.querySelector('style[data-plugin="' + PLUGIN_ID + '"]');
     if (existing !== null) {
+      // A long-lived host document keeps the first <style> across face
+      // reloads, so an updated CSS payload would never apply if we just
+      // reused it — refresh the text in lockstep with this bundle.
+      if (existing.textContent !== cssText) {
+        existing.textContent = cssText;
+      }
       return existing;
     }
     var tag = document.createElement('style');
     tag.setAttribute('data-plugin', PLUGIN_ID);
     tag.setAttribute('data-plugin-css', PLUGIN_ID + '/client.css');
-    tag.textContent = clientCssText();
+    tag.textContent = cssText;
     head.appendChild(tag);
     return tag;
   }
@@ -232,6 +245,35 @@
 
   function isPlainObject(value) {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
+  }
+
+  // Connection hands every unary RPC back as the {ok, value} envelope; a bare
+  // read of the shell is the issue-25 bug (permanent 不可用). Every consumer
+  // goes through here — the envelope scan test asserts no naked reads remain.
+  function unwrapRpc(response) {
+    if (response !== null && typeof response === 'object' && response.ok === true && isPlainObject(response.value)) {
+      return response.value;
+    }
+    return null;
+  }
+
+  // The failure half of the same envelope: the gateway answers a failed face
+  // call with {ok: false, error: {message}}. One reader keeps the failure
+  // shape out of the consumer too — a shape change stays a one-place edit,
+  // and the scan test keeps both ok-comparisons inside these two helpers.
+  function unwrapRpcError(response) {
+    if (
+      response !== null &&
+      typeof response === 'object' &&
+      response.ok === false &&
+      response.error !== null &&
+      typeof response.error === 'object' &&
+      typeof response.error.message === 'string' &&
+      response.error.message !== ''
+    ) {
+      return response.error.message;
+    }
+    return null;
   }
 
   function cloneJson(value) {
@@ -1375,6 +1417,7 @@
     doctorFollowNote: '跟随主会话（委派时预检）',
     doctorHintSpawn: '子代理通道不可用：重启 DSH 后再试。',
     doctorHintLlm: '模型服务不可用：无法预检模型指派。',
+    doctorProbeLabel: '诊断详情',
     doctorHintModel: '到「模型」下拉换一个可用指派。',
     doctorHintChain: '到「备选模型链」移除或更换不可用条目。',
     doctorFaceError: '自检服务未就绪，请稍后再试。',
@@ -1507,6 +1550,7 @@
     doctorFollowNote: 'follows the main session (preflighted at delegation time)',
     doctorHintSpawn: 'The subagent channel is unusable: restart DSH and try again.',
     doctorHintLlm: 'The model service is unusable: assignments cannot be preflighted.',
+    doctorProbeLabel: 'Capture probe',
     doctorHintModel: 'Pick a usable assignment in the model dropdown.',
     doctorHintChain: 'Remove or replace unusable entries in the fallback chain.',
     doctorFaceError: 'The self-check service is not ready. Try again later.',
@@ -3218,6 +3262,36 @@
               if (result.llmService !== true) {
                 lines.push(jsx.jsx('p', { className: CSS_PREFIX + '-doctorhint', children: t('doctorHintLlm') }, 'hint-llm'));
               }
+              // Issue-25 capture probes: show which layer lost the services
+              // when a face reports 不可用. One muted line, plain reads only.
+              if (result.capture || result.wire || result.rootLive || result.fiber) {
+                var probeBits = [];
+                if (result.capture) {
+                  probeBits.push('face@' + (result.capture.at || '?') + ' subagents=' + (result.capture.subagents || '?') + ' llm=' + (result.capture.llm || '?'));
+                }
+                if (result.wire) {
+                  probeBits.push('wire@' + (result.wire.at || '?') + ' live=' + (result.wire.liveAtCapture || '?') + '→' + (result.wire.liveNow || '?') + ' surfaces=' + (result.wire.parentSurfaces || 0));
+                }
+                if (result.rootLive) {
+                  probeBits.push('root: subagents=' + (result.rootLive.subagents || '?') + ' llm=' + (result.rootLive.llm || '?'));
+                }
+                if (result.fiber) {
+                  probeBits.push('fiber: child=' + (result.fiber.childState || '?') + ' plugin=' + (result.fiber.pluginState || '?') + ' inject=[' + (result.fiber.pluginInject || '') + ']');
+                }
+                if (probeBits.length > 0) {
+                  // Issue-25 follow-up: the raw probe string is debugging
+                  // plumbing, not a verdict — collapse it under a native
+                  // <details> so the panel defaults to the dots-only read
+                  // and expands on demand without any component state.
+                  lines.push(jsx.jsxs('details', { className: CSS_PREFIX + '-doctorprobe', children: [
+                    jsx.jsxs('summary', { className: CSS_PREFIX + '-doctorprobesummary', children: [
+                      jsx.jsx('span', { children: t('doctorProbeLabel') }, 'label'),
+                      jsx.jsx('span', { className: CSS_PREFIX + '-probechevron', 'aria-hidden': 'true', children: jsx.jsx('svg', { viewBox: '0 0 24 24', width: '12', height: '12', fill: 'none', 'aria-hidden': 'true', children: jsx.jsx('path', { d: 'M6 9l6 6 6-6' }, 'path') }, 'chevron') }, 'arrow'),
+                    ] }, 'summary'),
+                    jsx.jsx('p', { className: CSS_PREFIX + '-doctorhint', children: probeBits.join(' · ') }, 'probe'),
+                  ] }, 'probe'));
+                }
+              }
               var mcpFailures = typeof result.mcpFailures === 'number' ? result.mcpFailures : 0;
               lines.push(jsx.jsxs('p', { className: CSS_PREFIX + '-doctorline', children: [
                 jsx.jsx('span', { className: CSS_PREFIX + '-dot' + (mcpFailures === 0 ? ' is-muted' : ' is-bad'), 'aria-hidden': 'true' }, 'dot'),
@@ -3700,8 +3774,9 @@
                 catalogPullTimer = null;
               }
               if (generation !== catalogGeneration) return;
-              if (response && response.ok === true && isPlainObject(response.value)) {
-                var freshView = normalizeCatalogView(response.value);
+              var catalogPayload = unwrapRpc(response);
+              if (catalogPayload !== null) {
+                var freshView = normalizeCatalogView(catalogPayload);
                 catalogStore.update({ status: 'ready', value: freshView });
                 // Ticket 10: the vision query follows the catalog — one call
                 // covering every provider the session exposes.
@@ -3747,10 +3822,11 @@
             var generation = ++visionGeneration;
             Promise.resolve().then(function () { return remoteFace.vision(providers); }).then(function (response) {
               if (generation !== visionGeneration) return;
-              if (response && response.ok === true && isPlainObject(response.value)) {
+              var visionPayload = unwrapRpc(response);
+              if (visionPayload !== null) {
                 // Stored raw: derivePageState normalizes defensively, so the
                 // store mirrors the wire shape like the catalog store does.
-                visionStore.update({ status: 'ready', value: response.value });
+                visionStore.update({ status: 'ready', value: visionPayload });
               } else {
                 visionStore.update({ status: 'error' });
               }
@@ -3882,8 +3958,9 @@
             var generation = ++serviceGeneration;
             Promise.resolve().then(function () { return withRpcTimeout(remoteFace.snapshot()); }).then(function (response) {
               if (generation !== serviceGeneration) return;
-              if (response && response.ok === true && isPlainObject(response.value)) {
-                noteServiceSnapshot(response.value);
+              var servicesPayload = unwrapRpc(response);
+              if (servicesPayload !== null) {
+                noteServiceSnapshot(servicesPayload);
               } else {
                 noteServiceFailure('rpc');
                 scheduleServiceRetry();
@@ -4118,8 +4195,21 @@
               }
               doctorStore.update({ phase: 'running' });
               recompute();
-              Promise.resolve().then(function () { return withRpcTimeout(remoteFace.doctor()); }).then(function (result) {
-                doctorStore.update({ phase: 'done', result: result });
+              Promise.resolve().then(function () { return withRpcTimeout(remoteFace.doctor()); }).then(function (response) {
+                // Unwrap via the shared helper (issue 25: this path once read
+                // the {ok, value} envelope shell, hence the permanent 不可用).
+                var view = unwrapRpc(response);
+                if (view !== null) {
+                  doctorStore.update({ phase: 'done', result: view });
+                  recompute();
+                  return;
+                }
+                var rpcMessage = unwrapRpcError(response);
+                if (rpcMessage !== null) {
+                  doctorStore.update({ phase: 'error', reason: 'rpc', message: rpcMessage });
+                } else {
+                  doctorStore.update({ phase: 'error', reason: 'face' });
+                }
                 recompute();
               }, function (error) {
                 doctorStore.update({
@@ -4319,6 +4409,9 @@
           pluginId: PLUGIN_ID,
           ns: NS,
           clientCss: clientCssText(),
+          ensureStylesheet: ensureStylesheet,
+          unwrapRpc: unwrapRpc,
+          unwrapRpcError: unwrapRpcError,
           Probe: Probe,
           DelegationSection: DelegationSection,
           ComposerDelegationRow: ComposerDelegationRow,

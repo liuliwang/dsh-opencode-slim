@@ -77,6 +77,38 @@ const _doctorResult$schema = () =>
         }),
       )
       .describe('One entry per specialist in the fixed directory order, enabled or not.'),
+    capture: z
+      .object({ at: z.string(), subagents: z.string(), llm: z.string() })
+      .nullable()
+      .describe('Issue-25 probe: what the face constructor captured at wire time (constructor names or null).'),
+    wire: z
+      .object({
+        at: z.string(),
+        subagents: z.string(),
+        liveAtCapture: z.string(),
+        liveNow: z.string(),
+        parentSurfaces: z.number(),
+        pendingParents: z.number(),
+      })
+      .nullable()
+      .describe(
+        'Issue-25 probe: what wireDelegation captured at apply time (spawn provider included) and what the same capture answers now; null when the trunk did not wire.',
+      ),
+    rootLive: z
+      .object({ subagents: z.string(), llm: z.string() })
+      .nullable()
+      .describe('Issue-25 probe: what the root context still resolves for the same service names, read without inject.'),
+    fiber: z
+      .object({
+        childState: z.string(),
+        pluginState: z.string(),
+        pluginInject: z.string(),
+        pluginCommitted: z.string(),
+        childInject: z.string(),
+        childCommitted: z.string(),
+      })
+      .nullable()
+      .describe('Issue-25 probe: plugin/face-child fiber states plus inject/committed key lists at doctor time.'),
   }));
 
 const $remote = createTypertRemoteInfo(
@@ -128,12 +160,50 @@ const $remote = createTypertRemoteInfo(
                   additionalProperties: true,
                 },
               },
+              capture: {
+                type: ['object', 'null'],
+                properties: { at: { type: 'string' }, subagents: { type: 'string' }, llm: { type: 'string' } },
+                required: ['at', 'subagents', 'llm'],
+                additionalProperties: true,
+              },
+              wire: {
+                type: ['object', 'null'],
+                properties: {
+                  at: { type: 'string' },
+                  subagents: { type: 'string' },
+                  liveAtCapture: { type: 'string' },
+                  liveNow: { type: 'string' },
+                  parentSurfaces: { type: 'number' },
+                  pendingParents: { type: 'number' },
+                },
+                required: ['at', 'subagents', 'liveAtCapture', 'liveNow', 'parentSurfaces', 'pendingParents'],
+                additionalProperties: true,
+              },
+              rootLive: {
+                type: ['object', 'null'],
+                properties: { subagents: { type: 'string' }, llm: { type: 'string' } },
+                required: ['subagents', 'llm'],
+                additionalProperties: true,
+              },
+              fiber: {
+                type: ['object', 'null'],
+                properties: {
+                  childState: { type: 'string' },
+                  pluginState: { type: 'string' },
+                  pluginInject: { type: 'string' },
+                  pluginCommitted: { type: 'string' },
+                  childInject: { type: 'string' },
+                  childCommitted: { type: 'string' },
+                },
+                required: ['childState', 'pluginState', 'pluginInject', 'pluginCommitted', 'childInject', 'childCommitted'],
+                additionalProperties: true,
+              },
             },
             required: ['spawnProvider', 'llmService', 'mcpFailures', 'generatedAt', 'specialists'],
             additionalProperties: true,
           },
         },
-        sourceLocation: { file: 'index.js', line: 262, column: 3 },
+        sourceLocation: { file: 'index.js', line: 278, column: 3 },
       },
       'opencodeSlim/snapshot': {
         service: 'opencodeSlim',
@@ -344,4 +414,3 @@ export const TYPERT = {
     objects: [],
   },
 };
-

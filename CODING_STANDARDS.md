@@ -30,6 +30,15 @@ DSH 0.3.0 起 cordis 把对注入宿主服务的链式属性读（如 `ctx.remot
 - 每条守卫 + fork 必须带双宿主回归测试（0.2.2 直载面 + 0.3.0 抛错面），样例 `test/client-interface.test.js` 的 0.3.0 models face 区块。
 - 依据与实证：ADR-0006；2026-12-13 实机（插件页 banner `cannot get property "remote.models" without inject`）。
 
+### 4. 宿主数据形态契约：RPC 信封与 volatile config
+
+宿主给插件的数据自带两种形态包装，裸读都**静默退化**而非报错——issue 25 两段根因（7ce0f74 / d8106c2）证明 fake fixture 用普通对象时测试全绿、实机失效：
+
+- **Connection unary RPC 结果是 `{ok, value}` 信封**：client 侧消费必须经 `unwrapRpc`（client.js，`__test` 已导出）；裸读信封壳得到 undefined，所有判定走 else 分支（自检恒显「不可用」）。机械强制：envelope 扫描测试断言 `response.ok === true` 全文唯一（只许出现在 unwrapRpc 内）。
+- **插件 face 收到的宿主 config 是 volatile**：每个声明字段是带 `.get()` 的 ref。裸读拿到 ref 当值——`schemes` 判空 → 全部退化出厂默认（指派被报成「跟随主会话」）。读取必须经 `liveConfigSnapshot`（delegation.js，refs 拆值 / 裸对象透传，`liveActiveScheme` 是正确范本）。
+- **face 级测试的 config fixture 必须 volatile 形态**（`test/helpers/volatile-config.js`）；普通对象 fixture 掩盖退化，等于把规则 2 的历史教训重演一遍。
+- 长驻宿主 GUI document 下，`ensureStylesheet` 对已存在 `<style>` 必须**就地刷新 textContent**（3be0ef5：短路复用让新 CSS 永不生效，无约束 svg 按 SVG 默认渲染成大黑三角）；测试 `client-interface.test.js` 的 ensureStylesheet 区块锁死该行为。
+
 ## 机械规则
 
 - `npm test` 全绿（零依赖 node:test，一条命令跑完）；`npm run check` = 语法扫描 + 全量测试，是本地一键门禁。

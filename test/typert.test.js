@@ -21,6 +21,7 @@ const { TypertRegistry } = await import('@deepseek-ai/dsh-typert-registry/lib/in
 
 const here = dirname(fileURLToPath(import.meta.url));
 const { TYPERT } = await import('../typert.js');
+const { volatileConfig } = await import('./helpers/volatile-config.js');
 
 test('manifest passes the host typert-loader validation', () => {
   const manifest = validateTypertManifest('dsh-opencode-slim', TYPERT);
@@ -332,7 +333,7 @@ test('doctor dispatch reports the faces and per-specialist route verdicts', asyn
       return config;
     },
   };
-  const config = {
+  const config = volatileConfig({
     schemes: [{
       id: 'default',
       specialists: {
@@ -345,7 +346,7 @@ test('doctor dispatch reports the faces and per-specialist route verdicts', asyn
         observer: { enabled: false },
       },
     }],
-  };
+  });
   const service = new OpencodeSlimToolsService(
     ctx,
     'opencodeSlim',
@@ -384,6 +385,69 @@ test('doctor dispatch reports the faces and per-specialist route verdicts', asyn
   );
 });
 
+test('doctor unwraps the volatile config refs before resolving assignments', async () => {
+  const { OpencodeSlimToolsService } = await import('../index.js');
+  const { liveConfigSnapshot } = await import('../delegation.js');
+
+  // liveConfigSnapshot: plain values pass through, refs unwrap, null stays null.
+  assert.deepEqual(liveConfigSnapshot(null), null);
+  assert.deepEqual(liveConfigSnapshot(undefined), null);
+  const plain = { enabled: true, activeScheme: 's', schemes: [] };
+  assert.deepEqual(liveConfigSnapshot(plain), plain, 'a plain-object config passes through untouched');
+  const vola = {
+    enabled: { get: () => true },
+    activeScheme: { get: () => 'scheme-1' },
+    schemes: { get: () => [{ id: 'scheme-1', specialists: {} }] },
+  };
+  const snap = liveConfigSnapshot(vola);
+  assert.equal(snap.enabled, true);
+  assert.equal(snap.activeScheme, 'scheme-1');
+  assert.deepEqual(snap.schemes, [{ id: 'scheme-1', specialists: {} }]);
+
+  // Doctor regression (issue 25 follow-up): the host wraps every config field
+  // in a Volatile ref. Scheme-1 assigns explorer a dead provider, so a
+  // correct read reports a failed preflight — the old bare read fell back to
+  // the factory scheme and reported primary: null (跟随主会话) instead.
+  const ctx = new Context();
+  const llm = {
+    resolveCallConfig: async (config) => {
+      if (config.provider === 'gone') {
+        throw Object.assign(new Error('no adapter registered for provider "gone"'), { code: 'NO_ADAPTER' });
+      }
+      return config;
+    },
+  };
+  const config = volatileConfig({
+    enabled: true,
+    activeScheme: 'scheme-1',
+    schemes: [
+      {
+        id: 'scheme-1',
+        specialists: {
+          explorer: { enabled: true, model: { provider: 'gone', model: 'gpt-x' }, fallbacks: [] },
+        },
+      },
+    ],
+  });
+  const service = new OpencodeSlimToolsService(
+    ctx,
+    'opencodeSlim',
+    { list: () => [] },
+    { definitions: () => [] },
+    llm,
+    config,
+    { getProvider: () => null },
+  );
+
+  const registryCtx = new Context();
+  new TypertRegistry(registryCtx).register(TYPERT);
+  const doctorDescriptor = registryCtx.typert.local.get('opencodeSlim/doctor');
+  const result = await doctorDescriptor.invoke({ opencodeSlim: service }, {}, undefined);
+  const byCode = Object.fromEntries(result.specialists.map((entry) => [entry.code, entry]));
+  assert.equal(byCode.explorer.primary.ok, false, 'the volatile assignment is seen and preflighted');
+  assert.ok(byCode.explorer.primary.reason.includes('NO_ADAPTER'), 'the preflight ran against scheme-1 model');
+});
+
 test('doctor degrades a broken environment in place and never throws', async () => {
   const { OpencodeSlimToolsService } = await import('../index.js');
   const ctx = new Context();
@@ -411,14 +475,14 @@ test('doctor degrades a broken environment in place and never throws', async () 
 test('doctor without an llm service fails every concrete verdict with the llm-missing reason', async () => {
   const { OpencodeSlimToolsService } = await import('../index.js');
   const ctx = new Context();
-  const config = {
+  const config = volatileConfig({
     schemes: [{
       id: 'default',
       specialists: {
         explorer: { model: { provider: 'openai', model: 'gpt-5' }, fallbacks: [{ provider: 'anthropic', model: 'claude' }] },
       },
     }],
-  };
+  });
   const service = new OpencodeSlimToolsService(
     ctx,
     'opencodeSlim',

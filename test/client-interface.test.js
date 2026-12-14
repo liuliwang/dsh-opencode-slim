@@ -9,6 +9,9 @@
 
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { jsx } from 'react/jsx-runtime';
 
 import { loadClientHalf, materialize } from './helpers/client-module.js';
@@ -16,6 +19,7 @@ import { fakeRequire } from './helpers/fake-require.js';
 import { dom, mount, getByRole, getAllByRole, click, press, mouseDown } from './helpers/dom.js';
 
 const PLUGIN_ID = 'dsh-opencode-slim';
+const here = dirname(fileURLToPath(import.meta.url));
 
 // Materialization IS production: the factory runs with the page realm active
 // (it injects the claimed stylesheet there), so the realm is exposed first.
@@ -813,6 +817,10 @@ test('ticket 04: a finished doctor joins the host verdicts with the stored chain
         llmService: true,
         mcpFailures: 2,
         generatedAt: '2026-12-14T00:00:00.000Z',
+        capture: { at: '2026-12-14T00:00:00.000Z', subagents: 'SubagentRuntime', llm: 'LlmRuntime' },
+        wire: { at: '2026-12-14T00:00:00.000Z', liveAtCapture: 'live', liveNow: 'live', parentSurfaces: 1 },
+        rootLive: { subagents: 'SubagentRuntime', llm: 'LlmRuntime' },
+        fiber: { childState: 2, pluginState: 2, pluginInject: 'webServer' },
         specialists: [
           { code: 'explorer', enabled: true, primary: null, fallbacks: [{ ok: true }] },
           { code: 'oracle', enabled: true, primary: { ok: true }, fallbacks: [] },
@@ -845,6 +853,14 @@ test('ticket 04: a finished doctor joins the host verdicts with the stored chain
   assert.equal(view.container.querySelectorAll('[class*="-dot is-bad"]').length, 2);
   assert.equal(view.container.querySelectorAll('[class*="-dot is-muted"]').length, 3);
   assert.equal(view.container.querySelectorAll('[class*="-dot"]').length, 8);
+  // The issue-25 probe string collapses into a native <details> that stays
+  // closed by default — the panel reads dots-first, diagnostics on demand.
+  const probe = view.container.querySelector('[class*="-doctorprobe"]');
+  assert.ok(probe, 'the probe disclosure exists when capture data is present');
+  assert.equal(probe.tagName, 'DETAILS', 'the probe is a native details disclosure');
+  assert.equal(probe.hasAttribute('open'), false, 'the probe stays closed by default');
+  assert.ok(probe.querySelector('summary').textContent.includes(zhDict.doctorProbeLabel), 'the summary shows the 诊断详情 label');
+  assert.ok(probe.textContent.includes('SubagentRuntime'), 'the expanded content keeps the probe facts');
   await view.unmount();
 });
 
@@ -1433,4 +1449,70 @@ test('ticket 13-C wiring: a boot that never settles is counted, re-mounted, then
     Object.defineProperty(dom.document, 'visibilityState', { value: 'visible', configurable: true });
     mock.timers.reset();
   }
+});
+
+test('ensureStylesheet refreshes a stale <style> in place (long-lived host document)', () => {
+  // Materialization may already have installed the tag; start from a clean
+  // head so the three phases below are observed from scratch.
+  for (const stale of dom.document.head.querySelectorAll('style[data-plugin="' + PLUGIN_ID + '"]')) {
+    stale.remove();
+  }
+  try {
+    // Phase 1: fresh document — create the tag with the bundle's CSS.
+    const tag = T.ensureStylesheet(dom.document);
+    assert.equal(tag.getAttribute('data-plugin'), PLUGIN_ID);
+    assert.equal(tag.textContent, T.clientCss, 'a fresh tag carries the current bundle CSS');
+
+    // Phase 2: the 3be0ef5 regression — the host GUI document is long-lived,
+    // so a bundle update must refresh the existing tag's text in place; the
+    // old short-circuit kept the stale CSS forever (unconstrained svg fell
+    // back to the SVG defaults and rendered as a giant triangle).
+    tag.textContent = '.stale-probe{}';
+    const again = T.ensureStylesheet(dom.document);
+    assert.equal(again, tag, 'the existing tag is reused, not duplicated');
+    assert.equal(again.textContent, T.clientCss, 'stale CSS is refreshed to the current bundle');
+
+    // Phase 3: identical content keeps the node and skips the write.
+    const third = T.ensureStylesheet(dom.document);
+    assert.equal(third, tag, 'idempotent: identical content reuses the same tag');
+    assert.equal(
+      dom.document.head.querySelectorAll('style[data-plugin="' + PLUGIN_ID + '"]').length,
+      1,
+      'exactly one plugin stylesheet remains',
+    );
+  } finally {
+    for (const stale of dom.document.head.querySelectorAll('style[data-plugin="' + PLUGIN_ID + '"]')) {
+      stale.remove();
+    }
+  }
+});
+
+test('envelope scan: every unary RPC consumption unwraps through unwrapRpc', async () => {
+  // issue 25, root cause one: the doctor path consumed the raw {ok, value}
+  // envelope shell while catalog/vision/snapshot hand-unwrapped it. The
+  // helper is now the single unwrap point — the source must contain the
+  // success pattern exactly once (inside unwrapRpc).
+  const source = await readFile(join(here, '..', 'client.js'), 'utf8');
+  const okTrueHits = source.split('response.ok === true').length - 1;
+  assert.equal(okTrueHits, 1, '.ok === true appears only inside unwrapRpc — new consumers call unwrapRpc');
+  assert.ok(source.includes('function unwrapRpc(response)'), 'the unwrap helper exists');
+  assert.equal(typeof T.unwrapRpc, 'function', 'unwrapRpc is exported through __test');
+  // Behavior spot-checks against the live helper (mirror realm JSON-safe).
+  assert.deepEqual(JSON.parse(JSON.stringify(T.unwrapRpc({ ok: true, value: { a: 1 } }))), { a: 1 });
+  assert.equal(T.unwrapRpc({ ok: false, error: { message: 'x' } }), null, 'an error envelope unwraps to null');
+  assert.equal(T.unwrapRpc(null), null);
+  assert.equal(T.unwrapRpc('envelope'), null);
+
+  // The failure half of the envelope lives in unwrapRpcError — the review
+  // finding that the doctor branch inlined the failure shape, leaving it
+  // outside every mechanical enforcement.
+  assert.ok(source.includes('function unwrapRpcError(response)'), 'the error-variant helper exists');
+  assert.equal(typeof T.unwrapRpcError, 'function', 'unwrapRpcError is exported through __test');
+  const okFalseHits = source.split('response.ok === false').length - 1;
+  assert.equal(okFalseHits, 1, '.ok === false appears only inside unwrapRpcError');
+  assert.equal(T.unwrapRpcError({ ok: false, error: { message: 'gateway refused' } }), 'gateway refused');
+  assert.equal(T.unwrapRpcError({ ok: true, value: { a: 1 } }), null, 'a success envelope has no error message');
+  assert.equal(T.unwrapRpcError({ ok: false, error: { message: '' } }), null, 'an empty message is not a usable error');
+  assert.equal(T.unwrapRpcError({ ok: false, error: null }), null, 'a null error object unwraps to null');
+  assert.equal(T.unwrapRpcError(null), null);
 });

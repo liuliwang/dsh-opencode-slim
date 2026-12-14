@@ -117,16 +117,34 @@ const NAME_ATTEMPT_LIMIT = 99;
  * @returns {object | null} The normalized active scheme, or null when none.
  */
 function liveActiveScheme(config) {
-  if (config === undefined) return null;
+  const snapshot = liveConfigSnapshot(config);
+  if (snapshot === null) return null;
   // Normalize first: a user-written scheme may omit specialist entries, and
   // the pure layer's contract is that missing entries mean factory defaults.
-  return activeSchemeOf(
-    normalizeConfig({
-      enabled: config.enabled.get(),
-      activeScheme: config.activeScheme.get(),
-      schemes: config.schemes.get(),
-    }),
-  );
+  return activeSchemeOf(normalizeConfig(snapshot));
+}
+
+/**
+ * Unwrap the volatile Config the host hands apply() into the plain snapshot
+ * the pure layer expects. Every declared field arrives as a Volatile ref
+ * ({get()}), so a bare `normalizeConfig(config)` sees refs where it expects
+ * values: Array.isArray(schemes.get) is false, the scheme list silently
+ * empties and the active scheme falls back to factory defaults — the face
+ * then reports 跟随主会话 for assignments the settings page clearly shows.
+ * A plain-object config (tests, minimal fake hosts) passes through
+ * untouched, so both shapes stay readable through one helper.
+ *
+ * @param {{ enabled?: unknown, activeScheme?: unknown, schemes?: unknown } | undefined | null} config
+ * @returns {object | null} {enabled, activeScheme, schemes} plain values, or null without a config.
+ */
+export function liveConfigSnapshot(config) {
+  if (config === undefined || config === null) return null;
+  const read = (field) => (field !== null && typeof field === 'object' && typeof field.get === 'function' ? field.get() : field);
+  return {
+    enabled: read(config.enabled),
+    activeScheme: read(config.activeScheme),
+    schemes: read(config.schemes),
+  };
 }
 
 /**
@@ -374,6 +392,39 @@ export function delegationLive(config, subagents) {
   if (enabledSpecialists(config).length === 0) return false;
   if (subagents === undefined || typeof subagents.getProvider !== 'function') return false;
   return subagents.getProvider(SPAWN_PROVIDER) !== undefined;
+}
+
+/**
+ * Compact runtime identity of a captured service value, for the doctor's
+ * capture probe (issue 25 diagnosis). Reports null/undefined verbatim, the
+ * constructor name for real objects (a traceable proxy forwards it), or
+ * `throw:<message>` when even touching the value throws. String-only output
+ * so it rides every strict typert artifact unchanged.
+ */
+export function describeService(value) {
+  if (value === null || value === undefined) return String(value);
+  try {
+    const ctor = value?.constructor?.name;
+    return typeof ctor === 'string' && ctor !== '' ? ctor : typeof value;
+  } catch (error) {
+    return `throw:${error?.message ?? error}`;
+  }
+}
+
+/**
+ * `describeService` plus whether the spawn provider answers through the same
+ * capture right now — the exact read delegationLive makes, spelled out for
+ * the doctor view.
+ */
+export function describeSpawnFace(subagents) {
+  const kind = describeService(subagents);
+  if (subagents === null || subagents === undefined) return `${kind} (spawn=?)`;
+  try {
+    const has = typeof subagents.getProvider === 'function' && subagents.getProvider(SPAWN_PROVIDER) !== undefined;
+    return `${kind} (spawn=${has ? 'yes' : 'no'})`;
+  } catch (error) {
+    return `${kind} (spawn=throw:${error?.message ?? error})`;
+  }
 }
 
 /**
@@ -1047,11 +1098,15 @@ export function restrictReadOnlyChild(agent, externalTools, policies) {
  * the older tests working). Safe to call once from apply(); everything
  * registers under an effect and dies with the plugin scope.
  *
- * The `subagents` service is session-scoped on the real host (loader patch
- * row `subagent`, session leaf), so the live check resolves it from each
- * agent's own context at event time rather than through a root-level
- * inject — a profile-root plugin never sees the service, and a root
- * `ctx.inject(['subagents'])` would never fire.
+ * Liveness rides the plugin's own inject realm: index.js declares
+ * `inject = ['subagents', 'llm']`, cordis resolves both onto the plugin
+ * context before apply runs, and wireDelegation captures the shared
+ * instances once (the in-body design note below details why per-agent
+ * re-resolution is wrong on the real host). A cordis Service provides
+ * itself under `super(ctx, key)` (R10 in docs/research/dsh-buildfree-plugin.md),
+ * so a null capture means the first apply cycle raced the bundle — the
+ * doctor probe quadruple separates that race from a genuinely absent
+ * service (issue 25).
  *
  * @param {object} ctx plugin (host extension) context
  * @param {object} config resolved volatile Config (index.js export)
@@ -1115,6 +1170,31 @@ export function wireDelegation(ctx, config) {
     } catch {
       return undefined;
     }
+  };
+
+  // Doctor capture probe (issue 25 diagnosis): what wireDelegation saw at
+  // apply time, and whether the same capture answered live at that moment.
+  // Pure reads; every piece degrades so the probe can never break wiring.
+  const wireProbe = {
+    at: new Date().toISOString(),
+    subagents: describeSpawnFace(sharedSubagents),
+    liveAtCapture: 'unknown',
+  };
+  try {
+    wireProbe.liveAtCapture = liveNowFor(sharedSubagents) === true ? 'live' : 'dead';
+  } catch (error) {
+    wireProbe.liveAtCapture = `throw:${error?.message ?? error}`;
+  }
+  delegation.probe = () => {
+    const probe = { at: wireProbe.at, subagents: wireProbe.subagents, liveAtCapture: wireProbe.liveAtCapture };
+    try {
+      probe.liveNow = liveNowFor(sharedSubagents) === true ? 'live' : 'dead';
+    } catch (error) {
+      probe.liveNow = `throw:${error?.message ?? error}`;
+    }
+    probe.parentSurfaces = parentSurfaces.size;
+    probe.pendingParents = pendingParents.size;
+    return probe;
   };
 
   // Mid-session master-off (or every specialist disabled) removes the
