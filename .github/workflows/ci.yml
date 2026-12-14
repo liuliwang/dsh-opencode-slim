@@ -10,6 +10,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install
+      # package.json ↔ package-lock.json drift guard: npm install silently
+      # absorbs drift, so surface it as a diff instead (retro 2026-12-14).
+      - run: npm install --package-lock-only
+      - run: git diff --exit-code package-lock.json
+      - run: npm ci
       - run: npm run check
       - run: npm test
