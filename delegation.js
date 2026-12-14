@@ -377,6 +377,39 @@ export function delegationLive(config, subagents) {
 }
 
 /**
+ * Compact runtime identity of a captured service value, for the doctor's
+ * capture probe (issue 25 diagnosis). Reports null/undefined verbatim, the
+ * constructor name for real objects (a traceable proxy forwards it), or
+ * `throw:<message>` when even touching the value throws. String-only output
+ * so it rides every strict typert artifact unchanged.
+ */
+export function describeService(value) {
+  if (value === null || value === undefined) return String(value);
+  try {
+    const ctor = value?.constructor?.name;
+    return typeof ctor === 'string' && ctor !== '' ? ctor : typeof value;
+  } catch (error) {
+    return `throw:${error?.message ?? error}`;
+  }
+}
+
+/**
+ * `describeService` plus whether the spawn provider answers through the same
+ * capture right now — the exact read delegationLive makes, spelled out for
+ * the doctor view.
+ */
+export function describeSpawnFace(subagents) {
+  const kind = describeService(subagents);
+  if (subagents === null || subagents === undefined) return `${kind} (spawn=?)`;
+  try {
+    const has = typeof subagents.getProvider === 'function' && subagents.getProvider(SPAWN_PROVIDER) !== undefined;
+    return `${kind} (spawn=${has ? 'yes' : 'no'})`;
+  } catch (error) {
+    return `${kind} (spawn=throw:${error?.message ?? error})`;
+  }
+}
+
+/**
  * Parent-less detection: main sessions have no `parentSession` in their
  * session header. Delegated children carry `parentSession` (and `origin:
  * 'subagent'`), so they fail this check and receive no delegation surface.
@@ -1115,6 +1148,31 @@ export function wireDelegation(ctx, config) {
     } catch {
       return undefined;
     }
+  };
+
+  // Doctor capture probe (issue 25 diagnosis): what wireDelegation saw at
+  // apply time, and whether the same capture answered live at that moment.
+  // Pure reads; every piece degrades so the probe can never break wiring.
+  const wireProbe = {
+    at: new Date().toISOString(),
+    subagents: describeSpawnFace(sharedSubagents),
+    liveAtCapture: 'unknown',
+  };
+  try {
+    wireProbe.liveAtCapture = liveNowFor(sharedSubagents) === true ? 'live' : 'dead';
+  } catch (error) {
+    wireProbe.liveAtCapture = `throw:${error?.message ?? error}`;
+  }
+  delegation.probe = () => {
+    const probe = { at: wireProbe.at, subagents: wireProbe.subagents, liveAtCapture: wireProbe.liveAtCapture };
+    try {
+      probe.liveNow = liveNowFor(sharedSubagents) === true ? 'live' : 'dead';
+    } catch (error) {
+      probe.liveNow = `throw:${error?.message ?? error}`;
+    }
+    probe.parentSurfaces = parentSurfaces.size;
+    probe.pendingParents = pendingParents.size;
+    return probe;
   };
 
   // Mid-session master-off (or every specialist disabled) removes the

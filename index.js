@@ -26,9 +26,6 @@
 
 import z from '@deepseek-ai/schemastery';
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import os from 'node:os';
 import { AGENT_IDS, FACTORY_SCHEME_ID, MAX_FALLBACKS, factoryScheme, activeSchemeOf, isModelRef, normalizeConfig } from './config.js';
 import { rootOf } from './root-context.js';
 import { describeService, doctorRouteVerdict, wireDelegation } from './delegation.js';
@@ -68,27 +65,6 @@ const SchemeSchema = z.object({
   name: z.string().default(''),
   specialists: z.dict(AssignmentSchema).default({}),
 });
-
-/**
- * Issue-25 diagnosis aid (TEMPORARY — remove before shipping): the doctor
- * result keeps vanishing between the face and the settings page, so the face
- * now writes what it actually produced to ~/.dsh/opencode-slim-debug/. The
- * boot marker proves the face instance loaded (and when); the doctor dump is
- * the exact view object the RPC returned. Both are fire-and-forget and
- * wrapped in their own try/catch — a failed dump never affects the RPC or
- * the plugin load.
- */
-const DEBUG_DIR = join(process.env.DSH_HOME ?? join(os.homedir(), '.dsh'), 'opencode-slim-debug');
-function debugDump(name, payload) {
-  void (async () => {
-    try {
-      await mkdir(DEBUG_DIR, { recursive: true });
-      await writeFile(join(DEBUG_DIR, name), `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
-    } catch {
-      // diagnosis aid only: a failed dump is silently ignored
-    }
-  })();
-}
 
 export const Config = z.object({
   enabled: z.boolean().default(true).volatile(),
@@ -421,8 +397,6 @@ export class OpencodeSlimToolsService extends TypertRemoteService {
       }
       view.specialists.push(entry);
     }
-    // Diagnosis dump (temporary): the exact view this face returned.
-    debugDump('doctor-latest.json', { writtenAt: new Date().toISOString(), view });
     return view;
   }
 
@@ -536,14 +510,5 @@ export function apply(ctx, config) {
       const service = new OpencodeSlimToolsService(child, 'opencodeSlim', child.mcpManager, child.tools, ctx.llm ?? null, config, ctx.subagents ?? null, delegation);
       return () => service.stop();
     }, 'opencode-slim external-tools face');
-  });
-
-  // Boot marker (temporary diagnosis aid): proves this very file was loaded
-  // and apply() ran inside the live host process, and records when.
-  debugDump('face-boot.json', {
-    bootAt: new Date().toISOString(),
-    pid: process.pid,
-    node: process.version,
-    pluginUrl: import.meta.url,
   });
 }

@@ -1375,6 +1375,7 @@
     doctorFollowNote: '跟随主会话（委派时预检）',
     doctorHintSpawn: '子代理通道不可用：重启 DSH 后再试。',
     doctorHintLlm: '模型服务不可用：无法预检模型指派。',
+    doctorProbeLabel: '诊断详情',
     doctorHintModel: '到「模型」下拉换一个可用指派。',
     doctorHintChain: '到「备选模型链」移除或更换不可用条目。',
     doctorFaceError: '自检服务未就绪，请稍后再试。',
@@ -1507,6 +1508,7 @@
     doctorFollowNote: 'follows the main session (preflighted at delegation time)',
     doctorHintSpawn: 'The subagent channel is unusable: restart DSH and try again.',
     doctorHintLlm: 'The model service is unusable: assignments cannot be preflighted.',
+    doctorProbeLabel: 'Capture probe',
     doctorHintModel: 'Pick a usable assignment in the model dropdown.',
     doctorHintChain: 'Remove or replace unusable entries in the fallback chain.',
     doctorFaceError: 'The self-check service is not ready. Try again later.',
@@ -3218,6 +3220,26 @@
               if (result.llmService !== true) {
                 lines.push(jsx.jsx('p', { className: CSS_PREFIX + '-doctorhint', children: t('doctorHintLlm') }, 'hint-llm'));
               }
+              // Issue-25 capture probes: show which layer lost the services
+              // when a face reports 不可用. One muted line, plain reads only.
+              if (result.capture || result.wire || result.rootLive || result.fiber) {
+                var probeBits = [];
+                if (result.capture) {
+                  probeBits.push('face@' + (result.capture.at || '?') + ' subagents=' + (result.capture.subagents || '?') + ' llm=' + (result.capture.llm || '?'));
+                }
+                if (result.wire) {
+                  probeBits.push('wire@' + (result.wire.at || '?') + ' live=' + (result.wire.liveAtCapture || '?') + '→' + (result.wire.liveNow || '?') + ' surfaces=' + (result.wire.parentSurfaces || 0));
+                }
+                if (result.rootLive) {
+                  probeBits.push('root: subagents=' + (result.rootLive.subagents || '?') + ' llm=' + (result.rootLive.llm || '?'));
+                }
+                if (result.fiber) {
+                  probeBits.push('fiber: child=' + (result.fiber.childState || '?') + ' plugin=' + (result.fiber.pluginState || '?') + ' inject=[' + (result.fiber.pluginInject || '') + ']');
+                }
+                if (probeBits.length > 0) {
+                  lines.push(jsx.jsx('p', { className: CSS_PREFIX + '-doctorhint', children: t('doctorProbeLabel') + t('doctorJoin') + probeBits.join(' · ') }, 'probe'));
+                }
+              }
               var mcpFailures = typeof result.mcpFailures === 'number' ? result.mcpFailures : 0;
               lines.push(jsx.jsxs('p', { className: CSS_PREFIX + '-doctorline', children: [
                 jsx.jsx('span', { className: CSS_PREFIX + '-dot' + (mcpFailures === 0 ? ' is-muted' : ' is-bad'), 'aria-hidden': 'true' }, 'dot'),
@@ -4118,8 +4140,24 @@
               }
               doctorStore.update({ phase: 'running' });
               recompute();
-              Promise.resolve().then(function () { return withRpcTimeout(remoteFace.doctor()); }).then(function (result) {
-                doctorStore.update({ phase: 'done', result: result });
+              Promise.resolve().then(function () { return withRpcTimeout(remoteFace.doctor()); }).then(function (response) {
+                // Connection hands every unary call back as the {ok, value}
+                // envelope — snapshot/vision/catalog unwrap it above, and the
+                // doctor probe (issue 25) proved this path was reading the
+                // envelope shell, hence the permanent 不可用. Unwrap here.
+                var view = null;
+                if (response && response.ok === true && isPlainObject(response.value)) {
+                  view = response.value;
+                } else if (response && response.ok === false && response.error && response.error.message) {
+                  doctorStore.update({ phase: 'error', reason: 'rpc', message: String(response.error.message) });
+                  recompute();
+                  return;
+                } else {
+                  doctorStore.update({ phase: 'error', reason: 'face' });
+                  recompute();
+                  return;
+                }
+                doctorStore.update({ phase: 'done', result: view });
                 recompute();
               }, function (error) {
                 doctorStore.update({
