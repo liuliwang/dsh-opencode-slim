@@ -231,7 +231,8 @@ const TRIGGER_PHRASES = {
 /**
  * Build the routing prompt section for a parent-less agent: which specialists
  * are enabled, what each is for, when to delegate and how. English, well under
- * ~300 tokens for the typical case (spec.md §G).
+ * ~400 tokens for the typical case once the shared discipline lines are in
+ * (spec.md §G; upstream-parity tickets 01/02).
  *
  * @param {ReadonlyArray<{code: string, readOnly: boolean, duty: string}>} enabled
  *        enabled specialists, in AGENT_IDS order
@@ -289,7 +290,7 @@ export function buildRoutingText(enabled, specialistsFirst = false, strategy = '
     '',
     ...propensity,
     '',
-    'Write the task so the specialist can act without seeing this conversation: goal, scope, relevant paths, and what to return. For image/PDF analysis (observer), pass the full file path.',
+    'Write the task so the specialist can act without seeing this conversation: goal, scope, relevant paths, what to return, and who runs which checks. For image/PDF analysis (observer), pass the full file path.',
   ];
   if (hasObserver) {
     lines2.push(
@@ -299,14 +300,27 @@ export function buildRoutingText(enabled, specialistsFirst = false, strategy = '
   lines2.push(
     '',
     'Results arrive later as a completion notice. End your turn or continue other work after delegating; do not poll.',
+    // Tickets 01/02 (upstream-parity): acceptance discipline (G1) and the
+    // zero-mechanism consensus recipe are shared by all three tiers —
+    // ADR 0005 keeps them out of the propensity block.
+    'Treat completion notices as claims: verify touched artifacts yourself before trusting them, and send rework to the same specialist instead of starting a fresh delegation.',
+    // No concrete specialist is named in the example: a disabled specialist
+    // must never leak into the routing section (test-enforced invariant).
+    'Consensus review: for a high-stakes decision you may dispatch the same advisory question to several specialists in parallel and synthesize the replies yourself — specialists cannot dispatch each other.',
   );
   // 专家委派优先: `subagent` is masked off, so point at the two escape
   // hatches that stay available. Their names are the host's, not the
-  // plugin's — keep them literal.
+  // plugin's — keep them literal. When it is off (ticket 01, G4) say the
+  // opposite once: the generic tools remain available.
   if (specialistsFirst === true) {
     lines2.push(
       '',
       'The generic `subagent` tool is turned off here by design. To continue this conversation in a fresh agent use `subagent_fork`; to fan work out across many independent pieces use `workflow`.',
+    );
+  } else {
+    lines2.push(
+      '',
+      'The generic `subagent` tool is available for open-ended delegation; `subagent_fork` and `workflow` cover continuing this conversation and scripted fan-out.',
     );
   }
   return lines2.join('\n');

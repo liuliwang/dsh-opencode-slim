@@ -107,6 +107,9 @@
       '.' + CSS_PREFIX + '-optgroup{padding:6px 10px 4px;color:var(--dsw-alias-label-caption);font-size:11px;line-height:16px;font-weight:600;white-space:nowrap}',
       '.' + CSS_PREFIX + '-optiontag{flex:none;margin-left:auto;color:var(--dsw-alias-label-danger,var(--dsw-alias-state-danger,#e5484d));font-size:11px;line-height:16px}',
       '.' + CSS_PREFIX + '-menustatus{margin:0;padding:8px 10px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}',
+      // issue 23: the error-state retry button under the empty-catalog line.
+      '.' + CSS_PREFIX + '-menuretry{margin:2px 10px 10px;align-self:flex-start;border:1px solid var(--dsw-alias-border-l3);border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary);padding:2px 10px;font-size:12px;line-height:18px;cursor:pointer}',
+      '.' + CSS_PREFIX + '-menuretry:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:0}',
       '.' + CSS_PREFIX + '-rowalert{flex:1 1 100%;margin:8px 0 0;color:var(--dsw-alias-label-danger,var(--dsw-alias-state-danger,#e5484d));font-size:12px;line-height:18px}',
       // ticket 10: muted vision note under the observer row (non-alert tone).
       '.' + CSS_PREFIX + '-rowvisionnote{flex:1 1 100%;margin:8px 0 0;color:var(--dsw-alias-label-muted,var(--dsw-alias-text-muted,#6c6c78));font-size:12px;line-height:18px}',
@@ -173,6 +176,23 @@
       '.' + CSS_PREFIX + '-asub{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;margin-top:10px;margin-left:2px;padding-left:14px;border-left:1px solid var(--dsw-alias-border-l3)}',
       '.' + CSS_PREFIX + '-agrid .' + CSS_PREFIX + '-cell,.' + CSS_PREFIX + '-asub .' + CSS_PREFIX + '-cell{min-width:0;max-width:none}',
       '.' + CSS_PREFIX + '-muted .' + CSS_PREFIX + '-agrid,.' + CSS_PREFIX + '-muted .' + CSS_PREFIX + '-asub{opacity:.4}',
+      // Ticket 03 (upstream-parity): the extra-instructions editor rides the
+      // same indent rule as the fallback sub row.
+      '.' + CSS_PREFIX + '-aprompt{margin-top:10px;margin-left:2px;padding-left:14px;border-left:1px solid var(--dsw-alias-border-l3)}',
+      '.' + CSS_PREFIX + '-apromptfield{display:block;width:100%;margin-top:6px;min-height:56px;resize:vertical}',
+      '.' + CSS_PREFIX + '-apromptacts{display:flex;justify-content:flex-end;gap:8px;margin-top:6px}',
+      '.' + CSS_PREFIX + '-muted .' + CSS_PREFIX + '-aprompt{opacity:.4}',
+      // ticket 04 (upstream-parity): the one-shot self-check — a full-width
+      // result block under its page row; verdict dots ride the state tokens.
+      '.' + CSS_PREFIX + '-doctor{flex:1 1 100%;display:flex;flex-direction:column;gap:4px;margin:2px 0 12px;padding-left:2px}',
+      '.' + CSS_PREFIX + '-doctorline{display:flex;align-items:baseline;gap:6px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);flex-wrap:wrap}',
+      '.' + CSS_PREFIX + '-doctorname{color:var(--dsw-alias-label-primary);white-space:nowrap}',
+      '.' + CSS_PREFIX + '-dot{flex:none;align-self:center;width:8px;height:8px;border-radius:50%;background:var(--dsw-alias-state-success-primary,#22c55e)}',
+      '.' + CSS_PREFIX + '-dot.is-bad{background:var(--dsw-alias-state-danger,#e5484d)}',
+      '.' + CSS_PREFIX + '-dot.is-muted{background:var(--dsw-alias-label-muted,var(--dsw-alias-text-muted,#6c6c78))}',
+      '.' + CSS_PREFIX + '-doctorreason{color:var(--dsw-alias-label-danger,var(--dsw-alias-state-danger,#e5484d))}',
+      '.' + CSS_PREFIX + '-doctorhint{color:var(--dsw-alias-label-muted,var(--dsw-alias-text-muted,#6c6c78))}',
+      '.' + CSS_PREFIX + '-doctor.is-empty{display:none}',
     ].join('\n');
   }
 
@@ -207,6 +227,9 @@
   /** Max scheme-name length after trimming (spec B: 1–40 characters). */
   var SCHEME_NAME_MAX = 40;
 
+  /** Ticket 05 (ADR 0008): at most three ordered fallback routes per specialist. */
+  var MAX_FALLBACKS = 3;
+
   function isPlainObject(value) {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
   }
@@ -220,9 +243,14 @@
       enabled: true,
       model: 'inherit',
       effort: 'default',
-      fallbackModel: 'inherit',
-      fallbackEffort: 'default',
+      // Ticket 05 (ADR 0008): ordered fallback list replacing the legacy
+      // fallbackModel/fallbackEffort single slot; entries are concrete routes
+      // ({provider, model, effort}) or the '' placeholder addFallback writes.
+      fallbacks: [],
       externalTools: 'all',
+      // Ticket 03 (upstream-parity): extra instructions appended after the
+      // factory prompt; '' keeps the prompt untouched.
+      promptAppend: '',
     };
   }
 
@@ -240,20 +268,53 @@
     return isPlainObject(value) && typeof value.provider === 'string' && typeof value.model === 'string';
   }
 
+  /** Repair one fallback-list entry into schema-valid shape (ADR 0008): a
+   * non-string provider/model repairs to '' (the unset placeholder addFallback
+   * writes), an unknown effort repairs to 'default' — tiers are
+   * catalog-dependent, so stored values stay plain strings. */
+  function normalizeFallbackEntry(value) {
+    var entry = isPlainObject(value) ? cloneJson(value) : {};
+    return {
+      provider: typeof entry.provider === 'string' ? entry.provider : '',
+      model: typeof entry.model === 'string' ? entry.model : '',
+      effort: typeof entry.effort === 'string' ? entry.effort : 'default',
+    };
+  }
+
+  /** A concrete fallback entry: both the provider and the model are set. */
+  function isConcreteFallback(entry) {
+    return isPlainObject(entry)
+      && typeof entry.provider === 'string' && entry.provider !== ''
+      && typeof entry.model === 'string' && entry.model !== '';
+  }
+
   /** Repair one assignment object into schema-valid shape (never mutating input). */
   function normalizeAssignment(value) {
     var out = isPlainObject(value) ? cloneJson(value) : {};
     out.enabled = typeof out.enabled === 'boolean' ? out.enabled : true;
     out.model = isModelRef(out.model) ? out.model : 'inherit';
     out.effort = typeof out.effort === 'string' ? out.effort : 'default';
-    // Ticket 15 fallback slot: 'inherit' (= no fallback, current behavior) or
-    // a model ref; a bad value is repaired back to 'inherit', never dropped —
-    // stored schemes keep every field they were written with.
-    out.fallbackModel = isModelRef(out.fallbackModel) ? out.fallbackModel : 'inherit';
-    out.fallbackEffort = typeof out.fallbackEffort === 'string' ? out.fallbackEffort : 'default';
+    // Ticket 05 (ADR 0008): the ordered fallback list replaced the legacy
+    // fallbackModel/fallbackEffort single slot. A stored legacy shape migrates
+    // into the list on read (a concrete legacy slot becomes entry 0); the old
+    // fields are dropped afterwards, so the next whole-schemes write stores the
+    // converged shape and the migration happens exactly once. Entries repair
+    // item by item and the list truncates to MAX_FALLBACKS.
+    if (Array.isArray(out.fallbacks)) {
+      out.fallbacks = out.fallbacks.slice(0, MAX_FALLBACKS).map(normalizeFallbackEntry);
+    } else if (isModelRef(out.fallbackModel)) {
+      out.fallbacks = [normalizeFallbackEntry({ provider: out.fallbackModel.provider, model: out.fallbackModel.model, effort: out.fallbackEffort })];
+    } else {
+      out.fallbacks = [];
+    }
+    delete out.fallbackModel;
+    delete out.fallbackEffort;
     var tools = out.externalTools;
     var validList = Array.isArray(tools) && tools.every(function (item) { return typeof item === 'string'; });
     out.externalTools = tools === 'all' || validList ? (tools === 'all' ? 'all' : tools.slice()) : 'all';
+    // Ticket 03 (upstream-parity): a non-string promptAppend repairs to '';
+    // a stored string is kept verbatim (no silent trimming at rest).
+    out.promptAppend = typeof out.promptAppend === 'string' ? out.promptAppend : '';
     return out;
   }
 
@@ -495,33 +556,58 @@
     }
     if (action.type === 'selectFallbackModel') {
       if (AGENT_IDS.indexOf(action.agent) === -1) return null;
+      if (!Number.isInteger(action.index) || action.index < 0) return null;
       var fbModel = action.model;
-      if (fbModel !== 'inherit' && !isModelRef(fbModel)) return null;
+      // Ticket 05: a list entry is always a concrete route — 跟随主会话 is the
+      // empty list, not an entry state; removal goes through removeFallback.
+      if (!isModelRef(fbModel)) return null;
       var fbScheme = activeSchemeOf(next);
       if (fbScheme === null) return null;
       // The whole fallback group is locked while the primary model follows
-      // the main session (spec H, ticket 17): no fallback write may slip
+      // the main session (spec H, tickets 17/05): no fallback write slips
       // through in that state.
       if (normalizeAssignment(fbScheme.specialists[action.agent]).model === 'inherit') return null;
-      // Shape-only validation on purpose (same as selectModel): the catalog
-      // gates which options the UI lists, but stored settings stay
-      // catalog-independent so schemes survive catalogs changing underneath
-      // them (spec B: plain stored values).
-      var fbWritten = fbModel === 'inherit'
-        ? 'inherit'
-        : { provider: fbModel.provider, model: fbModel.model };
-      return withSpecialistField(next, action.agent, 'fallbackModel', fbWritten);
+      var fbAssignment = normalizeAssignment(fbScheme.specialists[action.agent]);
+      if (action.index >= fbAssignment.fallbacks.length) return null;
+      return withFallbackEntry(next, action.agent, action.index, {
+        provider: fbModel.provider,
+        model: fbModel.model,
+      });
     }
     if (action.type === 'selectFallbackEffort') {
       if (AGENT_IDS.indexOf(action.agent) === -1) return null;
+      if (!Number.isInteger(action.index) || action.index < 0) return null;
       if (typeof action.effort !== 'string' || action.effort === '') return null;
       var fbeScheme = activeSchemeOf(next);
       if (fbeScheme === null) return null;
       var fbeAssignment = normalizeAssignment(fbeScheme.specialists[action.agent]);
       // Locked while the primary model follows the main session (group lock)
-      // or the fallback model itself follows (spec H): no write slips through.
-      if (fbeAssignment.model === 'inherit' || fbeAssignment.fallbackModel === 'inherit') return null;
-      return withSpecialistField(next, action.agent, 'fallbackEffort', action.effort);
+      // or the entry's own model is unset (two-stage lock, per entry — spec H):
+      // no write slips through.
+      if (fbeAssignment.model === 'inherit') return null;
+      if (action.index >= fbeAssignment.fallbacks.length) return null;
+      if (!isConcreteFallback(fbeAssignment.fallbacks[action.index])) return null;
+      return withFallbackEntry(next, action.agent, action.index, { effort: action.effort });
+    }
+    if (action.type === 'addFallback') {
+      if (AGENT_IDS.indexOf(action.agent) === -1) return null;
+      var addScheme = activeSchemeOf(next);
+      if (addScheme === null) return null;
+      // Group lock (spec H): no fallback write while the primary follows.
+      if (normalizeAssignment(addScheme.specialists[action.agent]).model === 'inherit') return null;
+      var addAssignment = normalizeAssignment(addScheme.specialists[action.agent]);
+      if (addAssignment.fallbacks.length >= MAX_FALLBACKS) return null;
+      return withFallbackEntry(next, action.agent, addAssignment.fallbacks.length, { provider: '', model: '', effort: 'default' });
+    }
+    if (action.type === 'removeFallback') {
+      if (AGENT_IDS.indexOf(action.agent) === -1) return null;
+      if (!Number.isInteger(action.index) || action.index < 0) return null;
+      var rmScheme = activeSchemeOf(next);
+      if (rmScheme === null) return null;
+      if (normalizeAssignment(rmScheme.specialists[action.agent]).model === 'inherit') return null;
+      var rmAssignment = normalizeAssignment(rmScheme.specialists[action.agent]);
+      if (action.index >= rmAssignment.fallbacks.length) return null;
+      return withoutFallbackEntry(next, action.agent, action.index);
     }
     if (action.type === 'selectExternalTools') {
       // Only the read-only agents (侦察/顾问/观察) may narrow their tool set;
@@ -535,6 +621,11 @@
       // UI shows, but stored settings stay snapshot-independent so explicit
       // lists survive services coming and going (spec B: plain stored values).
       return withSpecialistField(next, action.agent, 'externalTools', toolsValue === 'all' ? 'all' : toolsValue.slice());
+    }
+    if (action.type === 'setPromptAppend') {
+      if (AGENT_IDS.indexOf(action.agent) === -1) return null;
+      if (typeof action.value !== 'string') return null;
+      return withSpecialistField(next, action.agent, 'promptAppend', action.value);
     }
     if (action.type === 'setExternalPolicy') {
       // Service-level read-only confirmation (mirror of config.js): unlocks a
@@ -562,6 +653,48 @@
     var specialists = cloneJson(scheme.specialists);
     specialists[agent] = cloneJson(assignment);
     specialists[agent][field] = value;
+    var nextScheme = cloneJson(scheme);
+    nextScheme.specialists = specialists;
+    next.schemes[schemeIndex] = nextScheme;
+    return next;
+  }
+
+  /** Patch one fallback-list entry (ticket 05): merges the given fields into
+   * the entry at `index` and stores the whole assignment back. */
+  function withFallbackEntry(next, agent, index, patch) {
+    var scheme = activeSchemeOf(next);
+    if (scheme === null) return null;
+    var schemeIndex = -1;
+    for (var w = 0; w < next.schemes.length; w++) {
+      if (next.schemes[w] === scheme) schemeIndex = w;
+    }
+    var assignment = normalizeAssignment(scheme.specialists[agent]);
+    var specialists = cloneJson(scheme.specialists);
+    specialists[agent] = cloneJson(assignment);
+    var fallbacks = specialists[agent].fallbacks.slice();
+    fallbacks[index] = { ...fallbacks[index], ...patch };
+    specialists[agent].fallbacks = fallbacks;
+    var nextScheme = cloneJson(scheme);
+    nextScheme.specialists = specialists;
+    next.schemes[schemeIndex] = nextScheme;
+    return next;
+  }
+
+  /** Remove the fallback-list entry at `index` (ticket 05) and store the whole
+   * assignment back. */
+  function withoutFallbackEntry(next, agent, index) {
+    var scheme = activeSchemeOf(next);
+    if (scheme === null) return null;
+    var schemeIndex = -1;
+    for (var w = 0; w < next.schemes.length; w++) {
+      if (next.schemes[w] === scheme) schemeIndex = w;
+    }
+    var assignment = normalizeAssignment(scheme.specialists[agent]);
+    var specialists = cloneJson(scheme.specialists);
+    specialists[agent] = cloneJson(assignment);
+    var fallbacks = specialists[agent].fallbacks.slice();
+    fallbacks.splice(index, 1);
+    specialists[agent].fallbacks = fallbacks;
     var nextScheme = cloneJson(scheme);
     nextScheme.specialists = specialists;
     next.schemes[schemeIndex] = nextScheme;
@@ -602,7 +735,8 @@
       return [{ op: 'set', path: ['externalToolPolicies'], value: next.externalToolPolicies }];
     }
     // toggleSpecialist, renameScheme, selectModel, selectEffort,
-    // selectFallbackModel, selectFallbackEffort and selectExternalTools only
+    // selectFallbackModel, selectFallbackEffort, addFallback, removeFallback,
+    // setPromptAppend and selectExternalTools only
     // touch the schemes subtree.
     return [{ op: 'set', path: ['schemes'], value: next.schemes }];
   }
@@ -1136,7 +1270,7 @@
     schemeNameHintDuplicate: '已存在同名方案',
     schemeMenuTrigger: '选择方案',
     masterLabel: '启用智能体团队',
-    masterDescription: '关掉后全部停用，设置保留。',
+    masterDescription: '关掉后全部停用，设置保留。至少启用一名专家才会生效。',
     specialistsFirstLabel: '智能体团队优先',
     specialistsFirstDescription: '默认只走智能体团队，隐藏通用「子智能体」工具。',
     specialistsFirstHelp: '打开后只走智能体团队，通用「子智能体」工具不再可用。要继承当前会话上下文，用 `subagent_fork`；要大规模并行扇出，用 `workflow`。关掉后恢复子智能体工具。',
@@ -1149,8 +1283,19 @@
     strategyMenuTrigger: '选择调用策略',
     modelColumn: '模型',
     effortColumn: '推理强度',
+    fallbackChainColumn: '备选模型链',
+    fallbackAdd: '添加备选',
+    fallbackRemove: '移除',
+    fallbackGroupLockNote: '主模型跟随主会话时，备选链不可编辑',
+    fallbackCapNote: '最多 3 条，已满',
     fallbackModelColumn: '备选模型',
     fallbackEffortColumn: '备选强度',
+    // Ticket 03 (upstream-parity): the per-specialist extra-instructions
+    // editor (promptAppend).
+    promptAppendLabel: '补充说明',
+    promptAppendPlaceholder: '可选。追加给这名专家的额外指示，原样附加在其角色提示之后。',
+    promptAppendSave: '保存说明',
+    promptAppendSaved: '已保存',
     toolsColumn: '外部工具',
     followMain: '跟随主会话',
     follow: '跟随',
@@ -1163,6 +1308,11 @@
     followMainVisionOffHint: '主会话模型不接收图片，看图任务会改用其它模型',
     catalogLoading: '正在加载模型目录…',
     catalogError: '模型目录暂时不可用。',
+    // Issue 23: the two diagnosable failure shapes get their own copy; the
+    // generic line above stays the catch-all for upstream rejections.
+    catalogErrorTimeout: '模型目录加载超时。',
+    catalogErrorFace: '模型目录服务未就绪。',
+    catalogRetry: '重试',
     allTools: '全部',
     noneTools: '无',
     selectedCount: '已选 {n} 个',
@@ -1207,6 +1357,28 @@
     'agent.observer.brief': '看图：截图与图表',
     agentsSectionHead: '子智能体设置',
     visionShortNote: '当前模型不支持图片输入',
+    // Ticket 04 (upstream-parity): the one-shot self-check row.
+    doctorLabel: '一键自检',
+    doctorDescription: '检查委派通道与每名专家的模型指派是否可用。',
+    doctorRun: '运行自检',
+    doctorRerun: '再次自检',
+    doctorRunning: '自检中…',
+    doctorOk: '可用',
+    doctorBad: '不可用',
+    doctorFaceSpawn: '子代理通道',
+    doctorFaceLlm: '模型服务',
+    doctorFaceMcp: '外部服务异常',
+    doctorMcpCount: '{n} 个',
+    doctorPrimaryLabel: '主指派',
+    doctorFallbackLabel: '备选 {n}',
+    doctorJoin: '：',
+    doctorFollowNote: '跟随主会话（委派时预检）',
+    doctorHintSpawn: '子代理通道不可用：重启 DSH 后再试。',
+    doctorHintLlm: '模型服务不可用：无法预检模型指派。',
+    doctorHintModel: '到「模型」下拉换一个可用指派。',
+    doctorHintChain: '到「备选模型链」移除或更换不可用条目。',
+    doctorFaceError: '自检服务未就绪，请稍后再试。',
+    doctorRpcError: '自检没有完成：{message}',
   };
 
   var en = {
@@ -1231,7 +1403,7 @@
     schemeNameHintDuplicate: 'A scheme with this name already exists',
     schemeMenuTrigger: 'Choose a scheme',
     masterLabel: 'Enable agent team',
-    masterDescription: 'Turn it off to disable every agent; settings are kept.',
+    masterDescription: 'Turn it off to disable every agent; settings are kept. Delegation needs at least one enabled agent.',
     specialistsFirstLabel: 'Agent team first',
     specialistsFirstDescription: 'By default only the agent team runs; the generic "Subagents" tools are hidden.',
     specialistsFirstHelp: 'When on, only the agent team runs and the generic "Subagents" tools are unavailable. To inherit the current session context, use `subagent_fork`; for large parallel fan-out, use `workflow`. Turning it off brings the subagent tools back.',
@@ -1244,8 +1416,19 @@
     strategyMenuTrigger: 'Choose a delegation strategy',
     modelColumn: 'Model',
     effortColumn: 'Effort',
+    fallbackChainColumn: 'Fallback chain',
+    fallbackAdd: 'Add fallback',
+    fallbackRemove: 'Remove',
+    fallbackGroupLockNote: 'The chain is locked while the primary model follows the main session',
+    fallbackCapNote: 'Up to 3 entries',
     fallbackModelColumn: 'Fallback model',
     fallbackEffortColumn: 'Fallback effort',
+    // Ticket 03 (upstream-parity): the per-specialist extra-instructions
+    // editor (promptAppend).
+    promptAppendLabel: 'Extra instructions',
+    promptAppendPlaceholder: 'Optional. Extra instructions for this specialist, appended verbatim after its role prompt.',
+    promptAppendSave: 'Save notes',
+    promptAppendSaved: 'Saved',
     toolsColumn: 'External tools',
     followMain: 'Follow main session',
     follow: 'Follow',
@@ -1258,6 +1441,10 @@
     followMainVisionOffHint: "The main session's model does not accept images; image tasks pick another model.",
     catalogLoading: 'Loading the model catalog…',
     catalogError: 'The model catalog is unavailable right now.',
+    // Issue 23: diagnosable failure shapes, mirroring the zh copy above.
+    catalogErrorTimeout: 'The model catalog timed out.',
+    catalogErrorFace: 'The model catalog service is not ready.',
+    catalogRetry: 'Retry',
     allTools: 'All',
     noneTools: 'None',
     selectedCount: '{n} selected',
@@ -1302,6 +1489,28 @@
     'agent.observer.brief': 'Read images: shots and charts',
     agentsSectionHead: 'Specialist settings',
     visionShortNote: 'The current model does not accept images',
+    // Ticket 04 (upstream-parity): the one-shot self-check row.
+    doctorLabel: 'Run self-check',
+    doctorDescription: 'Check the delegation channel and every specialist model assignment.',
+    doctorRun: 'Run self-check',
+    doctorRerun: 'Run again',
+    doctorRunning: 'Checking…',
+    doctorOk: 'usable',
+    doctorBad: 'unusable',
+    doctorFaceSpawn: 'Subagent channel',
+    doctorFaceLlm: 'Model service',
+    doctorFaceMcp: 'External-service failures',
+    doctorMcpCount: '{n}',
+    doctorPrimaryLabel: 'Primary',
+    doctorFallbackLabel: 'Fallback {n}',
+    doctorJoin: ': ',
+    doctorFollowNote: 'follows the main session (preflighted at delegation time)',
+    doctorHintSpawn: 'The subagent channel is unusable: restart DSH and try again.',
+    doctorHintLlm: 'The model service is unusable: assignments cannot be preflighted.',
+    doctorHintModel: 'Pick a usable assignment in the model dropdown.',
+    doctorHintChain: 'Remove or replace unusable entries in the fallback chain.',
+    doctorFaceError: 'The self-check service is not ready. Try again later.',
+    doctorRpcError: 'The self-check did not complete: {message}',
   };
 
   /**
@@ -1333,6 +1542,13 @@
     var catalogStatus = catalog !== undefined && catalog !== null && typeof catalog.status === 'string'
       ? catalog.status
       : 'idle';
+    // Issue 23: the error snapshot carries its diagnosis ('timeout' |
+    // 'face' | 'pull'); derive passes it through so the status line can
+    // name the shape instead of one generic sentence.
+    var catalogErrorReason = catalogStatus === 'error' && catalog !== undefined && catalog !== null
+      && typeof catalog.reason === 'string'
+      ? catalog.reason
+      : null;
     var servicesReady = services !== undefined && services !== null
       && services.status === 'ready' && isPlainObject(services.value);
     // Ticket 13-B wording: three consecutive snapshot/watch failures flip the
@@ -1485,56 +1701,73 @@
           }
         }
       }
-      // Fallback model/effort cells (ticket 17). The whole fallback group
-      // locks to 「跟随」 while the primary model follows the main session
-      // (spec H); the fallback effort additionally locks while the fallback
-      // model itself follows, exactly mirroring the primary effort control.
-      // The fallback model dropdown shares the primary model list (spec H:
-      // same catalog view, 「跟随主会话」 first, grouped models with the
-      // 「当前不可用」 tag) — entries are only rebuilt when the group unlocks.
+      // Fallback chain (ticket 05, ADR 0008). Each entry carries its own
+      // model + effort pair; the whole group locks to 「跟随」 while the
+      // primary model follows the main session (spec H), and one entry's
+      // effort half locks while that entry's own model is unset (the
+      // two-stage lock, per entry — the group-level shape mirrors the
+      // legacy slot behavior the primary route already has).
+      // Model dropdowns share the primary model list (same catalog view,
+      // 「跟随主会话」 first, grouped with the 「当前不可用」 tag); effort
+      // dropdowns follow the entry's own model's tiers. Entries are only
+      // rebuilt when their half unlocks (ticket 18 dedupe, per entry).
       var fallbackLocked = a.model === 'inherit';
       var fallbackModelEntries = fallbackLocked ? null : modelEntries;
-      var fallbackModelLabel;
-      if (fallbackLocked) {
-        fallbackModelLabel = copy.follow;
-      } else if (a.fallbackModel === 'inherit') {
-        fallbackModelLabel = copy.followMain;
-      } else {
-        var knownFallback = view !== null
-          ? findCatalogModel(view, a.fallbackModel.provider, a.fallbackModel.model)
-          : null;
-        fallbackModelLabel = knownFallback !== null
-          ? knownFallback.name
-          : a.fallbackModel.provider + ' · ' + a.fallbackModel.model;
-      }
-      var fallbackEffortLocked = fallbackLocked || a.fallbackModel === 'inherit';
-      // Computed once for both consumers below (entries build and label
-      // lookup run on the same unlocked path — ticket 18 dedupe); empty when
-      // locked or the catalog view is missing.
-      var fallbackEffortTiers = !fallbackEffortLocked && view !== null ? effortTiers(view, a.fallbackModel).tiers : [];
-      var fallbackEffortEntries = null;
-      if (!fallbackEffortLocked) {
-        fallbackEffortEntries = [{ kind: 'option', key: 'default', value: 'default', label: copy.defaultEffort, tag: null }];
-        for (var fe = 0; fe < fallbackEffortTiers.length; fe++) {
-          fallbackEffortEntries.push({
-            kind: 'option',
-            key: fallbackEffortTiers[fe].id,
-            value: fallbackEffortTiers[fe].id,
-            label: fallbackEffortTiers[fe].name,
-            tag: null,
-          });
+      var fallbackChain = [];
+      for (var fb = 0; fb < a.fallbacks.length; fb++) {
+        var entry = a.fallbacks[fb];
+        var entryConcrete = entry.provider !== '' && entry.model !== '';
+        var entryModelLabel;
+        if (entryConcrete) {
+          var knownFallback = view !== null
+            ? findCatalogModel(view, entry.provider, entry.model)
+            : null;
+          entryModelLabel = knownFallback !== null
+            ? knownFallback.name
+            : entry.provider + ' · ' + entry.model;
+        } else {
+          entryModelLabel = copy.followMain;
         }
-      }
-      var fallbackEffortLabel;
-      if (fallbackEffortLocked) {
-        fallbackEffortLabel = copy.follow;
-      } else if (a.fallbackEffort === 'default') {
-        fallbackEffortLabel = copy.defaultEffort;
-      } else {
-        fallbackEffortLabel = a.fallbackEffort;
-        for (var fk = 0; fk < fallbackEffortTiers.length; fk++) {
-          if (fallbackEffortTiers[fk].id === a.fallbackEffort) fallbackEffortLabel = fallbackEffortTiers[fk].name;
+        var entryEffortLocked = fallbackLocked || !entryConcrete;
+        var entryEffortTiers = !entryEffortLocked && view !== null
+          ? effortTiers(view, { provider: entry.provider, model: entry.model }).tiers
+          : [];
+        var entryEffortEntries = null;
+        if (!entryEffortLocked) {
+          entryEffortEntries = [{ kind: 'option', key: 'default', value: 'default', label: copy.defaultEffort, tag: null }];
+          for (var fe = 0; fe < entryEffortTiers.length; fe++) {
+            entryEffortEntries.push({
+              kind: 'option',
+              key: entryEffortTiers[fe].id,
+              value: entryEffortTiers[fe].id,
+              label: entryEffortTiers[fe].name,
+              tag: null,
+            });
+          }
         }
+        var entryEffortLabel;
+        if (entryEffortLocked) {
+          entryEffortLabel = copy.follow;
+        } else if (entry.effort === 'default') {
+          entryEffortLabel = copy.defaultEffort;
+        } else {
+          entryEffortLabel = entry.effort;
+          for (var fk = 0; fk < entryEffortTiers.length; fk++) {
+            if (entryEffortTiers[fk].id === entry.effort) entryEffortLabel = entryEffortTiers[fk].name;
+          }
+        }
+        fallbackChain.push({
+          index: fb,
+          // An unset entry follows the main session until a model is picked:
+          // reuse the 'inherit' key so the shared list marks 「跟随主会话」.
+          modelKey: entryConcrete ? entry.provider + '/' + entry.model : 'inherit',
+          modelLabel: entryModelLabel,
+          modelEntries: fallbackModelEntries,
+          effortLocked: entryEffortLocked,
+          effortKey: entry.effort,
+          effortLabel: entryEffortLabel,
+          effortEntries: entryEffortEntries,
+        });
       }
       agents.push({
         agent: agent,
@@ -1555,13 +1788,9 @@
         effortLabel: effortLabel,
         effortEntries: effortEntries,
         fallbackLocked: fallbackLocked,
-        fallbackModelKey: a.fallbackModel === 'inherit' ? 'inherit' : a.fallbackModel.provider + '/' + a.fallbackModel.model,
-        fallbackModelLabel: fallbackModelLabel,
-        fallbackModelEntries: fallbackModelEntries,
-        fallbackEffortLocked: fallbackEffortLocked,
-        fallbackEffortKey: a.fallbackEffort,
-        fallbackEffortLabel: fallbackEffortLabel,
-        fallbackEffortEntries: fallbackEffortEntries,
+        fallbackChain: fallbackChain,
+        fallbackCount: a.fallbacks.length,
+        fallbackFull: a.fallbacks.length >= MAX_FALLBACKS,
         externalLabel: externalLabel,
         externalMode: externalMode,
         externalDisabled: externalDisabled,
@@ -1578,6 +1807,8 @@
           return ids;
         })(),
         externalValue: a.externalTools,
+        // Ticket 03 (upstream-parity): the stored extra-instructions string.
+        promptAppend: a.promptAppend,
       });
     }
     // Scheme list for the dropdown: factory scheme first (even if the stored
@@ -1603,6 +1834,7 @@
       specialistsFirst: normalized.specialistsFirst === true,
       delegationStrategy: normalized.delegationStrategy,
       catalogStatus: catalogStatus,
+      catalogErrorReason: catalogErrorReason,
       schemeId: scheme.id,
       schemeName: scheme.id === FACTORY_SCHEME_ID ? copy.schemeDefault : scheme.name,
       schemeRawName: scheme.name,
@@ -1772,7 +2004,17 @@
         // effort lock under a following fallback model). The catalog status
         // line doubles as the dropdown's empty text so a loading/broken
         // catalog explains itself in place.
-        var emptyText = props.catalogStatus === 'error' ? t('catalogError') : t('catalogLoading');
+        // Issue 23: the error variants name the diagnosis (timeout vs face
+        // vs upstream) and the dropdown carries an in-place 重试 button.
+        var emptyText = props.catalogStatus === 'error'
+          ? (props.catalogErrorReason === 'timeout'
+            ? t('catalogErrorTimeout')
+            : props.catalogErrorReason === 'face'
+              ? t('catalogErrorFace')
+              : t('catalogError'))
+          : t('catalogLoading');
+        var emptyRetry = props.catalogStatus === 'error'
+          && typeof props.onRetryCatalog === 'function';
         // Ticket 21: the card stacks in three layers — the name row (中文名 +
         // 代号 + one-line duty brief + 只读 badge on read-only agents + the
         // enable switch), the primary 3-cell grid (模型 / 推理强度 / 外部工具),
@@ -1788,6 +2030,9 @@
             menuLabel: agent.name + ' · ' + t('modelColumn'),
             idPrefix: NS + '-model-option-' + agent.agent + '-',
             emptyText: emptyText,
+            emptyRetry: emptyRetry,
+            retryLabel: t('catalogRetry'),
+            onRetry: emptyRetry ? props.onRetryCatalog : undefined,
             disabled: agent.enabled === false,
             bad: agent.modelUnavailable === true,
             onPick: typeof props.onSelectModel === 'function' ? props.onSelectModel : undefined,
@@ -1803,6 +2048,9 @@
             menuLabel: agent.name + ' · ' + t('effortColumn'),
             idPrefix: NS + '-effort-option-' + agent.agent + '-',
             emptyText: emptyText,
+            emptyRetry: emptyRetry,
+            retryLabel: t('catalogRetry'),
+            onRetry: emptyRetry ? props.onRetryCatalog : undefined,
             disabled: agent.enabled === false || agent.effortLocked === true,
             bad: false,
             onPick: typeof props.onSelectEffort === 'function' ? props.onSelectEffort : undefined,
@@ -1834,45 +2082,90 @@
             onSetPolicy: typeof props.onSetPolicy === 'function' ? props.onSetPolicy : undefined,
           }, 'menu'),
         ] }, 'cell-tools');
-        // Ticket 17: the fallback pair (备选模型 / 备选强度) lives in the sub row
-        // under the grid. Same Dropdown control and accessibility behavior as
-        // the primary route; the model cell additionally cannot open while
-        // the primary model follows the main session (group lock), and the
-        // effort cell cannot open while the fallback model itself follows.
-        var fbModelCell = jsx.jsxs('div', { className: CSS_PREFIX + '-cell', children: [
-          jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('fallbackModelColumn') }, 'cap'),
-          jsx.jsx(Dropdown, {
-            entries: agent.fallbackModelEntries !== null && agent.fallbackModelEntries !== undefined
-              ? agent.fallbackModelEntries
-              : [],
-            currentKey: agent.fallbackModelKey,
-            currentLabel: agent.fallbackModelLabel,
-            label: t('fallbackModelColumn'),
-            menuLabel: agent.name + ' · ' + t('fallbackModelColumn'),
-            idPrefix: NS + '-fallback-model-option-' + agent.agent + '-',
-            emptyText: emptyText,
-            disabled: agent.enabled === false || agent.fallbackLocked === true,
-            bad: false,
-            onPick: typeof props.onSelectFallbackModel === 'function' ? props.onSelectFallbackModel : undefined,
-          }, 'dropdown'),
-        ] }, 'cell-fallback-model');
-        var fbEffortCell = jsx.jsxs('div', { className: CSS_PREFIX + '-cell', children: [
-          jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('fallbackEffortColumn') }, 'cap'),
-          jsx.jsx(Dropdown, {
-            entries: agent.fallbackEffortEntries !== null && agent.fallbackEffortEntries !== undefined
-              ? agent.fallbackEffortEntries
-              : [],
-            currentKey: agent.fallbackEffortKey,
-            currentLabel: agent.fallbackEffortLabel,
-            label: t('fallbackEffortColumn'),
-            menuLabel: agent.name + ' · ' + t('fallbackEffortColumn'),
-            idPrefix: NS + '-fallback-effort-option-' + agent.agent + '-',
-            emptyText: emptyText,
-            disabled: agent.enabled === false || agent.fallbackEffortLocked === true,
-            bad: false,
-            onPick: typeof props.onSelectFallbackEffort === 'function' ? props.onSelectFallbackEffort : undefined,
-          }, 'dropdown'),
-        ] }, 'cell-fallback-effort');
+        // Ticket 05 (ADR 0008): the fallback chain panel replaces the legacy
+        // single-slot pair. One row per entry (model + effort dropdowns +
+        // remove button), an 添加备选 button under the rows, and the lock/cap
+        // notes as muted lines. Controls reuse the same Dropdown behavior as
+        // the primary route; a locked group renders every row with 跟随
+        // labels and no menus, an entry with an unset model keeps its effort
+        // half locked (two-stage lock, per entry).
+        var fbEntries = [];
+        for (var fbi = 0; fbi < agent.fallbackChain.length; fbi++) {
+          // A fresh scope per row: a bare var capture would point every
+          // row's handlers at the last entry of the loop.
+          (function (entry) {
+            var entryNo = entry.index + 1;
+            fbEntries.push(jsx.jsxs('div', { className: CSS_PREFIX + '-fbentry', children: [
+              jsx.jsx('span', { className: CSS_PREFIX + '-fbno', children: String(entryNo) }, 'no'),
+              jsx.jsx(Dropdown, {
+                entries: entry.modelEntries !== null && entry.modelEntries !== undefined ? entry.modelEntries : [],
+                currentKey: entry.modelKey,
+                currentLabel: entry.modelLabel,
+                label: t('fallbackModelColumn'),
+                menuLabel: agent.name + ' · ' + t('fallbackModelColumn') + ' ' + entryNo,
+                idPrefix: NS + '-fallback-model-option-' + agent.agent + '-' + entryNo + '-',
+                emptyText: emptyText,
+                emptyRetry: emptyRetry,
+                retryLabel: t('catalogRetry'),
+                onRetry: emptyRetry ? props.onRetryCatalog : undefined,
+                disabled: agent.enabled === false || agent.fallbackLocked === true,
+                bad: false,
+                onPick: typeof props.onSelectFallbackModel === 'function'
+                  ? function (value) { props.onSelectFallbackModel(entry.index, value); }
+                  : undefined,
+              }, 'model'),
+              jsx.jsx(Dropdown, {
+                entries: entry.effortEntries !== null && entry.effortEntries !== undefined ? entry.effortEntries : [],
+                currentKey: entry.effortKey,
+                currentLabel: entry.effortLabel,
+                label: t('fallbackEffortColumn'),
+                menuLabel: agent.name + ' · ' + t('fallbackEffortColumn') + ' ' + entryNo,
+                idPrefix: NS + '-fallback-effort-option-' + agent.agent + '-' + entryNo + '-',
+                emptyText: emptyText,
+                emptyRetry: emptyRetry,
+                retryLabel: t('catalogRetry'),
+                onRetry: emptyRetry ? props.onRetryCatalog : undefined,
+                disabled: agent.enabled === false || entry.effortLocked === true,
+                bad: false,
+                onPick: typeof props.onSelectFallbackEffort === 'function'
+                  ? function (value) { props.onSelectFallbackEffort(entry.index, value); }
+                  : undefined,
+              }, 'effort'),
+              jsx.jsx('button', {
+                type: 'button',
+                className: CSS_PREFIX + '-btn ' + CSS_PREFIX + '-fbremove',
+                disabled: agent.enabled === false || agent.fallbackLocked === true,
+                'aria-label': agent.name + ' · ' + t('fallbackRemove') + ' ' + entryNo,
+                onClick: typeof props.onRemoveFallback === 'function'
+                  ? function () { props.onRemoveFallback(entry.index); }
+                  : undefined,
+                children: t('fallbackRemove'),
+              }, 'remove'),
+            ] }, 'fb-' + entryNo));
+          })(agent.fallbackChain[fbi]);
+        }
+        var fbNotes = [];
+        if (agent.fallbackLocked === true) fbNotes.push(t('fallbackGroupLockNote'));
+        if (agent.fallbackFull === true) fbNotes.push(t('fallbackCapNote'));
+        var fbPanel = jsx.jsxs('div', { className: CSS_PREFIX + '-fbpanel', children: [
+          jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('fallbackChainColumn') }, 'cap'),
+          fbEntries.length > 0
+            ? jsx.jsx('div', { className: CSS_PREFIX + '-fbrows', children: fbEntries }, 'rows')
+            : null,
+          fbNotes.length > 0
+            ? jsx.jsx('div', { className: CSS_PREFIX + '-fbnotes', children: fbNotes.map(function (note, ni) {
+                return jsx.jsx('p', { className: CSS_PREFIX + '-fbnote', children: note }, 'n' + ni);
+              }) }, 'notes')
+            : null,
+          jsx.jsx('button', {
+            type: 'button',
+            className: CSS_PREFIX + '-btn ' + CSS_PREFIX + '-fbadd',
+            disabled: agent.enabled === false || agent.fallbackLocked === true || agent.fallbackFull === true,
+            'aria-label': t('fallbackAdd'),
+            onClick: typeof props.onAddFallback === 'function' ? props.onAddFallback : undefined,
+            children: t('fallbackAdd'),
+          }, 'add'),
+        ] }, 'fbpanel');
         // Ticket 21: the two long soft warnings collapse to the one-line gray
         // note on the card; the positive standing sentence renders verbatim.
         // Matching goes through t() so every face compares against its own
@@ -1882,6 +2175,48 @@
           && (visionText === t('observerVisionHint') || visionText === t('followMainVisionOffHint'))) {
           visionText = t('visionShortNote');
         }
+        // Ticket 03 (upstream-parity): the extra-instructions editor. A plain
+        // textarea with an explicit save button — no autosave, every write
+        // goes through one version-fenced action like every other control.
+        // The draft re-seeds from the stored value whenever the stored value
+        // changes (own write folding back, an external change, a scheme
+        // switch); the button reads dirty against the freshest stored value,
+        // and a save shows 「已保存」 until the next edit (or ~2s when the
+        // realm has timers).
+        var storedPrompt = typeof agent.promptAppend === 'string' ? agent.promptAppend : '';
+        var promptDraftState = react.useState(storedPrompt);
+        var promptDraft = promptDraftState[0];
+        var setPromptDraft = promptDraftState[1];
+        var promptStoredRef = react.useRef(storedPrompt);
+        if (promptStoredRef.current !== storedPrompt) {
+          promptStoredRef.current = storedPrompt;
+          if (promptDraft !== storedPrompt) setPromptDraft(storedPrompt);
+        }
+        var promptSavedState = react.useState(false);
+        var promptJustSaved = promptSavedState[0];
+        var setPromptJustSaved = promptSavedState[1];
+        var promptSavedTimer = react.useRef(null);
+        if (typeof react.useEffect === 'function') {
+          react.useEffect(function () {
+            return function () {
+              if (promptSavedTimer.current !== null && typeof clearTimeout === 'function') {
+                clearTimeout(promptSavedTimer.current);
+              }
+            };
+          }, []);
+        }
+        var promptDirty = promptDraft !== storedPrompt;
+        var savePrompt = function () {
+          if (!promptDirty || typeof props.onSetPromptAppend !== 'function') return;
+          setPromptJustSaved(true);
+          props.onSetPromptAppend(promptDraft);
+          if (typeof setTimeout === 'function') {
+            if (promptSavedTimer.current !== null && typeof clearTimeout === 'function') {
+              clearTimeout(promptSavedTimer.current);
+            }
+            promptSavedTimer.current = setTimeout(function () { setPromptJustSaved(false); }, 2000);
+          }
+        };
         return jsx.jsxs('div', { className: CSS_PREFIX + '-card' + muted, children: [
           jsx.jsxs('div', { className: CSS_PREFIX + '-arow', children: [
             jsx.jsxs('span', { className: CSS_PREFIX + '-aname', children: [
@@ -1903,7 +2238,38 @@
             }, 'switch'),
           ] }, 'arow'),
           jsx.jsxs('div', { className: CSS_PREFIX + '-agrid', children: [modelCell, effortCell, toolsCell] }, 'agrid'),
-          jsx.jsxs('div', { className: CSS_PREFIX + '-asub', children: [fbModelCell, fbEffortCell] }, 'asub'),
+          jsx.jsxs('div', { className: CSS_PREFIX + '-asub', children: [fbPanel] }, 'asub'),
+          // Ticket 03 (upstream-parity): the extra-instructions editor sits
+          // with the editor rows (under the fallback sub row), before the
+          // status lines. Uncontrolled textarea with onInput — the same
+          // pattern as the scheme dialog: the DOM owns the keystrokes and
+          // the draft state mirrors them. The element key carries the stored
+          // value, so an external write (this editor's own save folding
+          // back, another page, a scheme switch) remounts the textarea with
+          // the new stored prose instead of fighting the typed-in DOM value.
+          jsx.jsxs('div', { className: CSS_PREFIX + '-aprompt', children: [
+            jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('promptAppendLabel') }, 'cap'),
+            jsx.jsx('textarea', {
+              className: CSS_PREFIX + '-field ' + CSS_PREFIX + '-apromptfield',
+              rows: 3,
+              placeholder: t('promptAppendPlaceholder'),
+              defaultValue: storedPrompt,
+              disabled: agent.enabled === false,
+              onInput: function (event) {
+                setPromptDraft(event.target.value);
+                setPromptJustSaved(false);
+              },
+            }, 'field:' + agent.agent + ':' + storedPrompt),
+            jsx.jsx('div', { className: CSS_PREFIX + '-apromptacts', children: [
+              jsx.jsx('button', {
+                type: 'button',
+                className: CSS_PREFIX + '-btn ' + CSS_PREFIX + '-btnprimary',
+                disabled: !promptDirty,
+                onClick: savePrompt,
+                children: promptJustSaved && !promptDirty ? t('promptAppendSaved') : t('promptAppendSave'),
+              }, 'save'),
+            ] }, 'acts'),
+          ] }, 'promptappend'),
           // Selected model unavailable (glossary): red trigger above (is-bad)
           // plus an alert line under the card; the stored settings stay put.
           agent.modelUnavailableHint
@@ -2081,9 +2447,25 @@
         var positions = optionPositions();
         var highlighted = positions[highlight] !== undefined ? props.entries[positions[highlight]] : null;
         var activeId = highlighted !== null ? props.idPrefix + highlighted.key : undefined;
+        // Issue 23: an error-state empty text can carry an in-place retry
+        // button next to the status line.
         var listChildren = options.length > 0
           ? options
-          : [jsx.jsx('p', { className: CSS_PREFIX + '-menustatus', children: props.emptyText }, 'status')];
+          : (function () {
+            var children = [jsx.jsx('p', { className: CSS_PREFIX + '-menustatus', children: props.emptyText }, 'status')];
+            if (props.emptyRetry === true && typeof props.retryLabel === 'string' && typeof props.onRetry === 'function') {
+              children.push(jsx.jsx('button', {
+                type: 'button',
+                className: CSS_PREFIX + '-menuretry',
+                onClick: function (event) {
+                  event.stopPropagation();
+                  props.onRetry();
+                },
+                children: props.retryLabel,
+              }, 'retry'));
+            }
+            return children;
+          })();
 
         return jsx.jsxs('div', { className: CSS_PREFIX + '-menu', children: [
           jsx.jsxs('button', {
@@ -2140,6 +2522,9 @@
        * The 「?」 help popover (ticket 22, spec H row 3): a tiny round trigger
        * button plus an absolutely-positioned dialog that explains the
        * specialists-first preference. Backticked tool names render as <code>.
+       * The panel is a <span> blockified by its absolute positioning — the
+       * trigger lives inside <p> row titles, where a <div> would be invalid
+       * HTML (React's validateDOMNesting warns on every mount).
        * Same focus recipe as the dropdown: the dialog takes focus on open,
        * Esc closes and refocuses the trigger (and swallows the key so host
        * hotkeys never see it), outside mousedown closes, the trigger toggles.
@@ -2196,7 +2581,7 @@
             children: '?',
           }, 'helpbtn'),
           open
-            ? jsx.jsx('div', {
+            ? jsx.jsx('span', {
                 ref: popRef,
                 role: 'dialog',
                 className: CSS_PREFIX + '-helppop',
@@ -2776,6 +3161,143 @@
               ] }, 'acts'),
             ] }, 'strategy');
           })(),
+          // Ticket 04 (upstream-parity): the one-shot self-check. A plain row
+          // (no toggle) whose result block prints the two faces and one line
+          // per specialist; the latest result stays on screen until the next
+          // run. Read-only — it never writes configuration.
+          jsx.jsxs('div', { className: CSS_PREFIX + '-prow', children: [
+            jsx.jsxs('div', { className: CSS_PREFIX + '-pinfo', children: [
+              jsx.jsx('p', { className: CSS_PREFIX + '-rowtitle', children: t('doctorLabel') }, 'label'),
+              jsx.jsx('p', { className: CSS_PREFIX + '-rowdesc', children: t('doctorDescription') }, 'desc'),
+            ] }, 'info'),
+            jsx.jsx('div', { className: CSS_PREFIX + '-pacts', children: [
+              (function () {
+                var d = page.doctor || { phase: 'idle' };
+                var btnLabel = d.phase === 'running' ? t('doctorRunning')
+                  : (d.phase === 'idle' ? t('doctorRun') : t('doctorRerun'));
+                return jsx.jsx('button', {
+                  type: 'button',
+                  className: CSS_PREFIX + '-btn',
+                  'aria-label': btnLabel,
+                  disabled: d.phase === 'running',
+                  onClick: function () { props.actions.runDoctor(); },
+                  children: btnLabel,
+                }, 'doctorbtn');
+              })(),
+            ] }, 'acts'),
+          ] }, 'doctor'),
+          (function () {
+            // The result block. Idle → an empty (hidden) container so the
+            // live region exists before the first run; the verdicts join the
+            // host result with the stored chains, so an unconfigured slot
+            // reads as 跟随主会话 rather than a bare ok.
+            var lines = [];
+            var d = page.doctor;
+            if (d && d.phase === 'error') {
+              lines.push(jsx.jsxs('p', { className: CSS_PREFIX + '-doctorline', children: [
+                jsx.jsx('span', { className: CSS_PREFIX + '-dot is-bad', 'aria-hidden': 'true' }, 'dot'),
+                jsx.jsx('span', { children: d.reason === 'face' ? t('doctorFaceError') : t('doctorRpcError', { message: d.message || '' }) }, 'text'),
+              ] }, 'err'));
+            } else if (d && d.phase === 'done') {
+              var result = d.result || {};
+              var agents = page.agents || [];
+              // Faces first — a broken channel explains everything below it.
+              lines.push(jsx.jsxs('p', { className: CSS_PREFIX + '-doctorline', children: [
+                jsx.jsx('span', { className: CSS_PREFIX + '-dot' + (result.spawnProvider === true ? '' : ' is-bad'), 'aria-hidden': 'true' }, 'dot'),
+                jsx.jsx('span', { className: CSS_PREFIX + '-doctorname', children: t('doctorFaceSpawn') }, 'name'),
+                jsx.jsx('span', { children: result.spawnProvider === true ? t('doctorOk') : t('doctorBad') }, 'state'),
+              ] }, 'face-spawn'));
+              if (result.spawnProvider !== true) {
+                lines.push(jsx.jsx('p', { className: CSS_PREFIX + '-doctorhint', children: t('doctorHintSpawn') }, 'hint-spawn'));
+              }
+              lines.push(jsx.jsxs('p', { className: CSS_PREFIX + '-doctorline', children: [
+                jsx.jsx('span', { className: CSS_PREFIX + '-dot' + (result.llmService === true ? '' : ' is-bad'), 'aria-hidden': 'true' }, 'dot'),
+                jsx.jsx('span', { className: CSS_PREFIX + '-doctorname', children: t('doctorFaceLlm') }, 'name'),
+                jsx.jsx('span', { children: result.llmService === true ? t('doctorOk') : t('doctorBad') }, 'state'),
+              ] }, 'face-llm'));
+              if (result.llmService !== true) {
+                lines.push(jsx.jsx('p', { className: CSS_PREFIX + '-doctorhint', children: t('doctorHintLlm') }, 'hint-llm'));
+              }
+              var mcpFailures = typeof result.mcpFailures === 'number' ? result.mcpFailures : 0;
+              lines.push(jsx.jsxs('p', { className: CSS_PREFIX + '-doctorline', children: [
+                jsx.jsx('span', { className: CSS_PREFIX + '-dot' + (mcpFailures === 0 ? ' is-muted' : ' is-bad'), 'aria-hidden': 'true' }, 'dot'),
+                jsx.jsx('span', { className: CSS_PREFIX + '-doctorname', children: t('doctorFaceMcp') }, 'name'),
+                jsx.jsx('span', { children: t('doctorMcpCount', { n: mcpFailures }) }, 'state'),
+              ] }, 'face-mcp'));
+              var specs = Array.isArray(result.specialists) ? result.specialists : [];
+              var byCode = {};
+              for (var sp = 0; sp < specs.length; sp++) {
+                var se = specs[sp];
+                if (se && typeof se.code === 'string') byCode[se.code] = se;
+              }
+              for (var ai = 0; ai < agents.length; ai++) {
+                (function (row) {
+                  var entry = byCode[row.agent];
+                  if (!entry) return;
+                  if (entry.enabled !== true) {
+                    lines.push(jsx.jsxs('p', { className: CSS_PREFIX + '-doctorline', children: [
+                      jsx.jsx('span', { className: CSS_PREFIX + '-dot is-muted', 'aria-hidden': 'true' }, 'dot'),
+                      jsx.jsx('span', { className: CSS_PREFIX + '-doctorname', children: row.name }, 'name'),
+                      jsx.jsx('span', { children: t('composerRowOff') }, 'state'),
+                    ] }, 'spec-' + row.agent));
+                    return;
+                  }
+                  var chain = Array.isArray(row.fallbackChain) ? row.fallbackChain : [];
+                  var parts = [];
+                  var hints = [];
+                  if (entry.primary === null || entry.primary === undefined) {
+                    parts.push({ state: 'muted', text: t('doctorPrimaryLabel') + t('doctorJoin') + t('doctorFollowNote') });
+                  } else if (entry.primary.ok === true) {
+                    parts.push({ state: 'ok', text: t('doctorPrimaryLabel') + t('doctorJoin') + t('doctorOk') });
+                  } else {
+                    parts.push({ state: 'bad', text: t('doctorPrimaryLabel') + t('doctorJoin') + t('doctorBad') + '（' + (entry.primary.reason || '') + '）' });
+                    hints.push('doctorHintModel');
+                  }
+                  var fbs = Array.isArray(entry.fallbacks) ? entry.fallbacks : [];
+                  for (var fi = 0; fi < fbs.length; fi++) {
+                    var fb = fbs[fi];
+                    var stored = chain[fi];
+                    var follow = !stored || stored.modelKey === 'inherit';
+                    var no = fi + 1;
+                    if (follow) {
+                      parts.push({ state: 'muted', text: t('doctorFallbackLabel', { n: no }) + t('doctorJoin') + t('doctorFollowNote') });
+                    } else if (fb && fb.ok === true) {
+                      parts.push({ state: 'ok', text: t('doctorFallbackLabel', { n: no }) + t('doctorJoin') + t('doctorOk') });
+                    } else {
+                      parts.push({ state: 'bad', text: t('doctorFallbackLabel', { n: no }) + t('doctorJoin') + t('doctorBad') + '（' + (fb && fb.reason ? fb.reason : '') + '）' });
+                      hints.push('doctorHintChain');
+                    }
+                  }
+                  var text = '';
+                  var overall = 'ok';
+                  for (var pi = 0; pi < parts.length; pi++) {
+                    if (parts[pi].state === 'bad') overall = 'bad';
+                    else if (parts[pi].state === 'muted' && overall === 'ok') overall = 'muted';
+                    text += (pi > 0 ? ' · ' : '') + parts[pi].text;
+                  }
+                  if (parts.length === 0) {
+                    overall = 'muted';
+                    text = t('doctorFollowNote');
+                  }
+                  lines.push(jsx.jsxs('p', { className: CSS_PREFIX + '-doctorline', children: [
+                    jsx.jsx('span', { className: CSS_PREFIX + '-dot' + (overall === 'ok' ? '' : overall === 'bad' ? ' is-bad' : ' is-muted'), 'aria-hidden': 'true' }, 'dot'),
+                    jsx.jsx('span', { className: CSS_PREFIX + '-doctorname', children: row.name }, 'name'),
+                    jsx.jsx('span', { children: text }, 'state'),
+                  ] }, 'spec-' + row.agent));
+                  for (var hi = 0; hi < hints.length; hi++) {
+                    lines.push(jsx.jsx('p', { className: CSS_PREFIX + '-doctorhint', children: t(hints[hi]) }, 'hint-' + row.agent + '-' + hints[hi]));
+                  }
+                })(agents[ai]);
+              }
+            }
+            return jsx.jsx('div', {
+              className: CSS_PREFIX + '-doctor' + (lines.length === 0 ? ' is-empty' : ''),
+              role: 'status',
+              'aria-live': 'polite',
+              'aria-label': t('doctorLabel'),
+              children: lines,
+            }, 'doctorres');
+          })(),
         ] }, 'pagecard'));
 
         // Ticket 12: generic "how to connect" guidance while nothing is
@@ -2799,12 +3321,16 @@
               agent: agent,
               masterEnabled: page.masterEnabled,
               catalogStatus: page.catalogStatus,
+              catalogErrorReason: page.catalogErrorReason,
+              onRetryCatalog: typeof props.actions.retryCatalog === 'function' ? props.actions.retryCatalog : undefined,
               t: t,
               onToggle: function (next) { props.actions.toggleSpecialist(agent.agent, next); },
               onSelectModel: function (value) { props.actions.selectModel(agent.agent, value); },
               onSelectEffort: function (value) { props.actions.selectEffort(agent.agent, value); },
-              onSelectFallbackModel: function (value) { props.actions.selectFallbackModel(agent.agent, value); },
-              onSelectFallbackEffort: function (value) { props.actions.selectFallbackEffort(agent.agent, value); },
+              onSelectFallbackModel: function (index, value) { props.actions.selectFallbackModel(agent.agent, index, value); },
+              onSelectFallbackEffort: function (index, value) { props.actions.selectFallbackEffort(agent.agent, index, value); },
+              onAddFallback: function () { props.actions.addFallback(agent.agent); },
+              onRemoveFallback: function (index) { props.actions.removeFallback(agent.agent, index); },
               onToggleExternalTools: function (serviceId, checked) {
                 // The toggle→config mapping is a pure derivation (parity
                 // mirror): compute the next explicit list from the row's
@@ -2814,6 +3340,9 @@
               },
               onSetPolicy: function (serviceId, mode) {
                 props.actions.setExternalPolicy(serviceId, mode);
+              },
+              onSetPromptAppend: function (value) {
+                props.actions.setPromptAppend(agent.agent, value);
               },
             }, 'agent-' + agent.agent));
           })(page.agents[i]);
@@ -2892,6 +3421,13 @@
             parameters: [],
             result: { mode: 'src-json' },
           },
+          'opencodeSlim/doctor': {
+            service: 'opencodeSlim',
+            implementation: 'doctor',
+            invocation: { kind: 'direct' },
+            parameters: [],
+            result: { mode: 'src-json' },
+          },
           'opencodeSlim/watch': {
             service: 'opencodeSlim',
             implementation: 'watch',
@@ -2958,6 +3494,12 @@
           // Ticket 05: the connected MCP services live in a third store with
           // the same lifecycle (idle → ready → error, cleared on reset).
           var serviceStore = createSnapshotStore({ status: 'idle' });
+          // Ticket 04 (upstream-parity): the one-shot self-check result. Idle
+          // until the first run; the latest result stays on screen until the
+          // next run or a page teardown. Not part of derivePageState — this
+          // is transient UI state folded in by recompute, so the mirrored
+          // derivation stays untouched.
+          var doctorStore = createSnapshotStore({ phase: 'idle' });
           // Catalog surfaces by host line (ADR 0006): 0.3.0 exposes the
           // deployment catalog on remote.models; 0.2.2 only on
           // remote.session. Only 'remote' + 'remote.session' are declared
@@ -2975,6 +3517,10 @@
           // inject no remote at all, so every touch stays guarded.
           var remoteSession = ctx.remote && ctx.remote.session ? ctx.remote.session : null;
           var remoteModels = null;
+          // Issue 23: true once the models-face fork is armed (a real host
+          // with a remote context); fake hosts leave it false so the face
+          // watchdog never arms and tests inherit no pending timer.
+          var catalogForkArmed = false;
           try {
             remoteModels = ctx.remote && ctx.remote.models ? ctx.remote.models : null;
           } catch (modelsProbeError) {
@@ -2991,6 +3537,10 @@
           // face; on 0.2.2 the service never appears and the fork simply
           // stays pending — no error, disposed with this module's context.
           if (remoteModels === null && typeof ctx.inject === 'function') {
+            // Only a host with a remote context can ever deliver the models
+            // face; fake hosts must not arm the issue-23 watchdog, whose
+            // pending timer would keep the node test process alive.
+            catalogForkArmed = ctx.remote !== undefined && ctx.remote !== null;
             ctx.inject(['remote.models'], function (modelsScope) {
               var face = modelsScope.remote && modelsScope.remote.models ? modelsScope.remote.models : null;
               if (face === null || remoteModels !== null) return;
@@ -3047,6 +3597,10 @@
               pageStore.update(Object.assign({}, derivePageState(snap.value, makeCopy(), catalogStore.getSnapshot(), serviceStore.getSnapshot(), visionStore.getSnapshot()), {
                 reloadNotice: pageStore.getSnapshot().reloadNotice === true,
                 writeFailedNotice: pageStore.getSnapshot().writeFailedNotice === true,
+                // Ticket 04 (upstream-parity): the self-check is transient UI
+                // state, not config-derived — folded after derivation so the
+                // mirrored derivePageState contract stays untouched.
+                doctor: doctorStore.getSnapshot(),
               }));
             } else {
               pageStore.update({ status: snap.status });
@@ -3064,9 +3618,51 @@
           // shows the loading state, and a genuine failure still degrades to
           // the error state (spec-accepted). Trigger sources: provider
           // adapter updates, plus (0.3.0 hosts) model-list updates; a
-          // connection reset clears the store (the catalog follows the
-          // connection).
+          // connection reset clears the store and re-pulls immediately
+          // (issue 23) — the catalog follows the connection.
           var catalogGeneration = 0;
+          // Issue 23: an upstream hang must not park the settings page on
+          // 「正在加载模型目录…」 forever. Two self-diagnosing timers — the
+          // pull gets 30s (a cold remote may legitimately take a while); a
+          // still-idle store 10s after an expected trigger means the pull
+          // never even started (the runtime fork never delivered a face).
+          // Both land in the error state with a distinct reason, and every
+          // error state shows an in-place 重试 button.
+          var CATALOG_PULL_TIMEOUT_MS = 30000;
+          var CATALOG_FACE_WATCHDOG_MS = 10000;
+          var catalogPullTimer = null;
+          var catalogFaceWatchdog = null;
+          // Issue 23: the classic-script realm under test may withhold the
+          // timer globals (the harness withholds document the same way). A
+          // realm without timers simply never diagnoses — the pre-issue-23
+          // behavior — while every real host realm has both globals.
+          function catalogSchedule(ms, fn) {
+            if (typeof setTimeout !== 'function') return null;
+            return setTimeout(fn, ms);
+          }
+          function catalogCancel(handle) {
+            if (typeof clearTimeout === 'function') clearTimeout(handle);
+          }
+          function catalogErrorSnapshot(reason) {
+            return { status: 'error', reason: reason };
+          }
+          function clearCatalogFaceWatchdog() {
+            if (catalogFaceWatchdog !== null) {
+              catalogCancel(catalogFaceWatchdog);
+              catalogFaceWatchdog = null;
+            }
+          }
+          function armCatalogFaceWatchdog() {
+            clearCatalogFaceWatchdog();
+            catalogFaceWatchdog = catalogSchedule(CATALOG_FACE_WATCHDOG_MS, function () {
+              catalogFaceWatchdog = null;
+              // Only the never-started case: a pending or settled pull has
+              // already moved the store off idle.
+              if (catalogStore.getSnapshot().status !== 'idle') return;
+              catalogStore.update(catalogErrorSnapshot('face'));
+              recompute();
+            }, CATALOG_FACE_WATCHDOG_MS);
+          }
           function loadCatalog() {
             // Dual-host pull (ADR 0006): prefer the 0.3.0 models face and
             // fall back to the 0.2.2 session face; both resolve the same
@@ -3083,7 +3679,26 @@
               catalogStore.update({ status: 'loading' });
               recompute();
             }
-            Promise.resolve().then(pull).then(function (response) {
+            // Issue 23: one timer per pull. A newer pull (or a reset) makes
+            // this one stale via the generation guard; the timer identity
+            // check keeps a stale settle from clearing the newer timer.
+            if (catalogPullTimer !== null) {
+              catalogCancel(catalogPullTimer);
+              catalogPullTimer = null;
+            }
+            var pullTimer = catalogSchedule(CATALOG_PULL_TIMEOUT_MS, function () {
+              if (generation !== catalogGeneration) return;
+              if (catalogPullTimer === pullTimer) catalogPullTimer = null;
+              catalogGeneration += 1; // ignore the late settle entirely
+              catalogStore.update(catalogErrorSnapshot('timeout'));
+              recompute();
+            }, CATALOG_PULL_TIMEOUT_MS);
+            catalogPullTimer = pullTimer;
+            function settle(response, failed) {
+              if (pullTimer !== null && catalogPullTimer === pullTimer) {
+                catalogCancel(pullTimer);
+                catalogPullTimer = null;
+              }
               if (generation !== catalogGeneration) return;
               if (response && response.ok === true && isPlainObject(response.value)) {
                 var freshView = normalizeCatalogView(response.value);
@@ -3094,13 +3709,14 @@
                 for (var g = 0; g < freshView.groups.length; g++) providerIds.push(freshView.groups[g].id);
                 loadVision(providerIds);
               } else {
-                catalogStore.update({ status: 'error' });
+                catalogStore.update(catalogErrorSnapshot('pull'));
               }
               recompute();
+            }
+            Promise.resolve().then(pull).then(function (response) {
+              settle(response, false);
             }, function () {
-              if (generation !== catalogGeneration) return;
-              catalogStore.update({ status: 'error' });
-              recompute();
+              settle(null, true);
             });
           }
           function resetCatalog() {
@@ -3108,6 +3724,13 @@
             catalogGeneration += 1; // retire any in-flight load
             catalogStore.update({ status: 'idle' });
             recompute();
+            // Issue 23: a connection reset previously left an idle store
+            // that nothing re-filled (the next pull waited for an adapter
+            // event that may never come on a half-open connection) —
+            // re-pull immediately and re-arm the face watchdog so the
+            // never-started case still degrades to a diagnosable error.
+            armCatalogFaceWatchdog();
+            loadCatalog();
           }
 
           // ── vision capability (ticket 10) ─────────────────────────────────
@@ -3445,17 +4068,67 @@
             selectEffort: function (agent, effort) {
               perform({ type: 'selectEffort', agent: agent, effort: effort });
             },
-            selectFallbackModel: function (agent, model) {
-              perform({ type: 'selectFallbackModel', agent: agent, model: model });
+            selectFallbackModel: function (agent, index, model) {
+              perform({ type: 'selectFallbackModel', agent: agent, index: index, model: model });
             },
-            selectFallbackEffort: function (agent, effort) {
-              perform({ type: 'selectFallbackEffort', agent: agent, effort: effort });
+            selectFallbackEffort: function (agent, index, effort) {
+              perform({ type: 'selectFallbackEffort', agent: agent, index: index, effort: effort });
+            },
+            addFallback: function (agent) {
+              perform({ type: 'addFallback', agent: agent });
+            },
+            removeFallback: function (agent, index) {
+              perform({ type: 'removeFallback', agent: agent, index: index });
             },
             selectExternalTools: function (agent, value) {
               perform({ type: 'selectExternalTools', agent: agent, value: value });
             },
             setExternalPolicy: function (id, mode) {
               perform({ type: 'setExternalPolicy', id: id, mode: mode });
+            },
+            // Ticket 03 (upstream-parity): the extra-instructions save button.
+            setPromptAppend: function (agent, value) {
+              perform({ type: 'setPromptAppend', agent: agent, value: value });
+            },
+            // Issue 23: the catalog error state's 重试 button. With no pull
+            // source yet the honest answer is still 「服务未就绪」, not a
+            // silent no-op.
+            retryCatalog: function () {
+              var pullAvailable = (remoteModels !== null && typeof remoteModels.catalog === 'function')
+                || (remoteSession !== null && typeof remoteSession.modelCatalog === 'function');
+              if (!pullAvailable) {
+                catalogStore.update(catalogErrorSnapshot('face'));
+                recompute();
+                return;
+              }
+              loadCatalog();
+            },
+            // Ticket 04 (upstream-parity): the self-check button. One-shot and
+            // read-only — it never writes configuration and never re-pulls
+            // the catalog. Without the face the honest answer is 「未就绪」,
+            // same convention as the catalog retry above; the mount chain is
+            // armed so a later click can succeed once the inject lands.
+            runDoctor: function () {
+              if (doctorStore.getSnapshot().phase === 'running') return;
+              if (remoteFace === null) {
+                mountExternalToolsRemote();
+                doctorStore.update({ phase: 'error', reason: 'face' });
+                recompute();
+                return;
+              }
+              doctorStore.update({ phase: 'running' });
+              recompute();
+              Promise.resolve().then(function () { return withRpcTimeout(remoteFace.doctor()); }).then(function (result) {
+                doctorStore.update({ phase: 'done', result: result });
+                recompute();
+              }, function (error) {
+                doctorStore.update({
+                  phase: 'error',
+                  reason: 'rpc',
+                  message: error && error.message ? error.message : String(error),
+                });
+                recompute();
+              });
             },
           };
 
@@ -3519,6 +4192,12 @@
             resetVision();
           });
           if (remoteSession !== null || remoteModels !== null) loadCatalog();
+          // Issue 23: with a face expected on this host, a still-idle store
+          // 10s after apply means the pull never started (the runtime fork
+          // never delivered) — degrade to the diagnosable error state
+          // instead of an eternal loading line. Fake hosts (no remote at
+          // all) never arm it, so tests inherit no pending timer.
+          if (remoteSession !== null || remoteModels !== null || catalogForkArmed) armCatalogFaceWatchdog();
           var disposeCatalog = catalogStore.subscribe(function () {
             recompute();
           });
@@ -3533,6 +4212,11 @@
             serviceFocusListener = function () {
               if (document.visibilityState !== 'visible') return;
               recoverServices();
+              // Issue 23: a tab that sat hidden while the catalog was not
+              // ready (first load, error, post-reset idle) re-pulls the
+              // moment it comes back; a ready catalog rides
+              // stale-while-revalidate and must not flicker.
+              if (catalogStore.getSnapshot().status !== 'ready') loadCatalog();
             };
             document.addEventListener('visibilitychange', serviceFocusListener);
           }
@@ -3598,6 +4282,11 @@
             disposeConnectionReset();
             for (var i = 0; i < disposeCatalogEvents.length; i++) disposeCatalogEvents[i]();
             catalogGeneration += 1; // retire any in-flight catalog load
+            clearCatalogFaceWatchdog();
+            if (catalogPullTimer !== null) {
+              catalogCancel(catalogPullTimer);
+              catalogPullTimer = null;
+            }
             serviceGeneration += 1; // retire any in-flight service load / stream
             visionGeneration += 1; // retire any in-flight vision query
             if (serviceReconnectTimer !== null) {

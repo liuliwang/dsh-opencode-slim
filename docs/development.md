@@ -20,9 +20,10 @@ npm run check    # 提交门禁：全部 .js 语法检查 + 全量测试
 ## 桌面联调链路
 
 - 部署形态：`profiles/desktop/package.json` 以 `"link:<repo>"` 钉住本仓库，profile 的 node_modules 是指向工作区的 Junction——工作区就是插件的运行源，不经 app.asar（asar 只用于**读**宿主源码，见 `scripts/asar-extract.mjs`）。
+- 宿主破坏性变更的第一手说明随 asar 分发：`read` 工具可直接读 asar 内文件，升级指南在 `dsh/node_modules/@deepseek-ai/dsh/docs/upgrade-guide/<版本>/<topic>/guide.md`（每个 topic 是目录，内含 guide.md）；列目录、复杂探测才需要解包或 Electron+ELECTRON_RUN_AS_NODE。宿主版本不匹配类症状**先读指南再考古**（0.3.0 会话靠多轮 asar 考古才撞见这份指南）。
 - 客户端半改动（client.js、locale、cordis.patch.yml 的 client 段）：桌面 forwarder 对 `/plugins/` 响应 no-store，GUI `Ctrl+R` 刷新即生效。
 - 宿主半改动（index.js、typert.js、package.json）：模块随 App 主进程装载，需重启 App 才生效。
-- 改完的人工 smoke：`node scripts/boot-check.cjs <gui-port>`（见 [browser-probes.md](agents/browser-probes.md)）+ 打开模型下拉确认目录加载。
+- 改完的人工 smoke：`node scripts/boot-check.cjs <gui-port>`（见 [browser-probes.md](agents/browser-probes.md)），再按面走查——宿主半改动后三处都要过：①模型下拉确认目录加载；②外部工具行打开弹层确认服务与工具列出（走 serverTools 枚举）；③只读专家子代理的工具白名单仍生效（走 delegation 面）。0.3.0 升级会话（issue 23/24）证明只验①会让 ②③ 的静默失效漏到用户眼前。
 
 ## 测试分层地图
 

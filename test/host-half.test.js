@@ -79,6 +79,15 @@ test('Config validation preserves provided values and rejects invalid assignment
     () => plugin.Config({ schemes: [{ id: 'x', specialists: { explorer: { model: { provider: 'p' } } } }] }),
     (error) => error.name === 'ValidationError' || /expected/.test(String(error)),
   );
+
+  // The fallback chain is capped by the schema itself (ticket 05, MAX_FALLBACKS
+  // from config.js): the pure layer truncates, the UI refuses a fourth entry,
+  // and hand-edited stored values must not survive the volatile commit either.
+  const chain = [0, 1, 2, 3].map((n) => ({ provider: 'p', model: 'm' + n, effort: 'default' }));
+  assert.throws(
+    () => plugin.Config({ schemes: [{ id: 'x', specialists: { explorer: { fallbacks: chain } } }] }),
+    (error) => error.name === 'ValidationError' || /expected/.test(String(error)),
+  );
 });
 
 test('apply declares the settings presentation once the settings service exists', () => {

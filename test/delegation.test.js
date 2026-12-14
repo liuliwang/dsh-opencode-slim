@@ -219,7 +219,7 @@ test('routing text: lists enabled specialists with duties and read-only markers;
   assert.ok(text.includes('self-contained'));
   assert.ok(text.includes('full file path'));
   assert.ok(text.includes('completion notice'));
-  assert.ok(text.length < 1400, `routing section must stay well under ~300 tokens (got ${text.length} chars)`);
+  assert.ok(text.length < 2000, `routing section must stay within ~420 tokens after the discipline lines (got ${text.length} chars)`);
 });
 
 test('routing text: delegation strategy tiers swap only the propensity paragraph (ADR 0005)', () => {
@@ -240,8 +240,23 @@ test('routing text: delegation strategy tiers swap only the propensity paragraph
   for (const tier of ['conservative', 'balanced', 'aggressive']) {
     assert.ok(byTier[tier].includes('read-only)'), `${tier} keeps the specialist roster`);
   }
+  for (const tier of ['conservative', 'balanced', 'aggressive']) {
+    assert.ok(byTier[tier].includes('who runs which checks'), `${tier} carries the validation-owner clause`);
+    assert.ok(byTier[tier].includes('Treat completion notices as claims'), `${tier} carries the acceptance discipline`);
+    assert.ok(byTier[tier].includes('Consensus review'), `${tier} carries the consensus recipe`);
+  }
   assert.equal(buildRoutingText(enabled, false, 'loud'), byTier.balanced, 'unknown tiers normalize to balanced');
   assert.equal(buildRoutingText(enabled, false, undefined), byTier.balanced, 'missing tier falls back to balanced');
+});
+
+test('routing text: the escape-hatch note flips with 专家委派优先 (ticket 01 G4)', () => {
+  const enabled = enabledSpecialists(configStub({ enabledIds: ['explorer'] }));
+  const on = buildRoutingText(enabled, true, 'balanced');
+  const off = buildRoutingText(enabled, false, 'balanced');
+  assert.ok(on.includes('turned off here by design'), 'mask on: names the two escape hatches');
+  assert.ok(!on.includes('open-ended delegation'), 'mask on: no generic-tool note');
+  assert.ok(off.includes('open-ended delegation'), 'mask off: notes that the generic tools remain');
+  assert.ok(!off.includes('turned off here by design'), 'mask off: no masking claim');
 });
 
 // ---------------------------------------------------------------------------
@@ -399,6 +414,83 @@ test('agent/created: a plugin-spawned child gets exactly the specialist role sec
   assert.ok(section.text.includes('You are Oracle'));
   assert.ok(section.text.includes('READ-ONLY: inspect and report; do not modify files.'));
   assert.ok(!section.text.includes('${'));
+});
+
+// ── ticket 03 (upstream-parity): per-specialist extra instructions ──────────
+
+test('ticket 03: promptAppend appends verbatim after the role prompt, trimmed once', () => {
+  const base = buildSpecialistPrompt('designer');
+  const { ctx } = makePluginCtx();
+  const delegation = wireDelegation(ctx, configStub());
+  delegation.reserveChild('slim-abc', 'designer', 'all', '  Read the ADRs first.\nSecond line  ');
+  const agent = makeAgent({ id: 'slim-abc', parentless: false });
+  ctx.emit('agent/created', { agent });
+  assert.equal(agent.attached.sections.length, 1);
+  const text = agent.attached.sections[0].text;
+  assert.equal(
+    text,
+    `${base}\n\nRead the ADRs first.\nSecond line`,
+    'stored prose is trimmed once at attach time and otherwise appended verbatim',
+  );
+  assert.equal(text.startsWith(base), true, 'the factory role prompt is never replaced');
+});
+
+test('ticket 03: a blank or missing promptAppend leaves the section byte-identical to the base prompt', () => {
+  const base = buildSpecialistPrompt('fixer');
+  for (const append of [undefined, '', '   \n\t ']) {
+    const { ctx } = makePluginCtx();
+    const delegation = wireDelegation(ctx, configStub());
+    delegation.reserveChild('slim-abc', 'fixer', 'all', append);
+    const agent = makeAgent({ id: 'slim-abc', parentless: false });
+    ctx.emit('agent/created', { agent });
+    const text = agent.attached.sections[0]?.text;
+    assert.equal(text, base, `append ${JSON.stringify(append)} adds nothing (no trailing separator)`);
+  }
+});
+
+/** stubDelegation that records every reserveChild call's full signature. */
+function recordingDelegation() {
+  const pending = new Map();
+  const names = new Map();
+  const reservations = [];
+  return {
+    pending,
+    reservations,
+    reserveChild: (id, code, externalTools, promptAppend) => {
+      reservations.push({ id, code, externalTools, promptAppend });
+      pending.set(id, { code, externalTools, promptAppend });
+    },
+    releaseChild: (id) => pending.delete(id),
+    takenNames: (parentId) => names.get(parentId),
+    rememberName: (parentId, name) => {
+      let set = names.get(parentId);
+      if (set === undefined) names.set(parentId, (set = new Set()));
+      set.add(name);
+    },
+  };
+}
+
+test('ticket 03: reservations carry the prose, and the respawn reads the fresh assignment', async () => {
+  const { agent, specs, results, registry } = makeParent();
+  const llm = makeLlm();
+  const { config, specialists } = assignmentStub();
+  specialists.explorer = {
+    ...assignFb({ provider: 'pi-ai', model: 'main-m' }, 'high', [{ provider: 'acme', model: 'fb-m', effort: 'mid' }]),
+    promptAppend: 'First prose',
+  };
+  const delegation = recordingDelegation();
+  const tool = createDelegateTool({ config, delegation, liveNow: () => true, getLlm: () => llm, subagents: registry });
+  await tool.execute({ agent: 'explorer', task: 't' }, { agent });
+  assert.equal(specs.length, 1);
+  assert.deepEqual(delegation.reservations[0], { id: specs[0].childId, code: 'explorer', externalTools: 'all', promptAppend: 'First prose' });
+
+  // The user edits the prose while the child is running; a runtime failure
+  // then respawns — the respawn reservation must carry the fresh prose.
+  specialists.explorer.promptAppend = 'Second prose';
+  results[0].resolve({ stopReason: 'error' });
+  await waitFor(() => specs.length === 2, 'the respawn spawn');
+  assert.equal(delegation.reservations[1].promptAppend, 'Second prose');
+  assert.equal(delegation.pending.size, 0, 'no reservation leaks');
 });
 
 test('agent/created: the pending child id is consumed after matching', () => {
@@ -923,22 +1015,22 @@ function makeSelectiveLlm(rejectProviders) {
   };
 }
 
-/** An assignment with both slots filled explicitly (defaults = no fallback). */
-const assignFb = (model, effort = 'default', fallbackModel = 'inherit', fallbackEffort = 'default') =>
-  ({ enabled: true, model, effort, fallbackModel, fallbackEffort, externalTools: 'all' });
+/** An assignment with the fallback chain filled explicitly (default: none). */
+const assignFb = (model, effort = 'default', fallbacks = []) =>
+  ({ enabled: true, model, effort, fallbacks, externalTools: 'all' });
 
-test('ticket 15: a failed assigned route spawns on the configured fallback, effort included', async () => {
+test('ticket 05: a failed assigned route spawns on the first concrete fallback, effort included', async () => {
   const { agent, specs, registry } = makeParent();
   const llm = makeSelectiveLlm(['gone']);
   const { config, specialists } = assignmentStub();
-  specialists.explorer = assignFb({ provider: 'gone', model: 'x' }, 'high', { provider: 'pi-ai', model: 'fb-model' }, 'mid');
+  specialists.explorer = assignFb({ provider: 'gone', model: 'x' }, 'high', [{ provider: 'pi-ai', model: 'fb-model', effort: 'mid' }]);
   const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
   const result = await tool.execute({ agent: 'explorer', task: 't' }, { agent });
   // Two preflights: the assigned route, then the fallback — same helper both times.
   assert.deepEqual(llm.calls, [
     { provider: 'gone', model: 'x', reasoningEffort: 'high' },
     { provider: 'pi-ai', model: 'fb-model', reasoningEffort: 'mid' },
-  ], 'the fallback preflight carries fallbackEffort');
+  ], 'the fallback preflight carries the entry effort');
   assert.deepEqual(specs[0].agentOptions, { provider: 'pi-ai', model: 'fb-model', reasoningEffort: 'mid' });
   assert.equal(result.model, 'pi-ai/fb-model (effort mid)', 'the result names the fallback actually used');
   assert.ok(result.note.includes('分配的模型 gone/x (effort high) 现在用不了'), 'the note leads with the assigned route and its failure');
@@ -948,11 +1040,11 @@ test('ticket 15: a failed assigned route spawns on the configured fallback, effo
   assert.ok(result.note.includes('Results arrive later'), 'the arrival convention stays in the note');
 });
 
-test('ticket 15: 默认 fallbackEffort sends the fallback model only', async () => {
+test('ticket 05: a 默认 effort entry sends the fallback model only', async () => {
   const { agent, specs, registry } = makeParent();
   const llm = makeSelectiveLlm(['gone']);
   const { config, specialists } = assignmentStub();
-  specialists.explorer = assignFb({ provider: 'gone', model: 'x' }, 'default', { provider: 'pi-ai', model: 'fb-model' }, 'default');
+  specialists.explorer = assignFb({ provider: 'gone', model: 'x' }, 'default', [{ provider: 'pi-ai', model: 'fb-model', effort: 'default' }]);
   const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
   const result = await tool.execute({ agent: 'explorer', task: 't' }, { agent });
   assert.deepEqual(specs[0].agentOptions, { provider: 'pi-ai', model: 'fb-model' });
@@ -960,11 +1052,11 @@ test('ticket 15: 默认 fallbackEffort sends the fallback model only', async () 
   assert.equal(result.model, 'pi-ai/fb-model');
 });
 
-test('ticket 15: an unusable fallback follows the parent route and carries the full chain reason', async () => {
+test('ticket 05: an unusable fallback follows the parent route and carries the full chain reason', async () => {
   const { agent, specs, registry } = makeParent();
   const llm = makeSelectiveLlm(['gone', 'also-gone']);
   const { config, specialists } = assignmentStub();
-  specialists.explorer = assignFb({ provider: 'gone', model: 'x' }, 'default', { provider: 'also-gone', model: 'y' }, 'default');
+  specialists.explorer = assignFb({ provider: 'gone', model: 'x' }, 'default', [{ provider: 'also-gone', model: 'y', effort: 'default' }]);
   const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
   const result = await tool.execute({ agent: 'explorer', task: 't' }, { agent });
   assert.equal(llm.calls.length, 2, 'both tiers preflighted, nothing more');
@@ -978,11 +1070,11 @@ test('ticket 15: an unusable fallback follows the parent route and carries the f
   assert.equal(result.note.includes('视觉'), false, 'no vision caveat outside observer');
 });
 
-test('ticket 15: an unconfigured fallback keeps the ticket-07 behavior', async () => {
+test('ticket 05: an unconfigured chain keeps the ticket-07 behavior', async () => {
   const { agent, specs, registry } = makeParent();
   const llm = makeSelectiveLlm(['gone']);
   const { config, specialists } = assignmentStub();
-  specialists.explorer = assignFb({ provider: 'gone', model: 'x' }, 'default', 'inherit', 'default');
+  specialists.explorer = assignFb({ provider: 'gone', model: 'x' }, 'default');
   const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
   const result = await tool.execute({ agent: 'explorer', task: 't' }, { agent });
   assert.equal(llm.calls.length, 1, 'only the assigned route preflights');
@@ -991,13 +1083,13 @@ test('ticket 15: an unconfigured fallback keeps the ticket-07 behavior', async (
   assert.ok(result.note.includes('已改用主会话的模型'));
 });
 
-test('ticket 15: an inherit primary assignment never reads the fallback fields', async () => {
+test('ticket 05: an inherit primary assignment never reads the fallback chain', async () => {
   const { agent, specs, registry } = makeParent();
   const llm = makeSelectiveLlm(['gone']);
   const { config, specialists } = assignmentStub();
   // A hand-edited scheme could carry a fallback behind an inherit model; the
   // chain ignores it entirely — no preflight, the plain default receipt.
-  specialists.fixer = assignFb('inherit', 'default', { provider: 'gone', model: 'x' }, 'mid');
+  specialists.fixer = assignFb('inherit', 'default', [{ provider: 'gone', model: 'x', effort: 'mid' }]);
   const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
   const result = await tool.execute({ agent: 'fixer', task: 't' }, { agent });
   assert.equal('agentOptions' in specs[0], false);
@@ -1006,16 +1098,115 @@ test('ticket 15: an inherit primary assignment never reads the fallback fields',
   assert.equal(llm.calls.length, 0, 'nothing preflights on an inherit primary');
 });
 
-test('ticket 15: the observer fallback-spawn note keeps the vision caveat', async () => {
+test('ticket 05: the observer fallback-spawn note keeps the vision caveat', async () => {
   const { agent, registry } = makeParent();
   const llm = makeSelectiveLlm(['gone']);
   const { config, specialists } = assignmentStub();
-  specialists.observer = assignFb({ provider: 'gone', model: 'v1' }, 'default', { provider: 'pi-ai', model: 'v2' }, 'default');
+  specialists.observer = assignFb({ provider: 'gone', model: 'v1' }, 'default', [{ provider: 'pi-ai', model: 'v2', effort: 'default' }]);
   const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
   const result = await tool.execute({ agent: 'observer', task: 'look' }, { agent });
   assert.equal(result.model, 'pi-ai/v2');
   assert.ok(result.note.includes('视觉'), 'the observer caveat rides on the fallback route too');
   assert.ok(result.note.includes('read_image'), 'the caveat names the affected tool');
+});
+
+test('ticket 05: the preflight walk continues past an unusable entry onto the next', async () => {
+  const { agent, specs, registry } = makeParent();
+  const llm = makeSelectiveLlm(['gone']); // the primary and the first entry share the dead provider
+  const { config, specialists } = assignmentStub();
+  specialists.explorer = assignFb(
+    { provider: 'gone', model: 'x' },
+    'default',
+    [{ provider: 'gone', model: 'y', effort: 'default' }, { provider: 'acme', model: 'z', effort: 'mid' }],
+  );
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
+  const result = await tool.execute({ agent: 'explorer', task: 't' }, { agent });
+  // Three preflights: primary, first entry (dead), second entry (alive).
+  assert.equal(llm.calls.length, 3);
+  assert.deepEqual(specs[0].agentOptions, { provider: 'acme', model: 'z', reasoningEffort: 'mid' });
+  assert.equal(result.model, 'acme/z (effort mid)');
+  assert.ok(result.note.includes('已改用备选模型 acme/z (effort mid)'), 'the note names the entry that took the spawn');
+  assert.ok(result.note.includes('此前备选也不可用'), 'the earlier dead entry is compacted beside it');
+  assert.ok(result.note.includes('gone/y'), '…with its route');
+  assert.equal(result.note.includes('已改用主会话的模型'), false, 'the parent route was not used');
+});
+
+test('ticket 05: every chain entry unusable follows the parent route with all reasons listed', async () => {
+  const { agent, specs, registry } = makeParent();
+  const llm = makeSelectiveLlm(['pi-ai', 'gone', 'acme']);
+  const { config, specialists } = assignmentStub();
+  specialists.explorer = assignFb(
+    { provider: 'pi-ai', model: 'x' },
+    'default',
+    [{ provider: 'gone', model: 'y', effort: 'default' }, { provider: 'acme', model: 'z', effort: 'mid' }],
+  );
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
+  const result = await tool.execute({ agent: 'explorer', task: 't' }, { agent });
+  assert.equal(llm.calls.length, 3, 'the walk preflighted the whole chain');
+  assert.equal(specs[0].agentOptions, undefined, 'the child follows the parent route');
+  assert.equal(result.model, '跟随主会话');
+  assert.ok(result.note.includes('已改用主会话的模型'));
+  assert.ok(result.note.includes('gone/y'), 'both dead entries are listed');
+  assert.ok(result.note.includes('acme/z'), '…with their routes');
+  assert.ok(result.note.includes('也不可用'));
+});
+
+test('ticket 05: the runtime watcher continues down the chain past a respawned failure', async () => {
+  const { agent, specs, results, registry } = makeParent();
+  const llm = makeLlm(); // every route passes preflight; failures happen at runtime
+  const { config, specialists } = assignmentStub();
+  specialists.explorer = assignFb(
+    { provider: 'pi-ai', model: 'm1' },
+    'default',
+    [{ provider: 'acme', model: 'm2', effort: 'default' }, { provider: 'acme', model: 'm3', effort: 'high' }],
+  );
+  const delegation = stubDelegation();
+  const tool = createDelegateTool({ config, delegation, liveNow: () => true, getLlm: () => llm, subagents: registry });
+  await tool.execute({ agent: 'explorer', task: 'chain' }, { agent });
+  assert.equal(specs.length, 1, 'the original spawn runs the primary');
+  assert.deepEqual(specs[0].agentOptions, { provider: 'pi-ai', model: 'm1' });
+
+  // First runtime failure → respawn on the first chain entry.
+  results[0].resolve({ stopReason: 'error' });
+  await waitFor(() => specs.length === 2, 'the first respawn');
+  assert.deepEqual(specs[1].agentOptions, { provider: 'acme', model: 'm2' });
+
+  // The respawned child is armed too: its failure continues onto the
+  // second entry (the old one-shot watcher stayed terminal here).
+  results[1].resolve({ stopReason: 'error' });
+  await waitFor(() => specs.length === 3, 'the second respawn');
+  assert.deepEqual(specs[2].agentOptions, { provider: 'acme', model: 'm3', reasoningEffort: 'high' });
+  assert.equal(specs[2].name, 'explorer-3');
+  assert.equal(
+    specs[2].prompt[0].text,
+    'chain\n上次尝试运行中失败，可能有半成品改动，先检查现状再继续。',
+    'each respawn carries the original task, not a note-of-a-note',
+  );
+  assert.equal(llm.calls.length, 3, 'one preflight per route actually tried');
+
+  // The chain is exhausted: the third runtime failure stays terminal.
+  results[2].resolve({ stopReason: 'error' });
+  await pause();
+  assert.equal(specs.length, 3, 'no spawn past the end of the chain');
+  assert.equal(delegation.pending.size, 0, 'no reservation leaks');
+});
+
+test('ticket 05: an aborted settle never respawns mid-chain', async () => {
+  const { agent, specs, results, registry } = makeParent();
+  const llm = makeLlm();
+  const { config, specialists } = assignmentStub();
+  specialists.explorer = assignFb(
+    { provider: 'pi-ai', model: 'm1' },
+    'default',
+    [{ provider: 'acme', model: 'm2', effort: 'default' }, { provider: 'acme', model: 'm3', effort: 'default' }],
+  );
+  const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
+  const controller = new AbortController();
+  await tool.execute({ agent: 'explorer', task: 't' }, { agent, signal: controller.signal });
+  controller.abort();
+  results[0].resolve({ stopReason: 'error' });
+  await pause();
+  assert.equal(specs.length, 1, 'a cancelled delegation is not resurrected');
 });
 
 // ---------------------------------------------------------------------------
@@ -1042,7 +1233,7 @@ test('ticket 16: an error settle respawns once on the fallback route, suffixed n
   const { agent, specs, results, registry } = makeParent();
   const llm = makeLlm();
   const { config, specialists } = assignmentStub();
-  specialists.explorer = assignFb({ provider: 'pi-ai', model: 'main-m' }, 'high', { provider: 'acme', model: 'fb-m' }, 'mid');
+  specialists.explorer = assignFb({ provider: 'pi-ai', model: 'main-m' }, 'high', [{ provider: 'acme', model: 'fb-m', effort: 'mid' }]);
   const delegation = stubDelegation();
   const tool = createDelegateTool({ config, delegation, liveNow: () => true, getLlm: () => llm, subagents: registry });
   const task = 'survey the runtime';
@@ -1054,7 +1245,7 @@ test('ticket 16: an error settle respawns once on the fallback route, suffixed n
   results[0].resolve({ stopReason: 'error' });
   await waitFor(() => specs.length === 2, 'the respawn spawn');
 
-  // The respawn runs on the fallback route with fallbackEffort.
+  // The respawn runs on the fallback route with the entry effort.
   assert.deepEqual(specs[1].agentOptions, { provider: 'acme', model: 'fb-m', reasoningEffort: 'mid' });
   // Name: the existing collision rule suffixes against the name ledger.
   assert.equal(specs[1].name, 'explorer-2');
@@ -1076,7 +1267,7 @@ test('ticket 16: no respawn when the fallback slot is unconfigured', async () =>
   const { agent, specs, results, registry } = makeParent();
   const llm = makeLlm();
   const { config, specialists } = assignmentStub();
-  specialists.explorer = assignFb({ provider: 'pi-ai', model: 'm' }, 'default', 'inherit', 'default');
+  specialists.explorer = assignFb({ provider: 'pi-ai', model: 'm' }, 'default');
   const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
   await tool.execute({ agent: 'explorer', task: 't' }, { agent });
   results[0].resolve({ stopReason: 'error' });
@@ -1089,7 +1280,7 @@ test('ticket 16: no respawn when the fallback route preflight fails at respawn t
   const { agent, specs, results, registry } = makeParent();
   const llm = makeSelectiveLlm(['acme']); // the primary passes, the fallback provider is unregistered
   const { config, specialists } = assignmentStub();
-  specialists.explorer = assignFb({ provider: 'pi-ai', model: 'm' }, 'default', { provider: 'acme', model: 'fb' }, 'default');
+  specialists.explorer = assignFb({ provider: 'pi-ai', model: 'm' }, 'default', [{ provider: 'acme', model: 'fb', effort: 'default' }]);
   const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
   await tool.execute({ agent: 'explorer', task: 't' }, { agent });
   assert.equal(specs.length, 1);
@@ -1101,20 +1292,20 @@ test('ticket 16: no respawn when the fallback route preflight fails at respawn t
   assert.equal(specs.length, 1, 'failed fallback preflight: no respawn');
 });
 
-test('ticket 16: the respawned child failing again stays terminal (at most one respawn)', async () => {
+test('ticket 16: a single-entry chain stays terminal after one respawn (chain exhausted)', async () => {
   const { agent, specs, results, registry } = makeParent();
   const llm = makeLlm();
   const { config, specialists } = assignmentStub();
-  specialists.observer = assignFb({ provider: 'pi-ai', model: 'v1' }, 'default', { provider: 'acme', model: 'v2' }, 'default');
+  specialists.observer = assignFb({ provider: 'pi-ai', model: 'v1' }, 'default', [{ provider: 'acme', model: 'v2', effort: 'default' }]);
   const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
   await tool.execute({ agent: 'observer', task: 't' }, { agent });
   results[0].resolve({ stopReason: 'error' });
   await waitFor(() => specs.length === 2, 'the one respawn');
-  // The respawned child fails the same way: it was never armed with a
-  // watcher, so nothing reacts this time.
+  // The respawned child re-arms the watcher, but the chain has no entry
+  // past the route it runs on: its failure stays terminal.
   results[1].resolve({ stopReason: 'error' });
   await pause();
-  assert.equal(specs.length, 2, 'no third spawn');
+  assert.equal(specs.length, 2, 'no spawn past the end of the chain');
   assert.equal(llm.calls.length, 2, 'no further preflight: primary + the one respawn fallback');
 });
 
@@ -1122,7 +1313,7 @@ test('ticket 16: a completed settle never respawns', async () => {
   const { agent, specs, results, registry } = makeParent();
   const llm = makeLlm();
   const { config, specialists } = assignmentStub();
-  specialists.fixer = assignFb({ provider: 'pi-ai', model: 'm' }, 'default', { provider: 'acme', model: 'fb' }, 'default');
+  specialists.fixer = assignFb({ provider: 'pi-ai', model: 'm' }, 'default', [{ provider: 'acme', model: 'fb', effort: 'default' }]);
   const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry });
   await tool.execute({ agent: 'fixer', task: 't' }, { agent });
   results[0].resolve({ stopReason: 'completed' });
@@ -1138,7 +1329,7 @@ test('ticket 18: a dropped respawn is logged through the injected logger', async
   const { agent, specs, results, registry } = makeParent();
   const llm = makeLlm();
   const { config, specialists } = assignmentStub();
-  specialists.explorer = assignFb({ provider: 'pi-ai', model: 'm' }, 'default', { provider: 'acme', model: 'fb' }, 'default');
+  specialists.explorer = assignFb({ provider: 'pi-ai', model: 'm' }, 'default', [{ provider: 'acme', model: 'fb', effort: 'default' }]);
   const logs = [];
   const logger = { warn: (line) => logs.push(line) };
   const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry, logger });
@@ -1162,7 +1353,7 @@ test('ticket 18: a rejected activation result is logged, still no unhandled reje
   const { agent, specs, results, registry } = makeParent();
   const llm = makeLlm();
   const { config, specialists } = assignmentStub();
-  specialists.explorer = assignFb({ provider: 'pi-ai', model: 'm' }, 'default', { provider: 'acme', model: 'fb' }, 'default');
+  specialists.explorer = assignFb({ provider: 'pi-ai', model: 'm' }, 'default', [{ provider: 'acme', model: 'fb', effort: 'default' }]);
   const logs = [];
   const logger = { warn: (line) => logs.push(line) };
   const tool = createDelegateTool({ config, delegation: stubDelegation(), liveNow: () => true, getLlm: () => llm, subagents: registry, logger });

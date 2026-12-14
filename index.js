@@ -8,9 +8,9 @@
 //                settings service is a soft dependency, declared per-child
 //                inside apply() instead, so the plugin still loads without it.
 //   * `Config` — the volatile settings schema (the 智能体委派 page's data).
-//                Only the three top-level fields are volatile; everything
-//                inside a scheme is an ordinary value carried by the schemes
-//                subtree (schemastery forbids volatile fields nested inside a
+//                All six top-level fields are volatile; everything inside a
+//                scheme is an ordinary value carried by the schemes subtree
+//                (schemastery forbids volatile fields nested inside a
 //                volatile field).
 //   * `apply(ctx, config)` — the module body. It registers a settings
 //                presentation with `auto: false`: no auto-generated form page
@@ -26,9 +26,9 @@
 
 import z from '@deepseek-ai/schemastery';
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
-import { FACTORY_SCHEME_ID, factoryScheme } from './config.js';
+import { AGENT_IDS, FACTORY_SCHEME_ID, MAX_FALLBACKS, factoryScheme, activeSchemeOf, isModelRef, normalizeConfig } from './config.js';
 import { rootOf } from './root-context.js';
-import { wireDelegation } from './delegation.js';
+import { doctorRouteVerdict, wireDelegation } from './delegation.js';
 
 const AssignmentSchema = z.object({
   enabled: z.boolean().default(true),
@@ -39,17 +39,25 @@ const AssignmentSchema = z.object({
     ])
     .default('inherit'),
   effort: z.string().default('default'),
-  // Ticket 15 fallback slot: 'inherit' (= no fallback configured) or a model
-  // ref the delegation preflight may fall back to. Same normalization as the
-  // primary route (config.js normalizeAssignment).
-  fallbackModel: z
-    .union([
-      z.const('inherit'),
-      z.object({ provider: z.string().required(), model: z.string().required() }),
-    ])
-    .default('inherit'),
-  fallbackEffort: z.string().default('default'),
+  // Ticket 05 fallback chain: an ordered list (max MAX_FALLBACKS=3) of
+  // {provider, model, effort} routes the delegation preflight tries in order.
+  // An empty list means 跟随主会话. Legacy single-slot writes
+  // (fallbackModel/fallbackEffort) are migrated by the pure layer's
+  // normalizeAssignment (config.js) on the next read.
+  fallbacks: z
+    .array(
+      z.object({
+        provider: z.string().default(''),
+        model: z.string().default(''),
+        effort: z.string().default('default'),
+      }),
+    )
+    .max(MAX_FALLBACKS)
+    .default([]),
   externalTools: z.union([z.const('all'), z.array(z.string())]).default('all'),
+  // Ticket 03 (upstream-parity): extra instructions appended after the
+  // specialist's factory prompt. Stored verbatim; '' keeps the prompt.
+  promptAppend: z.string().default(''),
 });
 
 const SchemeSchema = z.object({
@@ -129,10 +137,35 @@ export const inject = ['subagents', 'llm'];
  * annotations before registering, verified against its lib/index.js); the
  * client's classifier treats null as "undetermined".
  */
+/**
+ * The global tool registry's current definitions, across host generations
+ * (ADR 0006 dual-host). 0.3.x renamed the enumeration API (upgrade guide
+ * v0.2.3-alpha.2 "tool-registry-roots"): `definitions()` is gone and
+ * `getAll()` returns the selected root's registrations — THROWING while no
+ * root is selected, which here simply means "no tools visible right now".
+ * 0.2.x keeps `definitions()`. Both return a list of `{ name, ... }` views.
+ */
+function toolDefinitions(tools) {
+  if (tools === null || typeof tools !== 'object') return [];
+  if (typeof tools.getAll === 'function') {
+    try {
+      const listed = tools.getAll();
+      return Array.isArray(listed) ? listed : [];
+    } catch {
+      return []; // no selected root on this scope: no tools visible
+    }
+  }
+  if (typeof tools.definitions === 'function') {
+    const listed = tools.definitions();
+    return Array.isArray(listed) ? listed : [];
+  }
+  return [];
+}
+
 function serverTools(tools, serverName) {
   const prefix = `mcp__${serverName}__`;
   const out = [];
-  for (const definition of tools.definitions()) {
+  for (const definition of toolDefinitions(tools)) {
     if (typeof definition?.name === 'string' && definition.name.startsWith(prefix)) {
       const hint = definition?.readOnly ?? definition?.annotations?.readOnlyHint;
       out.push({ name: definition.name, readOnly: typeof hint === 'boolean' ? hint : null });
@@ -189,12 +222,16 @@ function buildServiceSnapshot(mcpManager, tools) {
 }
 
 export class OpencodeSlimToolsService extends TypertRemoteService {
-  constructor(ctx, serviceKey, mcpManager, tools, llm) {
+  constructor(ctx, serviceKey, mcpManager, tools, llm, config = null, subagents = null) {
     super(ctx, serviceKey);
     this.mcpManager = mcpManager ?? null;
     this.tools = tools ?? null;
     /** Soft dependency: absent when the host exposes no llm service. */
     this.llm = llm ?? null;
+    /** The live volatile settings object; doctor reads assignments from it. */
+    this.config = config ?? null;
+    /** Soft dependency: absent when the host exposes no subagents service. */
+    this.subagents = subagents ?? null;
     /** Aborted when the plugin unloads, ending every open watch stream. */
     this.lifetime = new AbortController();
   }
@@ -210,6 +247,84 @@ export class OpencodeSlimToolsService extends TypertRemoteService {
 
   snapshotOf() {
     return buildServiceSnapshot(this.mcpManager, this.tools);
+  }
+
+  /**
+   * One read-only self-check view (ticket 04): the faces delegation needs
+   * plus a route preflight verdict for every assigned primary model and
+   * fallback entry. The preflights run the same llm.resolveCallConfig walk
+   * the delegation chain uses, but without a parent session
+   * (doctorRouteVerdict). A primary on 跟随主会话 reports `primary: null`
+   * and an unconfigured fallback entry reports `ok: true` — both are
+   * preflighted at spawn time against the live parent route instead. Every
+   * piece degrades in place; a broken component never fails the call.
+   */
+  async doctor() {
+    const view = {
+      spawnProvider: false,
+      llmService: false,
+      mcpFailures: 0,
+      generatedAt: new Date().toISOString(),
+      specialists: [],
+    };
+    try {
+      view.spawnProvider =
+        typeof this.subagents?.getProvider === 'function' && this.subagents.getProvider('spawn') != null;
+    } catch {
+      // degraded: spawnProvider stays false
+    }
+    view.llmService = this.llm !== null && typeof this.llm.resolveCallConfig === 'function';
+    try {
+      view.mcpFailures = this.snapshotOf().failures.length;
+    } catch {
+      // degraded: the count stays 0
+    }
+    let normalized = null;
+    try {
+      normalized = normalizeConfig(this.config ?? null);
+    } catch {
+      normalized = null;
+    }
+    for (const code of AGENT_IDS) {
+      const entry = { code, enabled: false, primary: null, fallbacks: [] };
+      try {
+        const assignment = normalized === null ? null : (activeSchemeOf(normalized)?.specialists?.[code] ?? null);
+        if (assignment !== null) {
+          entry.enabled = assignment.enabled === true;
+          if (isModelRef(assignment.model)) {
+            entry.primary = await doctorRouteVerdict(
+              this.llm,
+              {
+                provider: assignment.model.provider,
+                model: assignment.model.model,
+                ...(assignment.effort && assignment.effort !== 'default' ? { reasoningEffort: assignment.effort } : {}),
+              },
+            );
+          }
+          for (const fallback of Array.isArray(assignment.fallbacks) ? assignment.fallbacks : []) {
+            if (!isModelRef(fallback) || fallback.provider === '' || fallback.model === '') {
+              // Unconfigured entry (跟随主会话): preflighted at spawn time.
+              entry.fallbacks.push({ ok: true });
+              continue;
+            }
+            entry.fallbacks.push(
+              await doctorRouteVerdict(
+                this.llm,
+                {
+                  provider: fallback.provider,
+                  model: fallback.model,
+                  ...(fallback.effort && fallback.effort !== 'default' ? { reasoningEffort: fallback.effort } : {}),
+                },
+              ),
+            );
+          }
+        }
+      } catch {
+        // per-item degrade: keep whatever was computed for this entry
+      }
+      view.specialists.push(entry);
+    }
+    return view;
   }
 
   /**
@@ -319,7 +434,7 @@ export function apply(ctx, config) {
       // only resolves what its own list declares, and reading an undeclared
       // service name throws ("cannot get property without inject") instead of
       // returning undefined, which would kill this whole effect.
-      const service = new OpencodeSlimToolsService(child, 'opencodeSlim', child.mcpManager, child.tools, ctx.llm ?? null);
+      const service = new OpencodeSlimToolsService(child, 'opencodeSlim', child.mcpManager, child.tools, ctx.llm ?? null, config, ctx.subagents ?? null);
       return () => service.stop();
     }, 'opencode-slim external-tools face');
   });

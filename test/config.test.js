@@ -32,9 +32,9 @@ test('defaultAssignment matches spec B exactly', () => {
     enabled: true,
     model: 'inherit',
     effort: 'default',
-    fallbackModel: 'inherit',
-    fallbackEffort: 'default',
+    fallbacks: [],
     externalTools: 'all',
+    promptAppend: '',
   });
 });
 
@@ -89,84 +89,112 @@ test('normalizeAssignment repairs every invalid field to schema-valid shape', ()
   assert.deepEqual(input, snapshot);
 });
 
-// ── ticket 15: fallback slot (fallbackModel / fallbackEffort) ───────────────
+// ── ticket 05: fallback chain (fallbacks list; the legacy slot migrates in) ──
 
-test('ticket 15: the fallback slot normalizes like the primary route', () => {
-  // Missing slot fields fill with the defaults.
-  assert.equal(normalizeAssignment({}).fallbackModel, 'inherit');
-  assert.equal(normalizeAssignment({}).fallbackEffort, 'default');
-  // Bad values repair back to the defaults — never dropped, never leaked.
-  assert.equal(normalizeAssignment({ fallbackModel: 42 }).fallbackModel, 'inherit');
-  assert.equal(normalizeAssignment({ fallbackModel: { provider: 'p' } }).fallbackModel, 'inherit');
-  assert.equal(normalizeAssignment({ fallbackModel: 'garbage' }).fallbackModel, 'inherit');
-  assert.equal(normalizeAssignment({ fallbackEffort: 42 }).fallbackEffort, 'default');
-  assert.equal(normalizeAssignment({ fallbackEffort: null }).fallbackEffort, 'default');
-  // A valid ref survives as a copy, never shared with the input.
-  const fb = { provider: 'openai', model: 'gpt-5' };
-  const normalized = normalizeAssignment({ fallbackModel: fb, fallbackEffort: 'high' });
-  assert.deepEqual(normalized.fallbackModel, fb);
-  assert.notEqual(normalized.fallbackModel, fb, 'the output is a copy, never the input object');
-  assert.equal(normalized.fallbackEffort, 'high');
-  // The input is never mutated.
-  const raw = { fallbackModel: 'nope' };
+test('ticket 05: normalizeAssignment migrates the legacy slot into the list', () => {
+  // A stored legacy ref migrates to entry 0; the old fields are dropped, so
+  // the next whole-schemes write stores the converged shape exactly once.
+  const migrated = normalizeAssignment({ fallbackModel: { provider: 'openai', model: 'gpt-5' }, fallbackEffort: 'high' });
+  assert.deepEqual(migrated.fallbacks, [{ provider: 'openai', model: 'gpt-5', effort: 'high' }]);
+  assert.equal('fallbackModel' in migrated, false);
+  assert.equal('fallbackEffort' in migrated, false);
+  // A legacy slot on 跟随主会话 migrates to an empty list.
+  assert.deepEqual(normalizeAssignment({ fallbackModel: 'inherit' }).fallbacks, []);
+  // Missing list fills with []; bad entries repair item by item; cap at 3.
+  assert.deepEqual(normalizeAssignment({}).fallbacks, []);
+  assert.deepEqual(normalizeAssignment({ fallbacks: 42 }).fallbacks, []);
+  assert.deepEqual(
+    normalizeAssignment({ fallbacks: [{ provider: 'p', model: 'm', effort: 'high' }, 42, { provider: 1 }, 'garbage'] }).fallbacks,
+    [
+      { provider: 'p', model: 'm', effort: 'high' },
+      { provider: '', model: '', effort: 'default' },
+      { provider: '', model: '', effort: 'default' },
+    ],
+  );
+  assert.equal(normalizeAssignment({ fallbacks: [{}, {}, {}, {}] }).fallbacks.length, 3, 'the list caps at MAX_FALLBACKS');
+  // The input is never mutated (including during migration).
+  const raw = { fallbackModel: { provider: 'p', model: 'm' }, fallbackEffort: 'low' };
   const snapshot = cloneJson(raw);
   normalizeAssignment(raw);
   assert.deepEqual(raw, snapshot);
 });
 
-test('ticket 15: scheme copy and createScheme carry the fallback fields through', () => {
+test('ticket 05: scheme copy and createScheme carry the fallback chain through', () => {
   const source = normalizeConfig({
     schemes: [
       {
         id: 'base',
         name: 'Base',
         specialists: {
-          oracle: { fallbackModel: { provider: 'openai', model: 'gpt-5' }, fallbackEffort: 'high' },
+          oracle: { fallbacks: [{ provider: 'openai', model: 'gpt-5', effort: 'high' }] },
         },
       },
     ],
     activeScheme: 'base',
   });
   const copy = createSchemeFrom(activeSchemeOf(source), 'copy-1', 'Copy');
-  assert.deepEqual(copy.specialists.oracle.fallbackModel, { provider: 'openai', model: 'gpt-5' });
-  assert.equal(copy.specialists.oracle.fallbackEffort, 'high');
-  // applyAction's createScheme copies the active scheme — the fallback slot rides along.
+  assert.deepEqual(copy.specialists.oracle.fallbacks, [{ provider: 'openai', model: 'gpt-5', effort: 'high' }]);
+  // applyAction's createScheme copies the active scheme — the chain rides along.
   const created = applyAction(source, { type: 'createScheme', name: 'Gamma' });
   const gamma = created.schemes.find((scheme) => scheme.name === 'Gamma');
-  assert.deepEqual(gamma.specialists.oracle.fallbackModel, { provider: 'openai', model: 'gpt-5' });
-  assert.equal(gamma.specialists.oracle.fallbackEffort, 'high');
+  assert.deepEqual(gamma.specialists.oracle.fallbacks, [{ provider: 'openai', model: 'gpt-5', effort: 'high' }]);
+  // A legacy stored slot also rides along (already migrated on read).
+  const legacy = normalizeConfig({
+    schemes: [{ id: 'legacy', name: 'Legacy', specialists: { oracle: { fallbackModel: { provider: 'openai', model: 'gpt-5' } } } }],
+    activeScheme: 'legacy',
+  });
+  const legacyCopy = createSchemeFrom(activeSchemeOf(legacy), 'copy-2', 'Copy2');
+  assert.deepEqual(legacyCopy.specialists.oracle.fallbacks, [{ provider: 'openai', model: 'gpt-5', effort: 'default' }]);
 });
 
-// ── ticket 17: fallback slot writes (selectFallbackModel / selectFallbackEffort) ──
+// ── ticket 05: fallback chain writes ─────────────────────────────────────────
 
-test('ticket 17: the fallback writes follow the same shape-only validation as the primary route', () => {
+test('ticket 05: the fallback writes follow the same shape-only validation as the primary route', () => {
   const config = applyAction(undefined, { type: 'selectModel', agent: 'explorer', model: { provider: 'openai', model: 'gpt-6' } });
-  // A valid ref is stored as a plain { provider, model } pair (catalog-independent).
-  const withModel = applyAction(config, { type: 'selectFallbackModel', agent: 'explorer', model: { provider: 'anthropic', model: 'claude' } });
-  assert.deepEqual(activeSchemeOf(withModel).specialists.explorer.fallbackModel, { provider: 'anthropic', model: 'claude' });
-  // inherit resets the fallback model.
-  const reset = applyAction(withModel, { type: 'selectFallbackModel', agent: 'explorer', model: 'inherit' });
-  assert.equal(activeSchemeOf(reset).specialists.explorer.fallbackModel, 'inherit');
+  // addFallback appends an unset placeholder entry.
+  const added = applyAction(config, { type: 'addFallback', agent: 'explorer' });
+  assert.deepEqual(activeSchemeOf(added).specialists.explorer.fallbacks, [{ provider: '', model: '', effort: 'default' }]);
+  // A valid ref is stored as a plain entry (catalog-independent).
+  const withModel = applyAction(added, { type: 'selectFallbackModel', agent: 'explorer', index: 0, model: { provider: 'anthropic', model: 'claude' } });
+  assert.deepEqual(activeSchemeOf(withModel).specialists.explorer.fallbacks[0], { provider: 'anthropic', model: 'claude', effort: 'default' });
+  // There is no 'inherit' entry state: removal goes through removeFallback.
+  assert.equal(applyAction(withModel, { type: 'selectFallbackModel', agent: 'explorer', index: 0, model: 'inherit' }), null);
   // Bad shapes are rejected, never stored.
-  assert.equal(applyAction(withModel, { type: 'selectFallbackModel', agent: 'explorer', model: { provider: 1, model: 'm' } }), null);
-  assert.equal(applyAction(withModel, { type: 'selectFallbackModel', agent: 'explorer', model: 'garbage' }), null);
-  assert.equal(applyAction(withModel, { type: 'selectFallbackModel', agent: 'chief', model: 'inherit' }), null);
+  assert.equal(applyAction(withModel, { type: 'selectFallbackModel', agent: 'explorer', index: 0, model: { provider: 1, model: 'm' } }), null);
+  assert.equal(applyAction(withModel, { type: 'selectFallbackModel', agent: 'explorer', index: 0, model: 'garbage' }), null);
+  assert.equal(applyAction(withModel, { type: 'selectFallbackModel', agent: 'chief', index: 0, model: { provider: 'p', model: 'm' } }), null);
   assert.equal(applyAction(withModel, { type: 'selectFallbackModel', agent: 'explorer' }), null);
-  // An effort string is required and stored verbatim.
-  const withEffort = applyAction(withModel, { type: 'selectFallbackEffort', agent: 'explorer', effort: 'high' });
-  assert.equal(activeSchemeOf(withEffort).specialists.explorer.fallbackEffort, 'high');
-  assert.equal(applyAction(withModel, { type: 'selectFallbackEffort', agent: 'explorer', effort: '' }), null);
-  assert.equal(applyAction(withModel, { type: 'selectFallbackEffort', agent: 'explorer', effort: 7 }), null);
+  assert.equal(applyAction(withModel, { type: 'selectFallbackModel', agent: 'explorer', index: 1, model: { provider: 'p', model: 'm' } }), null, 'out-of-bounds index');
+  assert.equal(applyAction(withModel, { type: 'selectFallbackModel', agent: 'explorer', index: -1, model: { provider: 'p', model: 'm' } }), null);
+  // An effort string is required and stored verbatim, per entry.
+  const withEffort = applyAction(withModel, { type: 'selectFallbackEffort', agent: 'explorer', index: 0, effort: 'high' });
+  assert.equal(activeSchemeOf(withEffort).specialists.explorer.fallbacks[0].effort, 'high');
+  assert.equal(applyAction(withModel, { type: 'selectFallbackEffort', agent: 'explorer', index: 0, effort: '' }), null);
+  assert.equal(applyAction(withModel, { type: 'selectFallbackEffort', agent: 'explorer', index: 0, effort: 7 }), null);
   assert.equal(applyAction(withModel, { type: 'selectFallbackEffort', agent: 'explorer' }), null);
+  // The list caps at MAX_FALLBACKS (3).
+  let capped = withModel;
+  while (activeSchemeOf(capped).specialists.explorer.fallbacks.length < 3) {
+    capped = applyAction(capped, { type: 'addFallback', agent: 'explorer' });
+  }
+  assert.equal(activeSchemeOf(capped).specialists.explorer.fallbacks.length, 3);
+  assert.equal(applyAction(capped, { type: 'addFallback', agent: 'explorer' }), null, 'the fourth entry is refused');
+  // removeFallback splices the entry at the index.
+  const removed = applyAction(capped, { type: 'removeFallback', agent: 'explorer', index: 1 });
+  const kept = activeSchemeOf(removed).specialists.explorer.fallbacks;
+  assert.equal(kept.length, 2);
+  assert.deepEqual(kept[0], { provider: 'anthropic', model: 'claude', effort: 'default' });
+  assert.equal(applyAction(removed, { type: 'removeFallback', agent: 'explorer', index: 5 }), null);
   // Writes never mutate the input.
   const snapshot = cloneJson(withModel);
-  applyAction(withModel, { type: 'selectFallbackEffort', agent: 'explorer', effort: 'max' });
+  applyAction(withModel, { type: 'selectFallbackEffort', agent: 'explorer', index: 0, effort: 'max' });
+  applyAction(withModel, { type: 'removeFallback', agent: 'explorer', index: 0 });
   assert.deepEqual(withModel, snapshot);
 });
 
-test('ticket 17: the two-stage lock gates every fallback write', () => {
-  // Group lock: while the primary model follows the main session, neither
-  // fallback write may slip through — not even onto a stored fallback pair.
+test('ticket 05: the two-stage lock gates every fallback write, per entry', () => {
+  // Group lock: while the primary model follows the main session, no fallback
+  // write may slip through — not even onto a migrated concrete entry.
   const stored = normalizeConfig({
     schemes: [{
       id: 'base',
@@ -176,37 +204,82 @@ test('ticket 17: the two-stage lock gates every fallback write', () => {
     }],
     activeScheme: 'base',
   });
-  assert.equal(applyAction(stored, { type: 'selectFallbackModel', agent: 'explorer', model: 'inherit' }), null);
-  assert.equal(applyAction(stored, { type: 'selectFallbackModel', agent: 'explorer', model: { provider: 'p', model: 'm' } }), null);
-  assert.equal(applyAction(stored, { type: 'selectFallbackEffort', agent: 'explorer', effort: 'max' }), null);
-  // Unlock with a concrete primary model: the stored fallback PAIR makes the
-  // effort half writable at once — only a fallback model still on 跟随主会话
-  // keeps the second lock closed (checked on a fresh seed below).
+  assert.equal(applyAction(stored, { type: 'addFallback', agent: 'explorer' }), null);
+  assert.equal(applyAction(stored, { type: 'removeFallback', agent: 'explorer', index: 0 }), null);
+  assert.equal(applyAction(stored, { type: 'selectFallbackModel', agent: 'explorer', index: 0, model: { provider: 'p', model: 'm' } }), null);
+  assert.equal(applyAction(stored, { type: 'selectFallbackEffort', agent: 'explorer', index: 0, effort: 'max' }), null);
+  // Unlock with a concrete primary model: the migrated concrete entry makes
+  // the effort half writable at once.
   const unlocked = applyAction(stored, { type: 'selectModel', agent: 'explorer', model: { provider: 'openai', model: 'gpt-6' } });
-  const early = applyAction(unlocked, { type: 'selectFallbackEffort', agent: 'explorer', effort: 'low' });
-  assert.equal(activeSchemeOf(early).specialists.explorer.fallbackEffort, 'low');
-  const withFallback = applyAction(early, { type: 'selectFallbackModel', agent: 'explorer', model: { provider: 'anthropic', model: 'claude' } });
-  const withEffort = applyAction(withFallback, { type: 'selectFallbackEffort', agent: 'explorer', effort: 'max' });
-  assert.equal(activeSchemeOf(withEffort).specialists.explorer.fallbackEffort, 'max');
-  // Second stage on a fresh seed: the group unlocked, but with the fallback
-  // model itself still on 跟随主会话 the effort half stays locked.
+  const early = applyAction(unlocked, { type: 'selectFallbackEffort', agent: 'explorer', index: 0, effort: 'low' });
+  assert.equal(activeSchemeOf(early).specialists.explorer.fallbacks[0].effort, 'low');
+  // Second stage on a fresh seed: the group unlocked, but with the entry's
+  // own model unset the effort half stays locked (per entry).
   const unlockedFresh = applyAction(undefined, { type: 'selectModel', agent: 'explorer', model: { provider: 'openai', model: 'gpt-6' } });
-  assert.equal(applyAction(unlockedFresh, { type: 'selectFallbackEffort', agent: 'explorer', effort: 'max' }), null);
-  assert.equal(applyAction(unlockedFresh, { type: 'selectFallbackModel', agent: 'explorer', model: { provider: 'p', model: 'm' } }).schemes[0].specialists.explorer.fallbackModel.provider, 'p');
+  const seeded = applyAction(unlockedFresh, { type: 'addFallback', agent: 'explorer' });
+  assert.equal(applyAction(seeded, { type: 'selectFallbackEffort', agent: 'explorer', index: 0, effort: 'max' }), null);
+  assert.equal(applyAction(seeded, { type: 'selectFallbackModel', agent: 'explorer', index: 0, model: { provider: 'p', model: 'm' } }).schemes[0].specialists.explorer.fallbacks[0].provider, 'p');
   // Unlocking works both ways: setting the primary back to inherit locks
-  // again but keeps the stored fallback slot intact (设置保留).
+  // again but keeps the stored chain intact (设置保留).
+  const withEffort = applyAction(early, { type: 'selectFallbackEffort', agent: 'explorer', index: 0, effort: 'max' });
   const back = applyAction(withEffort, { type: 'selectModel', agent: 'explorer', model: 'inherit' });
   const explorer = activeSchemeOf(back).specialists.explorer;
-  assert.deepEqual(explorer.fallbackModel, { provider: 'anthropic', model: 'claude' });
-  assert.equal(explorer.fallbackEffort, 'max');
-  assert.equal(applyAction(back, { type: 'selectFallbackEffort', agent: 'explorer', effort: 'high' }), null);
-  // planWrite routes both actions through the schemes subtree; on the fresh
-  // seed (fallback model still 跟随主会话) the effort write plans nothing.
-  const ops = planWrite(unlocked, { type: 'selectFallbackModel', agent: 'explorer', model: { provider: 'p', model: 'm' } });
+  assert.deepEqual(explorer.fallbacks, [{ provider: 'openai', model: 'gpt-5', effort: 'max' }]);
+  assert.equal(applyAction(back, { type: 'selectFallbackEffort', agent: 'explorer', index: 0, effort: 'high' }), null);
+  // planWrite routes every fallback action through the schemes subtree; on
+  // the fresh seed (entry model unset) the effort write plans nothing.
+  const ops = planWrite(seeded, { type: 'selectFallbackModel', agent: 'explorer', index: 0, model: { provider: 'p', model: 'm' } });
   assert.equal(ops.length, 1);
   assert.deepEqual(ops[0].path, ['schemes']);
-  assert.deepEqual(planWrite(unlocked, { type: 'selectFallbackEffort', agent: 'explorer', effort: 'high' }).map((op) => op.path), [['schemes']]);
-  assert.equal(planWrite(unlockedFresh, { type: 'selectFallbackEffort', agent: 'explorer', effort: 'high' }), null);
+  assert.equal(planWrite(seeded, { type: 'selectFallbackEffort', agent: 'explorer', index: 0, effort: 'high' }), null);
+  assert.deepEqual(planWrite(seeded, { type: 'addFallback', agent: 'explorer' }).map((op) => op.path), [['schemes']]);
+  assert.deepEqual(planWrite(seeded, { type: 'removeFallback', agent: 'explorer', index: 0 }).map((op) => op.path), [['schemes']]);
+});
+
+// ── ticket 03 (upstream-parity): per-specialist extra instructions (promptAppend) ──
+
+test('ticket 03: promptAppend stores the string verbatim and repairs non-strings to ""', () => {
+  // A string survives verbatim — stored without trimming (trimming happens
+  // at attach time); normalization must not "tidy" user prose.
+  assert.equal(normalizeAssignment({ promptAppend: '  keep the prose  ' }).promptAppend, '  keep the prose  ');
+  assert.equal(normalizeAssignment({ promptAppend: '多行\n说明' }).promptAppend, '多行\n说明');
+  // Non-strings repair to the default empty string.
+  assert.equal(normalizeAssignment({}).promptAppend, '');
+  assert.equal(normalizeAssignment({ promptAppend: 42 }).promptAppend, '');
+  assert.equal(normalizeAssignment({ promptAppend: null }).promptAppend, '');
+  // The input is never mutated.
+  const raw = { promptAppend: 'x' };
+  const snapshot = cloneJson(raw);
+  normalizeAssignment(raw);
+  assert.deepEqual(raw, snapshot);
+});
+
+test('ticket 03: setPromptAppend writes through withSpecialistField and rejects garbage', () => {
+  const config = applyAction(undefined, { type: 'setPromptAppend', agent: 'oracle', value: 'Read the ADRs first.' });
+  assert.equal(activeSchemeOf(config).specialists.oracle.promptAppend, 'Read the ADRs first.');
+  // Other specialists stay on the default.
+  assert.equal(activeSchemeOf(config).specialists.explorer.promptAppend, '');
+  // Rejection cases: unknown agent, missing/invalid value.
+  assert.equal(applyAction(config, { type: 'setPromptAppend', agent: 'chief', value: 'x' }), null);
+  assert.equal(applyAction(config, { type: 'setPromptAppend', agent: 'oracle', value: 42 }), null);
+  assert.equal(applyAction(config, { type: 'setPromptAppend', agent: 'oracle' }), null);
+  assert.equal(applyAction(config, { type: 'setPromptAppend' }), null);
+  // Writes never mutate the input.
+  const snapshot = cloneJson(config);
+  applyAction(config, { type: 'setPromptAppend', agent: 'oracle', value: 'more' });
+  assert.deepEqual(config, snapshot);
+  // scheme copy and createScheme carry the prose through.
+  const created = applyAction(config, { type: 'createScheme', name: 'Gamma' });
+  const gamma = created.schemes.find((scheme) => scheme.name === 'Gamma');
+  assert.equal(gamma.specialists.oracle.promptAppend, 'Read the ADRs first.');
+});
+
+test('ticket 03: planWrite routes setPromptAppend through the schemes subtree only', () => {
+  const ops = planWrite(undefined, { type: 'setPromptAppend', agent: 'explorer', value: 'one line' });
+  assert.deepEqual(ops.map((op) => op.path), [['schemes']]);
+  // Rejections plan nothing.
+  assert.equal(planWrite(undefined, { type: 'setPromptAppend', agent: 'chief', value: 'x' }), null);
+  assert.equal(planWrite(undefined, { type: 'setPromptAppend', agent: 'explorer', value: 3 }), null);
 });
 
 test('normalizeConfig repairs garbage into the canonical default', () => {

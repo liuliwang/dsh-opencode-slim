@@ -1,5 +1,7 @@
 # 重新引入委派备选模型链与运行期一次性重派
 
+> Partially superseded by ADR 0008 (fallback list, 2026-12)：单槽决策已由有序备选列表取代，本文件保留为决策历史；运行期重派安全语义（全新子代理 + 先检查现状提示 + abort 不复活）仍由本文件确立并继续有效。
+
 上游 slim fork 曾有意删除原版 oh-my-opencode 的模型候选链（见 `research/reference-repo.md`），本插件 spec 也一度把 fallback 列入 Out of Scope；2026-12 应用户要求重新引入，但收窄为**单槽位**：每个智能体一个备选模型，委派启动前按「指派模型 → 备选模型 → 跟随主会话」预检回退（spec D 第 2 步）。运行期才失败（预检没拦住）时不能给存活的子代理换模型续跑——宿主 `SubagentSendMessageOptions` 只有 `signal`，不支持模型覆盖——因此由插件监听 error 终局，自动用备选模型重派一个全新子代理，每个委派至多一次，备选未配置或重派再失败即放弃（spec D 运行期条款）。
 
 ## Considered Options

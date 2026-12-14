@@ -258,6 +258,58 @@ test('restrictReadOnlyChild: restricts the child scope with the computed allow l
   ]));
 });
 
+test('restrictReadOnlyChild: the 0.3.x getAll enumeration drives the same allow mask', () => {
+  const calls = { restrict: [] };
+  const agent = {
+    id: 'slim-030',
+    session: { header: { parentSession: 'parent-1', origin: 'subagent' } },
+    ctx: {
+      tools: {
+        // 0.3.x shape: definitions() is gone (tool-registry-roots);
+        // getAll() returns the selected root's registrations.
+        getAll(scope) {
+          return MIXED_REGISTRY.map((name) => ({ name, description: '', schema: {} }));
+        },
+        restrict(filter) {
+          calls.restrict.push(filter);
+          return () => {};
+        },
+      },
+    },
+  };
+  restrictReadOnlyChild(agent, ['github']);
+  assert.equal(calls.restrict.length, 1, 'the mask applies on the 0.3.x tools surface');
+  assert.deepEqual(sorted(calls.restrict[0].allow), sorted([
+    'read',
+    'read_image',
+    'modlens_read_image',
+    'mcp__github__get_file_contents',
+  ]));
+});
+
+test('restrictReadOnlyChild: a throwing getAll (no selected root) hides everything without crashing', () => {
+  const calls = { restrict: [] };
+  const agent = {
+    id: 'slim-030-empty',
+    session: { header: { parentSession: 'parent-1', origin: 'subagent' } },
+    ctx: {
+      tools: {
+        // 0.3.x `getAll()` THROWS while the scope has no selected root;
+        // an unreadable registry means an empty surface, not an error.
+        getAll() {
+          throw new Error('TOOL_REGISTRY_UNAVAILABLE: no selected root');
+        },
+        restrict(filter) {
+          calls.restrict.push(filter);
+          return () => {};
+        },
+      },
+    },
+  };
+  restrictReadOnlyChild(agent, 'all');
+  assert.deepEqual(calls.restrict, [{ allow: [] }], 'an unreadable registry is an empty allow mask, not a crash');
+});
+
 test('restrictReadOnlyChild: undefined externalTools (older callers) degrades to "all"', () => {
   const { agent, calls } = makeMaskedAgent({ names: ['read', 'mcp__web-archive__search_pages'] });
   restrictReadOnlyChild(agent, undefined);
@@ -269,6 +321,9 @@ test('restrictReadOnlyChild: silent no-op without a tools service (minimal fake 
   assert.doesNotThrow(() => restrictReadOnlyChild({ id: 'a', ctx: { tools: {} } }, 'all'));
   assert.doesNotThrow(() =>
     restrictReadOnlyChild({ id: 'a', ctx: { tools: { definitions: () => [] } } }, 'all'),
+  );
+  assert.doesNotThrow(() =>
+    restrictReadOnlyChild({ id: 'a', ctx: { tools: { getAll: () => [] } } }, 'all'),
   );
   assert.doesNotThrow(() => restrictReadOnlyChild(undefined, 'all'));
 });

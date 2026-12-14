@@ -54,10 +54,87 @@ const _visionResult$schema = () =>
       .describe('Providers whose listing failed, with the reason; the call itself still succeeds.'),
   }));
 
+let _doctorResult$schema$value;
+/** One read-only self-check view: host faces plus per-specialist route preflights. */
+const _doctorResult$schema = () =>
+  (_doctorResult$schema$value ??= z.object({
+    spawnProvider: z.boolean().describe('The host subagents service exposes the spawn provider (delegation can start children at all).'),
+    llmService: z.boolean().describe('The llm service is reachable (route preflights can run).'),
+    mcpFailures: z.number().describe('Count of MCP services in a terminal or blocked state (from the snapshot face).'),
+    generatedAt: z.string().describe('ISO timestamp of when this view was computed.'),
+    specialists: z
+      .array(
+        z.object({
+          code: z.string(),
+          enabled: z.boolean(),
+          primary: z
+            .object({ ok: z.boolean(), reason: z.string().optional() })
+            .nullable()
+            .describe('null = the primary model is 跟随主会话: nothing to preflight; the delegation preflights against the parent route at spawn time.'),
+          fallbacks: z
+            .array(z.object({ ok: z.boolean(), reason: z.string().optional() }))
+            .describe('One verdict per configured fallback entry, in list order; an empty (unconfigured) entry reports ok without a reason.'),
+        }),
+      )
+      .describe('One entry per specialist in the fixed directory order, enabled or not.'),
+  }));
+
 const $remote = createTypertRemoteInfo(
   {
     package: 'dsh-opencode-slim',
     methods: {
+      'opencodeSlim/doctor': {
+        service: 'opencodeSlim',
+        description:
+          'One read-only self-check view: whether the host faces delegation needs exist, and a route preflight verdict for every assigned primary model and fallback entry. Nothing here writes configuration; directory probing stays on the client side.',
+        invocation: { kind: 'direct' },
+        parameters: [],
+        result: {
+          mode: 'strict',
+          typeSymbol: 'dsh-opencode-slim#opencodeSlim/doctor:result',
+          create: _doctorResult$schema,
+          description: 'faces booleans plus per-specialist preflight verdicts; never throws for a broken piece.',
+          jsonSchema: {
+            type: 'object',
+            properties: {
+              spawnProvider: { type: 'boolean' },
+              llmService: { type: 'boolean' },
+              mcpFailures: { type: 'number' },
+              generatedAt: { type: 'string' },
+              specialists: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    code: { type: 'string' },
+                    enabled: { type: 'boolean' },
+                    primary: {
+                      type: ['object', 'null'],
+                      properties: { ok: { type: 'boolean' }, reason: { type: 'string' } },
+                      required: ['ok'],
+                      additionalProperties: true,
+                    },
+                    fallbacks: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        properties: { ok: { type: 'boolean' }, reason: { type: 'string' } },
+                        required: ['ok'],
+                        additionalProperties: true,
+                      },
+                    },
+                  },
+                  required: ['code', 'enabled', 'primary', 'fallbacks'],
+                  additionalProperties: true,
+                },
+              },
+            },
+            required: ['spawnProvider', 'llmService', 'mcpFailures', 'generatedAt', 'specialists'],
+            additionalProperties: true,
+          },
+        },
+        sourceLocation: { file: 'index.js', line: 262, column: 3 },
+      },
       'opencodeSlim/snapshot': {
         service: 'opencodeSlim',
         description:
@@ -229,6 +306,14 @@ export const TYPERT = {
         members: [
           {
             kind: 'method',
+            name: 'doctor',
+            signature: '@Remote async doctor(): Promise<OpencodeSlimDoctorView>',
+            summary: 'Run the read-only self-check: faces booleans plus per-specialist route preflights.',
+            jsDoc:
+              '/**\n * One read-only diagnostic view for the settings page. Faces: the spawn\n * provider, the llm service, and the MCP failure count. Routes: every\n * assigned primary model and fallback entry goes through the same\n * llm.resolveCallConfig preflight the delegation walk uses, but without a\n * parent session. A primary on 跟随主会话 reports `primary: null` and an\n * unconfigured fallback entry reports `ok: true` — both preflight at\n * spawn time against the live parent route instead. Every piece degrades\n * in place; the call never throws for a broken component.\n */',
+          },
+          {
+            kind: 'method',
             name: 'snapshot',
             signature: '@Remote async snapshot(): Promise<OpencodeSlimServiceSnapshot>',
             summary: 'Return the current connected/failures view of the MCP services.',
@@ -259,5 +344,4 @@ export const TYPERT = {
     objects: [],
   },
 };
-
 

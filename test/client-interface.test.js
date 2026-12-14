@@ -287,7 +287,7 @@ test('zh copy matches the spec H 2026-12-12 wording verbatim', () => {
   assert.equal(zhDict.schemeLabel, '智能体团队名称');
   assert.equal(zhDict.schemeDescription, '保存好的模型分配，可备多套随时切换。');
   assert.equal(zhDict.masterLabel, '启用智能体团队');
-  assert.equal(zhDict.masterDescription, '关掉后全部停用，设置保留。');
+  assert.equal(zhDict.masterDescription, '关掉后全部停用，设置保留。至少启用一名专家才会生效。');
   assert.equal(zhDict.specialistsFirstLabel, '智能体团队优先');
   assert.equal(zhDict.specialistsFirstDescription, '默认只走智能体团队，隐藏通用「子智能体」工具。');
   assert.equal(zhDict.specialistsFirstHelpLabel, '智能体团队优先说明');
@@ -465,17 +465,18 @@ test('zh page renders every row of ticket 02 in order with live switches', async
   assert.equal(getByRole(view.container, 'button', { name: '新建' }).disabled, false, '新建 stays enabled');
   assert.equal(getByRole(view.container, 'button', { name: '重命名' }).disabled, true, 'the factory scheme cannot be renamed');
   assert.equal(getByRole(view.container, 'button', { name: '删除' }).disabled, true, 'the factory scheme cannot be deleted');
-  // Button inventory (ticket 04 + 05 + 17 + 21): the page card contributes the
+  // Button inventory (ticket 04 + 21 + 03): the page card contributes the
   // scheme dropdown trigger + 新建/重命名/删除; every agent card contributes a
-  // model, an effort, an external-tools, a fallback model, and a fallback
-  // effort trigger in grid order (the read-write rows' tools trigger is
-  // disabled but still a button). Switches carry role="switch" and are
-  // excluded by the filter.
+  // model, an effort, an external-tools trigger, the fallback chain panel's
+  // add button, and the extra-instructions save button (the read-write rows'
+  // tools trigger is disabled but still a button; ticket 05 replaced the two
+  // fallback slots with one panel whose entries are created on demand).
+  // Switches carry role="switch" and are excluded by the filter.
   const schemeButtons = getAllByRole(view.container, 'button').filter((el) => el.getAttribute('role') !== 'switch');
   assert.deepEqual(
     schemeButtons.map((el) => el.getAttribute('aria-label') ?? el.textContent).map((s) => s.slice(0, 4)),
-    ['智能体团', '新建', '重命名', '删除', '智能体团', '子智能体', // the second 智能体团 is the ticket 22 help trigger; 子智能体 is the strategy dropdown
-      ...['侦察', '顾问', '设计', '修复', '观察'].flatMap(() => ['模型', '推理强度', '外部工具', '备选模型', '备选强度'])],
+    ['智能体团', '新建', '重命名', '删除', '智能体团', '子智能体', '运行自检', // the second 智能体团 is the ticket 22 help trigger; 子智能体 is the strategy dropdown; 运行自检 is the ticket 04 doctor row
+      ...['侦察', '顾问', '设计', '修复', '观察'].flatMap(() => ['模型', '推理强度', '外部工具', '添加备选', '保存说明'])],
   );
 
   // Switches: master first, then 专家委派优先, then the five specialists in the
@@ -511,15 +512,18 @@ test('zh page renders every row of ticket 02 in order with live switches', async
   // The display-only cells keep their captions and current values.
   assert.ok(text.includes('模型'), 'model column caption');
   assert.ok(text.includes('推理强度'), 'effort column caption');
-  assert.ok(text.includes('备选模型'), 'fallback model column caption');
-  assert.ok(text.includes('备选强度'), 'fallback effort column caption');
+  assert.ok(text.includes(zhDict.fallbackChainColumn), 'fallback chain panel caption (ticket 05)');
+  assert.ok(!text.includes('备选强度'), 'the old fallback effort column caption is gone');
   assert.ok(text.includes('外部工具'), 'tools column caption');
-  // 5 agent cells; the footnote is gone, nothing else says 跟随主会话.
-  assert.ok((text.match(/跟随主会话/g) ?? []).length === 5, 'every agent shows the inherited model');
+  // Ticket 05: 5 agent model cells + 5 chain-lock notes (one per chain panel)
+  // say 跟随主会话; the footnote is gone.
+  assert.ok((text.match(/跟随主会话/g) ?? []).length === 10, 'every agent shows the inherited model');
   // 5 agent cells + 1 master-description mention (关掉后全部停用…).
   assert.ok((text.match(/全部/g) ?? []).length === 6, 'every agent shows the all-tools default');
 
-  assert.equal(view.container.querySelectorAll('[role="status"]').length, 0, 'no reload notice on a fresh page');
+  // The idle doctor live region (ticket 04) exists but renders nothing; the
+  // reload notice would be the second status region.
+  assert.equal(view.container.querySelectorAll('[role="status"]').length, 1, 'only the idle doctor live region on a fresh page');
   await view.unmount();
 });
 
@@ -527,14 +531,15 @@ test('ticket 21: one page card carries the scheme/master/preference rows, then t
   const { view } = await mountSection(pageOf(T.defaultConfig(), zhDict, connectedServices()), zhDict);
   const root = view.container;
 
-  // The page card holds all four settings rows; the scheme row keeps its
+  // The page card holds all five settings rows; the scheme row keeps its
   // dropdown and the 新建/重命名/删除 buttons, rows 2-3 keep the master and
   // preference switches, row 4 keeps the delegation-strategy dropdown (ADR
-  // 0005). Row separators are CSS (-prow + -prow).
+  // 0005), row 5 keeps the doctor button (ticket 04). Row separators are CSS
+  // (-prow + -prow).
   const pageCard = root.querySelector('[class*="-pagecard"]');
   assert.ok(pageCard, 'the page card exists');
   const prows = [...pageCard.querySelectorAll('[class*="-prow"]')];
-  assert.equal(prows.length, 4, 'four rows: scheme, master, specialists-first, delegation strategy');
+  assert.equal(prows.length, 5, 'five rows: scheme, master, specialists-first, delegation strategy, doctor');
   assert.ok(prows[0].querySelector('[class*="-trigger"]'), 'the scheme dropdown sits in row 1');
   for (const name of ['新建', '重命名', '删除']) {
     assert.ok(prows[0].contains(getByRole(prows[0], 'button', { name })), `${name} sits in row 1`);
@@ -546,6 +551,15 @@ test('ticket 21: one page card carries the scheme/master/preference rows, then t
     prows[3].contains(getByRole(prows[3], 'button', { name: zhDict.strategyLabel })),
     'row 4: the strategy dropdown trigger',
   );
+  assert.equal(prows[4].querySelectorAll('[role="switch"]').length, 0, 'row 5 has no switch');
+  assert.ok(
+    prows[4].contains(getByRole(prows[4], 'button', { name: zhDict.doctorRun })),
+    'row 5: the doctor run button',
+  );
+  const doctorResult = pageCard.querySelector('[class*="-doctor"]');
+  assert.ok(doctorResult, 'the doctor result container exists');
+  assert.ok(doctorResult.className.includes('is-empty'), 'an idle doctor result renders empty');
+  assert.equal(doctorResult.children.length, 0, 'no verdict lines before the first run');
 
   // The specialist heading introduces the per-agent cards; the page card and
   // the agent cards stay separate (-pagecard is not matched by -card).
@@ -557,7 +571,7 @@ test('ticket 21: one page card carries the scheme/master/preference rows, then t
   await view.unmount();
 });
 
-test('ticket 21: every specialist card is a name row over a 3-cell grid and a 2-cell sub row', async () => {
+test('ticket 21: every specialist card is a name row over a 3-cell grid and a fallback-chain panel', async () => {
   const { view } = await mountSection(pageOf(T.defaultConfig(), zhDict, connectedServices()), zhDict);
   const root = view.container;
   const cards = [...root.querySelectorAll('[class*="-card"]')];
@@ -585,15 +599,15 @@ test('ticket 21: every specialist card is a name row over a 3-cell grid and a 2-
       cells.map((cell) => cell.querySelector('[class*="-cellcaption"]').textContent),
       ['模型', '推理强度', '外部工具'],
     );
-    // Sub row: 备选模型 / 备选强度, two cells.
-    const sub = card.querySelector('[class*="-asub"]');
-    assert.ok(sub, `${agent}: sub row`);
-    const subCells = [...sub.children];
-    assert.equal(subCells.length, 2, `${agent}: two sub cells`);
-    assert.deepEqual(
-      subCells.map((cell) => cell.querySelector('[class*="-cellcaption"]').textContent),
-      ['备选模型', '备选强度'],
-    );
+    // Fallback chain panel (ticket 05): one 备选模型链 panel below the grid.
+    // On the fresh default (primary on 跟随主会话) it shows no entries, a
+    // disabled add button, and the group-lock note.
+    const panel = card.querySelector('[class*="-fbpanel"]');
+    assert.ok(panel, `${agent}: fallback chain panel`);
+    assert.equal(panel.querySelector('[class*="-cellcaption"]').textContent, zhDict.fallbackChainColumn);
+    assert.equal(panel.querySelectorAll('button').length, 1, `${agent}: only the add button on a fresh chain`);
+    assert.equal(panel.querySelector('[class*="-fbadd"]').disabled, true, `${agent}: add disabled while the primary follows`);
+    assert.ok(panel.textContent.includes(zhDict.fallbackGroupLockNote), `${agent}: group-lock note`);
   });
   await view.unmount();
 });
@@ -690,8 +704,10 @@ test('master off: every other control greys out but every setting stays visible'
   assert.equal(strategyTrigger.disabled, true, 'the strategy dropdown greys out while the master is off');
   // Greyed rows keep their content (设置保留): cells still show their values.
   const text = view.container.textContent;
-  // 5 cells + the master description (关掉后全部停用); the footnote is gone.
-  assert.ok((text.match(/跟随主会话/g) ?? []).length === 5);
+  // Ticket 05: 5 model triggers + 5 chain-lock notes under the chain panels
+  // (the panels replace the old 备选模型/备选强度 sub row), plus the master
+  // description (关掉后全部停用); the footnote is gone.
+  assert.ok((text.match(/跟随主会话/g) ?? []).length === 10);
   assert.ok((text.match(/全部/g) ?? []).length === 6);
   for (const el of switches.slice(1)) {
     assert.ok(el.closest('[class*="-muted"]') !== null, 'the row is visually muted');
@@ -746,13 +762,150 @@ test('delegation strategy dropdown forwards setDelegationStrategy and skips re-p
   await view.unmount();
 });
 
+// ── ticket 04 (upstream-parity): the one-shot self-check row ────────────────
+
+/** A page with the doctor store snapshot layered on (recompute folds it in). */
+function doctorPage(doctor) {
+  return { ...pageOf(T.defaultConfig(), zhDict, connectedServices()), doctor };
+}
+
+test('ticket 04: the doctor button is runnable while idle and records runDoctor', async () => {
+  const calls = [];
+  const { view } = await mountSection(doctorPage({ phase: 'idle' }), zhDict, {
+    runDoctor: () => calls.push(['runDoctor']),
+  });
+  const button = getByRole(view.container, 'button', { name: zhDict.doctorRun });
+  assert.equal(button.disabled, false, 'idle → runnable');
+  await click(button);
+  assert.deepEqual(calls, [['runDoctor']]);
+  await view.unmount();
+});
+
+test('ticket 04: a running doctor disables the button and announces the phase', async () => {
+  const { view } = await mountSection(doctorPage({ phase: 'running' }), zhDict, { runDoctor: () => {} });
+  const button = getByRole(view.container, 'button', { name: zhDict.doctorRunning });
+  assert.equal(button.disabled, true, 'one-shot: a running self-check cannot be re-armed');
+  const result = view.container.querySelector('[class*="-doctor"]');
+  assert.equal(result.children.length, 0, 'a running result block prints nothing yet');
+  await view.unmount();
+});
+
+test('ticket 04: a finished doctor joins the host verdicts with the stored chains', async () => {
+  const config = T.normalizeConfig({
+    schemes: [{
+      id: 'default',
+      specialists: {
+        explorer: { model: 'inherit', fallbacks: [{ provider: '', model: '' }] },
+        oracle: { model: { provider: 'openai', model: 'gpt-5' } },
+        designer: {
+          model: { provider: 'gone', model: 'gpt-x' },
+          fallbacks: [{ provider: 'gone', model: 'm1' }, { provider: 'openai', model: 'gpt-5' }],
+        },
+      },
+    }],
+  });
+  const page = {
+    ...pageOf(config, zhDict, connectedServices()),
+    doctor: {
+      phase: 'done',
+      result: {
+        spawnProvider: true,
+        llmService: true,
+        mcpFailures: 2,
+        generatedAt: '2026-12-14T00:00:00.000Z',
+        specialists: [
+          { code: 'explorer', enabled: true, primary: null, fallbacks: [{ ok: true }] },
+          { code: 'oracle', enabled: true, primary: { ok: true }, fallbacks: [] },
+          { code: 'designer', enabled: true, primary: { ok: false, reason: 'NO_ADAPTER: no adapter' }, fallbacks: [{ ok: false, reason: 'NO_ADAPTER' }, { ok: true }] },
+          { code: 'fixer', enabled: true, primary: null, fallbacks: [] },
+          { code: 'observer', enabled: false, primary: null, fallbacks: [] },
+        ],
+      },
+    },
+  };
+  const { view } = await mountSection(page, zhDict, { runDoctor: () => {} });
+  const text = view.container.textContent;
+  // Faces, with the two broken services counted.
+  assert.ok(text.includes(zhDict.doctorFaceSpawn), 'the subagent channel line prints');
+  assert.ok(text.includes(zhDict.doctorFaceLlm), 'the model service line prints');
+  assert.ok(text.includes('外部服务异常2 个'), 'the external-failure count prints');
+  // Specialist lines: verdicts joined with the stored chains, so an
+  // unconfigured slot reads as 跟随主会话 rather than a bare ok.
+  assert.ok(text.includes('主指派：跟随主会话（委派时预检）'), 'an inherit primary reports follow');
+  assert.ok(text.includes('主指派：可用'), 'a usable primary reports ok');
+  assert.ok(text.includes('主指派：不可用（NO_ADAPTER: no adapter）'), 'a failed primary carries its reason');
+  assert.ok(text.includes('备选 1：不可用（NO_ADAPTER）'), 'a failed fallback entry carries its reason');
+  assert.ok(text.includes('备选 2：可用'), 'a usable fallback entry reports ok');
+  assert.ok(text.includes('已停用'), 'a disabled expert skips the verdicts');
+  // Both repair hints land (the fallback one wins: it is checked last).
+  assert.ok(text.includes(zhDict.doctorHintModel), 'a failed primary points at the model dropdown');
+  assert.ok(text.includes(zhDict.doctorHintChain), 'a failed fallback points at the chain panel');
+  // Dots: faces ok/ok/bad + explorer muted, oracle ok, designer bad, fixer
+  // muted, observer muted.
+  assert.equal(view.container.querySelectorAll('[class*="-dot is-bad"]').length, 2);
+  assert.equal(view.container.querySelectorAll('[class*="-dot is-muted"]').length, 3);
+  assert.equal(view.container.querySelectorAll('[class*="-dot"]').length, 8);
+  await view.unmount();
+});
+
+test('ticket 04: a face-unavailable error renders the honest copy and a retryable button', async () => {
+  const { view } = await mountSection(doctorPage({ phase: 'error', reason: 'face' }), zhDict, { runDoctor: () => {} });
+  assert.ok(view.container.textContent.includes(zhDict.doctorFaceError));
+  const button = getByRole(view.container, 'button', { name: zhDict.doctorRerun });
+  assert.equal(button.disabled, false, 'an error state can be retried');
+  await view.unmount();
+});
+
+test('ticket 04: an rpc error carries the failure message', async () => {
+  const { view } = await mountSection(
+    doctorPage({ phase: 'error', reason: 'rpc', message: 'timed out' }),
+    zhDict,
+    { runDoctor: () => {} },
+  );
+  assert.ok(view.container.textContent.includes('自检没有完成：timed out'));
+  await view.unmount();
+});
+
+test('ticket 04: the doctor row localizes (en)', async () => {
+  const page = {
+    ...pageOf(T.defaultConfig(), enDict),
+    doctor: {
+      phase: 'done',
+      result: {
+        spawnProvider: true,
+        llmService: false,
+        mcpFailures: 0,
+        generatedAt: '2026-12-14T00:00:00.000Z',
+        specialists: [
+          { code: 'explorer', enabled: true, primary: null, fallbacks: [] },
+          { code: 'oracle', enabled: true, primary: null, fallbacks: [] },
+          { code: 'designer', enabled: true, primary: null, fallbacks: [] },
+          { code: 'fixer', enabled: true, primary: null, fallbacks: [] },
+          { code: 'observer', enabled: false, primary: null, fallbacks: [] },
+        ],
+      },
+    },
+  };
+  const { view } = await mountSection(page, enDict, { runDoctor: () => {} });
+  const text = view.container.textContent;
+  assert.ok(text.includes(enDict.doctorLabel), 'the row label localizes');
+  assert.ok(text.includes(enDict.doctorHintLlm), 'the broken llm face carries its hint');
+  assert.ok(text.includes('Primary: follows the main session (preflighted at delegation time)'), 'the follow note localizes');
+  assert.ok(text.includes('Off'), 'a disabled expert localizes');
+  await view.unmount();
+});
+
 test('reload notice renders as a polite status region when set', async () => {
   const page = { ...pageOf(T.defaultConfig(), zhDict), reloadNotice: true };
   const { view } = await mountSection(page, zhDict);
   const notice = view.container.querySelectorAll('[role="status"]');
-  assert.equal(notice.length, 1);
+  // Two live regions: the reload notice and the (idle, empty) doctor result
+  // container (ticket 04). The notice is the one carrying the reload text.
+  assert.equal(notice.length, 2);
   assert.equal(notice[0].getAttribute('aria-live'), 'polite');
   assert.equal(notice[0].textContent, '设置已更新，已为你重新载入');
+  assert.equal(notice[1].getAttribute('aria-live'), 'polite');
+  assert.equal(notice[1].children.length, 0, 'the doctor container stays empty');
   await view.unmount();
 });
 
@@ -853,7 +1006,7 @@ test('apply injects the composer row into the model menu slot (order 20)', async
   assert.match(row.container.textContent, new RegExp(zhDict.composerRowLabel));
   assert.match(row.container.textContent, /已启用 5\/5 名专家/);
   assert.equal(rowSwitch.getAttribute('aria-checked'), 'true');
-  click(rowSwitch);
+  await click(rowSwitch);
   assert.deepEqual(toggles, [false]);
   await row.unmount();
   disposer();
@@ -1045,6 +1198,52 @@ test('0.3.0 host: the remote.models probe throws, apply survives, and the runtim
     assert.equal(face().hooks.page.getSnapshot().catalogStatus, 'ready', 'the fork-fed models face loads the catalog');
   } finally {
     disposer();
+  }
+});
+
+test('issue 23: an armed fork that never delivers is diagnosed by the face watchdog, and a late delivery heals', async () => {
+  const form = makeFakeForm({ status: 'ready', value: T.normalizeConfig() });
+  const { ctx, face } = makeFakeCtx(form, zhT);
+
+  // The watchdog's exact case: ctx.remote exists (so the runtime fork is
+  // armed) but the inject callback never fires — the host never delivers a
+  // models face, and the old client sat on 「正在加载模型目录…」 forever.
+  const modelsFace = {
+    catalog: async () => ({ ok: true, value: { groups: [{ id: 'p1', name: 'P1', models: [{ id: 'm1', name: 'M1' }] }] } }),
+  };
+  const remoteFace = { session: {} };
+  Object.defineProperty(remoteFace, 'models', {
+    get() { throw new Error('cannot get property "remote.models" without inject'); },
+  });
+  ctx.remote = remoteFace;
+  const forks = [];
+  ctx.inject = (deps, cb) => { forks.push({ deps, cb }); return { dispose: () => {} }; };
+
+  mock.timers.enable({ apis: ['setTimeout'] });
+  clientHalf.exposePageGlobals({ setTimeout, clearTimeout });
+  try {
+    const disposer = mod.apply(ctx);
+    try {
+      await tick();
+      assert.equal(face().hooks.page.getSnapshot().catalogStatus, 'idle', 'no pull before the face arrives');
+
+      mock.timers.tick(10000);
+      const diagnosed = face().hooks.page.getSnapshot();
+      assert.equal(diagnosed.catalogStatus, 'error', 'the never-delivered fork is diagnosed');
+      assert.equal(diagnosed.catalogErrorReason, 'face');
+
+      // The fork belatedly resolves: the delivery heals the page without a
+      // manual reload.
+      forks[0].cb({ remote: { models: modelsFace } });
+      await tick();
+      await tick();
+      await tick();
+      assert.equal(face().hooks.page.getSnapshot().catalogStatus, 'ready', 'a late face delivery heals the page');
+    } finally {
+      disposer();
+    }
+  } finally {
+    mock.timers.reset();
   }
 });
 

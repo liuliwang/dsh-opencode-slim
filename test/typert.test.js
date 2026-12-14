@@ -37,19 +37,24 @@ test('registry claims the endpoints and marks watch as a cancellable stream', ()
   const snapshot = local.get('opencodeSlim/snapshot');
   const watch = local.get('opencodeSlim/watch');
   const vision = local.get('opencodeSlim/vision');
+  const doctor = local.get('opencodeSlim/doctor');
   assert.ok(snapshot, 'snapshot endpoint missing from the registry');
   assert.ok(watch, 'watch endpoint missing from the registry');
   assert.ok(vision, 'vision endpoint missing from the registry');
+  assert.ok(doctor, 'doctor endpoint missing from the registry');
   assert.equal(snapshot.id, 'dsh-opencode-slim#opencodeSlim/snapshot');
   assert.equal(watch.mode, 'stream');
   assert.equal(watch.cancellation.parameter, 'signal');
   assert.equal(snapshot.service, 'opencodeSlim');
   assert.equal(watch.service, 'opencodeSlim');
   assert.equal(vision.service, 'opencodeSlim');
+  assert.equal(doctor.service, 'opencodeSlim');
+  assert.equal(doctor.mode, undefined, 'doctor is a plain call, not a stream');
+  assert.equal(doctor.parameters.length, 0, 'doctor takes no parameters');
   assert.equal(local.hasSeen('opencodeSlim/snapshot'), true);
   assert.deepEqual(
     local.list().map((descriptor) => `${descriptor.namespace}/${descriptor.method}`).sort(),
-    ['opencodeSlim/snapshot', 'opencodeSlim/vision', 'opencodeSlim/watch'],
+    ['opencodeSlim/doctor', 'opencodeSlim/snapshot', 'opencodeSlim/vision', 'opencodeSlim/watch'],
   );
 });
 
@@ -165,6 +170,53 @@ test('ticket 13-A: a manager-connected server with no registry detail arrives as
   }, 'connected-without-detail counts as connected; non-terminal states stay absent');
 });
 
+test('dual-host enumeration: tools.getAll (0.3.x) drives the snapshot; a throwing getAll degrades to 13-A', async () => {
+  const { OpencodeSlimToolsService } = await import('../index.js');
+
+  const ctx = new Context();
+  const managerViews = [{ name: 'sequential-thinking', status: { state: 'connected' } }];
+
+  // 0.3.x shape (upgrade guide v0.2.3-alpha.2 "tool-registry-roots"):
+  // `definitions()` is gone; `getAll()` returns the selected root's
+  // registrations. The snapshot must read it identically.
+  const getAllService = new OpencodeSlimToolsService(
+    ctx,
+    'opencodeSlim',
+    { list: () => managerViews },
+    { getAll: () => [{ name: 'mcp__sequential-thinking__sequentialthinking' }] },
+  );
+
+  const registryCtx = new Context();
+  new TypertRegistry(registryCtx).register(TYPERT);
+  const snapshotDescriptor = registryCtx.typert.local.get('opencodeSlim/snapshot');
+
+  const withAll = await snapshotDescriptor.invoke({ opencodeSlim: getAllService }, {}, undefined);
+  assert.deepEqual(withAll, {
+    connected: [
+      { id: 'sequential-thinking', tools: [{ name: 'mcp__sequential-thinking__sequentialthinking', readOnly: null }] },
+    ],
+    failures: [],
+  }, 'the 0.3.x getAll enumeration feeds the snapshot like definitions() did');
+
+  // 0.3.x `getAll()` THROWS while the scope has no selected root
+  // (TOOL_REGISTRY_UNAVAILABLE). That means "no tools visible right now",
+  // not a broken server: the connected manager still arrives as tools: []
+  // instead of taking the whole snapshot down (the 0.3.0 connection-anomaly
+  // regression).
+  const throwingCtx = new Context(); // one service per context (cordis provide guard)
+  const throwingService = new OpencodeSlimToolsService(
+    throwingCtx,
+    'opencodeSlim',
+    { list: () => managerViews },
+    { getAll: () => { throw new Error('TOOL_REGISTRY_UNAVAILABLE: no selected root'); } },
+  );
+  const degraded = await snapshotDescriptor.invoke({ opencodeSlim: throwingService }, {}, undefined);
+  assert.deepEqual(degraded, {
+    connected: [{ id: 'sequential-thinking', tools: [] }],
+    failures: [],
+  }, 'a throwing getAll degrades to the 13-A fallback');
+});
+
 test('watch streams the first snapshot and reacts to a root event', async () => {
   const { OpencodeSlimToolsService } = await import('../index.js');
 
@@ -251,4 +303,136 @@ test('client.js inlines the same endpoints the typert face declares', async () =
   assert.ok(source.includes('opencodeSlim/snapshot'), 'client.js lost the snapshot endpoint');
   assert.ok(source.includes('opencodeSlim/watch'), 'client.js lost the watch endpoint');
   assert.ok(source.includes('opencodeSlim/vision'), 'client.js lost the vision endpoint');
+  assert.ok(source.includes('opencodeSlim/doctor'), 'client.js lost the doctor endpoint');
+});
+
+test('the doctor descriptor sourceLocation points at the real doctor method', async () => {
+  const source = await readFile(join(here, '..', 'index.js'), 'utf8');
+  const lines = source.split('\n');
+  const doctor = TYPERT.invocations.find((entry) => `${entry.namespace}/${entry.method}` === 'opencodeSlim/doctor');
+  const { line } = doctor.sourceLocation;
+  const declaration = (lines[line - 1] ?? '').trim();
+  assert.ok(
+    declaration.startsWith('async doctor('),
+    `index.js:${line} is "${declaration}", not the async doctor() declaration — sourceLocation drifted`,
+  );
+});
+
+// ── ticket 04 (upstream-parity): the one-shot self-check ────────────────────
+
+test('doctor dispatch reports the faces and per-specialist route verdicts', async () => {
+  const { OpencodeSlimToolsService } = await import('../index.js');
+
+  const ctx = new Context();
+  const llm = {
+    resolveCallConfig: async (config) => {
+      if (config.provider === 'gone') {
+        throw Object.assign(new Error('no adapter registered for provider "gone"'), { code: 'NO_ADAPTER' });
+      }
+      return config;
+    },
+  };
+  const config = {
+    schemes: [{
+      id: 'default',
+      specialists: {
+        explorer: { model: { provider: 'openai', model: 'gpt-5' }, fallbacks: [{ provider: 'anthropic', model: 'claude' }] },
+        oracle: { model: 'inherit', fallbacks: [{ provider: '', model: '' }] },
+        designer: {
+          model: { provider: 'gone', model: 'gpt-x' },
+          fallbacks: [{ provider: 'gone', model: 'm1' }, { provider: 'openai', model: 'gpt-5' }],
+        },
+        observer: { enabled: false },
+      },
+    }],
+  };
+  const service = new OpencodeSlimToolsService(
+    ctx,
+    'opencodeSlim',
+    { list: () => [{ name: 'broken', status: { state: 'failed', lastError: 'boom' } }] },
+    { definitions: () => [] },
+    llm,
+    config,
+    { getProvider: (name) => (name === 'spawn' ? {} : null) },
+  );
+
+  const registryCtx = new Context();
+  new TypertRegistry(registryCtx).register(TYPERT);
+  const doctorDescriptor = registryCtx.typert.local.get('opencodeSlim/doctor');
+
+  const result = await doctorDescriptor.invoke({ opencodeSlim: service }, {}, undefined);
+  assert.equal(result.spawnProvider, true, 'the spawn provider answers the channel face');
+  assert.equal(result.llmService, true);
+  assert.equal(result.mcpFailures, 1, 'the failed manager entry counts');
+  assert.equal(typeof result.generatedAt, 'string');
+  const byCode = Object.fromEntries(result.specialists.map((entry) => [entry.code, entry]));
+  assert.deepEqual(byCode.explorer, { code: 'explorer', enabled: true, primary: { ok: true }, fallbacks: [{ ok: true }] });
+  assert.deepEqual(
+    byCode.oracle,
+    { code: 'oracle', enabled: true, primary: null, fallbacks: [{ ok: true }] },
+    'inherit rides primary: null; the unset entry counts as follow',
+  );
+  assert.equal(byCode.designer.primary.ok, false);
+  assert.ok(byCode.designer.primary.reason.includes('NO_ADAPTER'), 'the stable error code leads the reason');
+  assert.equal(byCode.designer.fallbacks[0].ok, false);
+  assert.deepEqual(byCode.designer.fallbacks[1], { ok: true });
+  assert.deepEqual(byCode.observer, { code: 'observer', enabled: false, primary: null, fallbacks: [] }, 'a disabled expert is skipped');
+  assert.deepEqual(
+    byCode.fixer,
+    { code: 'fixer', enabled: true, primary: null, fallbacks: [] },
+    'normalizeConfig fills the unconfigured expert with inherit defaults',
+  );
+});
+
+test('doctor degrades a broken environment in place and never throws', async () => {
+  const { OpencodeSlimToolsService } = await import('../index.js');
+  const ctx = new Context();
+  const service = new OpencodeSlimToolsService(
+    ctx,
+    'opencodeSlim',
+    { list: () => { throw new Error('manager down'); } },
+    { definitions: () => { throw new Error('registry down'); } },
+    null,
+    null, // no live config snapshot
+    { getProvider: () => { throw new Error('provider walk exploded'); } },
+  );
+  const result = await service.doctor();
+  assert.equal(result.spawnProvider, false, 'a throwing provider walk reports no channel');
+  assert.equal(result.llmService, false);
+  assert.equal(result.mcpFailures, 0, 'a broken snapshot degrades to zero failures');
+  assert.equal(result.specialists.length, 5, 'every specialist still gets an entry');
+  for (const entry of result.specialists) {
+    // No live config snapshot: normalizeConfig falls back to the defaults
+    // (every expert enabled on inherit), so the verdicts stay honest.
+    assert.deepEqual(entry, { code: entry.code, enabled: true, primary: null, fallbacks: [] });
+  }
+});
+
+test('doctor without an llm service fails every concrete verdict with the llm-missing reason', async () => {
+  const { OpencodeSlimToolsService } = await import('../index.js');
+  const ctx = new Context();
+  const config = {
+    schemes: [{
+      id: 'default',
+      specialists: {
+        explorer: { model: { provider: 'openai', model: 'gpt-5' }, fallbacks: [{ provider: 'anthropic', model: 'claude' }] },
+      },
+    }],
+  };
+  const service = new OpencodeSlimToolsService(
+    ctx,
+    'opencodeSlim',
+    { list: () => [] },
+    { definitions: () => [] },
+    null,
+    config,
+    { getProvider: () => ({}) },
+  );
+  const result = await service.doctor();
+  assert.equal(result.llmService, false);
+  const explorer = result.specialists.find((entry) => entry.code === 'explorer');
+  assert.equal(explorer.primary.ok, false);
+  assert.ok(explorer.primary.reason.includes('llm 服务缺失'), 'the llm-missing reason leads');
+  assert.equal(explorer.fallbacks[0].ok, false);
+  assert.ok(explorer.fallbacks[0].reason.includes('llm 服务缺失'));
 });

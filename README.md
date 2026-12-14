@@ -149,6 +149,12 @@ slim_delegate({
 - 「视觉」标记完全依赖 llm 适配器的 `inputModalities` 报告：不报告的适配器其模型不标（按未知处理，绝不假设为非视觉）。
 - 客户端半逐字携带宿主半纯配置层的镜像（两者跑在独立 realm）；`test/parity.test.js` 保证逐字节一致。
 - 设置页由插件自行渲染（非自动生成表单）：宿主设置 UI 变形时，分区可能需要跟着调。
+- 每专家的生成参数（temperature、options 等）未支持：宿主的 AgentOptions 面当前只有 `{provider, model, reasoningEffort?}`，插件不假装支持。
+- 上游的运行期 hooks（tool-loop-guard、phase-reminder、cache-monitor 等）：DSH 插件面没有对应的事件通道。
+- 上游的 /killall 全局中止委派：无宿主面；停止委派用设置页的总开关。
+- council 聚合版（插件合成议员代理并聚合意见）：依赖宿主的子代理消息面，未提供前为零机制——委派说明里保留的是共识评审配方行。
+- TUI sidebar / companion / ACP 外部代理：不适用；ACP 在 DSH 侧的对应面是 MCP 外部工具，由设置页的外部工具选择器覆盖。
+- /preset 等命令族：方案管理由设置页承担，不设同名命令。
 
 ## 来源与许可
 
