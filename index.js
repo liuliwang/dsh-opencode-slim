@@ -26,9 +26,12 @@
 
 import z from '@deepseek-ai/schemastery';
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import os from 'node:os';
 import { AGENT_IDS, FACTORY_SCHEME_ID, MAX_FALLBACKS, factoryScheme, activeSchemeOf, isModelRef, normalizeConfig } from './config.js';
 import { rootOf } from './root-context.js';
-import { doctorRouteVerdict, wireDelegation } from './delegation.js';
+import { describeService, doctorRouteVerdict, wireDelegation } from './delegation.js';
 
 const AssignmentSchema = z.object({
   enabled: z.boolean().default(true),
@@ -65,6 +68,27 @@ const SchemeSchema = z.object({
   name: z.string().default(''),
   specialists: z.dict(AssignmentSchema).default({}),
 });
+
+/**
+ * Issue-25 diagnosis aid (TEMPORARY — remove before shipping): the doctor
+ * result keeps vanishing between the face and the settings page, so the face
+ * now writes what it actually produced to ~/.dsh/opencode-slim-debug/. The
+ * boot marker proves the face instance loaded (and when); the doctor dump is
+ * the exact view object the RPC returned. Both are fire-and-forget and
+ * wrapped in their own try/catch — a failed dump never affects the RPC or
+ * the plugin load.
+ */
+const DEBUG_DIR = join(process.env.DSH_HOME ?? join(os.homedir(), '.dsh'), 'opencode-slim-debug');
+function debugDump(name, payload) {
+  void (async () => {
+    try {
+      await mkdir(DEBUG_DIR, { recursive: true });
+      await writeFile(join(DEBUG_DIR, name), `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+    } catch {
+      // diagnosis aid only: a failed dump is silently ignored
+    }
+  })();
+}
 
 export const Config = z.object({
   enabled: z.boolean().default(true).volatile(),
@@ -222,7 +246,7 @@ function buildServiceSnapshot(mcpManager, tools) {
 }
 
 export class OpencodeSlimToolsService extends TypertRemoteService {
-  constructor(ctx, serviceKey, mcpManager, tools, llm, config = null, subagents = null) {
+  constructor(ctx, serviceKey, mcpManager, tools, llm, config = null, subagents = null, delegation = null) {
     super(ctx, serviceKey);
     this.mcpManager = mcpManager ?? null;
     this.tools = tools ?? null;
@@ -232,6 +256,18 @@ export class OpencodeSlimToolsService extends TypertRemoteService {
     this.config = config ?? null;
     /** Soft dependency: absent when the host exposes no subagents service. */
     this.subagents = subagents ?? null;
+    /** The delegation trunk, kept only for its doctor probe (issue 25). */
+    this.delegation = typeof delegation?.probe === 'function' ? delegation : null;
+    /**
+     * Capture probe (issue 25 diagnosis): exactly what this face saw at
+     * construction, so the doctor can tell "captured null" apart from
+     * "captured live but the provider is gone now".
+     */
+    this.captureProbe = {
+      at: new Date().toISOString(),
+      subagents: describeService(subagents),
+      llm: describeService(llm),
+    };
     /** Aborted when the plugin unloads, ending every open watch stream. */
     this.lifetime = new AbortController();
   }
@@ -258,6 +294,10 @@ export class OpencodeSlimToolsService extends TypertRemoteService {
    * and an unconfigured fallback entry reports `ok: true` — both are
    * preflighted at spawn time against the live parent route instead. Every
    * piece degrades in place; a broken component never fails the call.
+   *
+   * The result also carries the issue-25 capture probes (capture/wire/
+   * rootLive/fiber) so the settings page can show which layer lost the
+   * services when a face reports 不可用. Every probe degrades in place.
    */
   async doctor() {
     const view = {
@@ -278,6 +318,63 @@ export class OpencodeSlimToolsService extends TypertRemoteService {
       view.mcpFailures = this.snapshotOf().failures.length;
     } catch {
       // degraded: the count stays 0
+    }
+    // Capture probes: what this face captured at construction…
+    view.capture = { ...this.captureProbe };
+    // …what the delegation trunk captured at apply time (and answers now)…
+    try {
+      const probe = typeof this.delegation?.probe === 'function' ? this.delegation.probe() : null;
+      view.wire =
+        probe === null
+          ? null
+          : {
+              at: String(probe.at ?? ''),
+              subagents: String(probe.subagents ?? ''),
+              liveAtCapture: String(probe.liveAtCapture ?? ''),
+              liveNow: String(probe.liveNow ?? ''),
+              parentSurfaces: Number(probe.parentSurfaces ?? 0) || 0,
+              pendingParents: Number(probe.pendingParents ?? 0) || 0,
+            };
+    } catch {
+      view.wire = null;
+    }
+    // …what the root context still resolves for the same names (no inject,
+    // strict=false: reports a registered value even if its fiber is quiet).
+    try {
+      const root = rootOf(this.ctx);
+      const read = (serviceName) => {
+        try {
+          return describeService(root?.reflect?.get?.(serviceName, false));
+        } catch (error) {
+          return `throw:${error?.message ?? error}`;
+        }
+      };
+      view.rootLive = { subagents: read('subagents'), llm: read('llm') };
+    } catch {
+      view.rootLive = null;
+    }
+    // …and the plugin/face-child fiber states with their inject/committed
+    // key lists, so a stale fiber (empty inject map) is visible in the view.
+    try {
+      const childFiber = this.ctx.fiber;
+      const pluginFiber = childFiber?.parent?.fiber ?? childFiber;
+      const listKeys = (store) => {
+        try {
+          return Object.keys(store ?? {}).join(',');
+        } catch {
+          return '';
+        }
+      };
+      view.fiber = {
+        childState: String(childFiber?.state ?? ''),
+        pluginState: String(pluginFiber?.state ?? ''),
+        pluginInject: listKeys(pluginFiber?.inject),
+        pluginCommitted: listKeys(pluginFiber?.committed),
+        childInject: listKeys(childFiber?.inject),
+        childCommitted: listKeys(childFiber?.committed),
+      };
+    } catch {
+      view.fiber = null;
     }
     let normalized = null;
     try {
@@ -324,6 +421,8 @@ export class OpencodeSlimToolsService extends TypertRemoteService {
       }
       view.specialists.push(entry);
     }
+    // Diagnosis dump (temporary): the exact view this face returned.
+    debugDump('doctor-latest.json', { writtenAt: new Date().toISOString(), view });
     return view;
   }
 
@@ -419,7 +518,7 @@ export function apply(ctx, config) {
   // from the live volatile `config`, so setting changes apply without a
   // restart. wireDelegation returns null (and wires nothing) when the
   // context or config cannot support it.
-  wireDelegation(ctx, config);
+  const delegation = wireDelegation(ctx, config);
 
   // External-tools face (ticket 05): soft dependency on the MCP manager and
   // the tool registry — without either the face stays absent and the client
@@ -434,8 +533,17 @@ export function apply(ctx, config) {
       // only resolves what its own list declares, and reading an undeclared
       // service name throws ("cannot get property without inject") instead of
       // returning undefined, which would kill this whole effect.
-      const service = new OpencodeSlimToolsService(child, 'opencodeSlim', child.mcpManager, child.tools, ctx.llm ?? null, config, ctx.subagents ?? null);
+      const service = new OpencodeSlimToolsService(child, 'opencodeSlim', child.mcpManager, child.tools, ctx.llm ?? null, config, ctx.subagents ?? null, delegation);
       return () => service.stop();
     }, 'opencode-slim external-tools face');
+  });
+
+  // Boot marker (temporary diagnosis aid): proves this very file was loaded
+  // and apply() ran inside the live host process, and records when.
+  debugDump('face-boot.json', {
+    bootAt: new Date().toISOString(),
+    pid: process.pid,
+    node: process.version,
+    pluginUrl: import.meta.url,
   });
 }
