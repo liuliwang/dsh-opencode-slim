@@ -82,6 +82,33 @@ test('bilingual READMEs keep the same heading structure', () => {
   );
 });
 
+// Retro 2026-12-14 (issue 23 docs): the catalog diagnostics quote three
+// interface strings verbatim in six places — both READMEs × settings row /
+// behavior bullet / FAQ — and structure-only guards cannot watch content.
+// Extract the strings from client.js itself (the single source of truth; its
+// zh locale block precedes the en one) so any interface-text change turns red
+// here until the READMEs follow in the same commit.
+test('READMEs quote the catalog interface strings verbatim from client.js', () => {
+  const client = readFileSync(path.join(packageRoot, 'client.js'), 'utf8');
+  const zhString = (key) => {
+    const values = [...client.matchAll(new RegExp(`${key}:\\s*'([^']+)'`, 'g'))]
+      .map((m) => m[1])
+      .filter((s) => /\p{Script=Han}/u.test(s));
+    assert.ok(values.length >= 1, `client.js locale must carry a zh string for ${key}`);
+    return values[0];
+  };
+  const pinned = ['catalogErrorTimeout', 'catalogErrorFace', 'catalogRetry'].map(zhString);
+  for (const name of ['README.md', 'README.en.md']) {
+    const text = readFileSync(path.join(packageRoot, name), 'utf8');
+    for (const s of pinned) {
+      assert.ok(
+        text.includes(s),
+        `${name} must quote the client.js interface string 「${s}」 verbatim — update both READMEs in the same commit as the locale change`,
+      );
+    }
+  }
+});
+
 test('production sources carry no diag probe wiring', () => {
   const probeMarkers = [
     /from\s+['"]\.\/diag(\.js)?['"]/,

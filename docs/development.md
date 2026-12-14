@@ -14,6 +14,8 @@ npm run check    # 提交门禁：全部 .js 语法检查 + 全量测试
 - pre-commit hook 经 `git config core.hooksPath scripts/hooks` 生效，`scripts/hooks/pre-commit` 跑的就是同一道门禁。
 - Registry 备注：开发安装默认 `registry.npmjs.org`；不可达时加 `--registry=https://registry.npmmirror.com` 重跑。
 - DSH 沙箱备注：workspace-write 档下 prepare-test-env 重建 `node_modules\@deepseek-ai` junction（部分指向工作区外的 `Temp\dsh-extracted`）会被拒 EPERM；在 danger-full-access 档跑一次即可，属环境限制而非门禁失败。
+- 新 worktree 引导：`node_modules\.dsh-host` 是 git-ignored 的 junction，新 worktree 天然没有——先 junction 主仓库同目录（`mklink /J node_modules\.dsh-host <主仓库>\node_modules\.dsh-host`）再 `npm install`；worktree 里的 git 写操作（commit/restore）碰的是工作区外的主 `.git`，受限沙箱下需放开一次。
+- 动 main 前先 `git fetch origin` 并核对 `HEAD..origin/main`：远端可能已由别的 PR 携带同样的补丁（5534c56 就这样被 rebase 判定 already-upstream 而丢弃）。
 - 重出示意稿：`node scripts/render-design-shots.mjs [名字前缀…]` 把 `design/*/*.html` 渲染成 `design/*/img/*.png`。脚本自动做两件事——把 `<c-…>` 槽位替换为 `components/<名>.html` 片段（裸开 HTML 槽位是空的：该元素由设计工作台注入），按 `dsh-design` meta 的 `WxH` 定截图尺寸；无头浏览器取 Edge/Chrome 常见安装位，可用 `DSH_RENDER_BROWSER` 覆盖。
 - 测试数量不要写死进文档（会漂移），以 `npm test` 的输出为准。
 

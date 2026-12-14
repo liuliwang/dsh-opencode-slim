@@ -33,9 +33,15 @@ const scopeDir = join(workspace, 'node_modules', '@deepseek-ai');
 if (existsSync(scopeDir)) rmSync(scopeDir, { recursive: true, force: true });
 mkdirSync(scopeDir, { recursive: true });
 
-const peers = readdirSync(join(workspace, 'node_modules', '.dsh-host', '@deepseek-ai'));
+const hostPeersDir = join(workspace, 'node_modules', '.dsh-host', '@deepseek-ai');
+if (!existsSync(hostPeersDir)) {
+  console.error('prepare-test-env: node_modules/.dsh-host/@deepseek-ai is missing.');
+  console.error("Fresh worktree? The folder is a git-ignored junction into the main checkout — recreate it there (cmd: mklink /J node_modules\\.dsh-host <main-repo>\\node_modules\\.dsh-host), npm install, then re-run.");
+  process.exit(1);
+}
+const peers = readdirSync(hostPeersDir);
 for (const name of peers) {
-  symlinkSync(join(workspace, 'node_modules', '.dsh-host', '@deepseek-ai', name), join(scopeDir, name), 'junction');
+  symlinkSync(join(hostPeersDir, name), join(scopeDir, name), 'junction');
 }
 
 // Test-only host packages not shipped as plugin peers: resolve from the asar
