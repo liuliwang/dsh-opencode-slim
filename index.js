@@ -26,7 +26,7 @@
 
 import z from '@deepseek-ai/schemastery';
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
-import { AGENT_IDS, FACTORY_SCHEME_ID, factoryScheme, activeSchemeOf, isModelRef, normalizeConfig } from './config.js';
+import { AGENT_IDS, FACTORY_SCHEME_ID, MAX_FALLBACKS, factoryScheme, activeSchemeOf, isModelRef, normalizeConfig } from './config.js';
 import { rootOf } from './root-context.js';
 import { doctorRouteVerdict, wireDelegation } from './delegation.js';
 
@@ -52,6 +52,7 @@ const AssignmentSchema = z.object({
         effort: z.string().default('default'),
       }),
     )
+    .max(MAX_FALLBACKS)
     .default([]),
   externalTools: z.union([z.const('all'), z.array(z.string())]).default('all'),
   // Ticket 03 (upstream-parity): extra instructions appended after the

@@ -133,7 +133,7 @@ const $remote = createTypertRemoteInfo(
             additionalProperties: true,
           },
         },
-        sourceLocation: { file: 'index.js', line: 156, column: 3 },
+        sourceLocation: { file: 'index.js', line: 262, column: 3 },
       },
       'opencodeSlim/snapshot': {
         service: 'opencodeSlim',
@@ -344,5 +344,4 @@ export const TYPERT = {
     objects: [],
   },
 };
-
 

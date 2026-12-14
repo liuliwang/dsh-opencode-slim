@@ -306,6 +306,18 @@ test('client.js inlines the same endpoints the typert face declares', async () =
   assert.ok(source.includes('opencodeSlim/doctor'), 'client.js lost the doctor endpoint');
 });
 
+test('the doctor descriptor sourceLocation points at the real doctor method', async () => {
+  const source = await readFile(join(here, '..', 'index.js'), 'utf8');
+  const lines = source.split('\n');
+  const doctor = TYPERT.invocations.find((entry) => `${entry.namespace}/${entry.method}` === 'opencodeSlim/doctor');
+  const { line } = doctor.sourceLocation;
+  const declaration = (lines[line - 1] ?? '').trim();
+  assert.ok(
+    declaration.startsWith('async doctor('),
+    `index.js:${line} is "${declaration}", not the async doctor() declaration — sourceLocation drifted`,
+  );
+});
+
 // ── ticket 04 (upstream-parity): the one-shot self-check ────────────────────
 
 test('doctor dispatch reports the faces and per-specialist route verdicts', async () => {

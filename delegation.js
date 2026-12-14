@@ -54,8 +54,7 @@
 //     (with its effort); only when no configured route survives does the
 //     child spawn on the parent's route. The tool result always names the
 //     route actually used and carries every failed entry's reason.
-//     The tool result always names the route actually used and carries the
-//     full reason. Runtime-only model failures (ticket 16): the child still
+//     Runtime-only model failures (ticket 16): the child still
 //     settles with stopReason 'error' and the subagent manager injects the
 //     settlement notice into the parent's inbox
 //     (@deepseek-ai/dsh-subagent manager.ts:1104-1141,
