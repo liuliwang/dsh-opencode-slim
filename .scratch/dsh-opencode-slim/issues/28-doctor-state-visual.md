@@ -4,9 +4,8 @@
 
 **Blocked by:** None（can start immediately）
 
-**Status:** ready-for-agent
+**Status:** done（2026-12-15，人工验收通过：渲染台走查浅/深两主题全部状态屏，无问题）
 
-**Status:** ready-for-human（实现完成，待 review / 人工验收）
 
 - [x] 正常=success 色、不可用=error 色，状态词与圆点颜色一致
 - [x] hint 缩进对齐圆点中心；结果块行距 4px

@@ -4,7 +4,7 @@
 
 **Blocked by:** None（can start immediately）
 
-**Status:** ready-for-human（实现完成，待 review / 人工验收）
+**Status:** done（2026-12-15，人工验收通过：渲染台走查浅/深两主题全部状态屏，无问题）
 
 - [x] 图标钮无边框、hover 浅底、focus ring 不变、命中区不变
 - [x] 出厂方案徽标「默认/Default」出现在下拉之后；非出厂方案不出现

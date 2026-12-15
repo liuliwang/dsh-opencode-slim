@@ -4,7 +4,7 @@
 
 **Blocked by:** None（can start immediately——面板结构已在，纯样式与小幅改构）
 
-**Status:** ready-for-human
+**Status:** done（2026-12-15，人工验收通过：渲染台走查浅/深两主题全部状态屏，无问题）
 
 - [x] 空备选链的专家卡只显示引导句与虚线添加条，无行区
 - [x] 每条链一行：序号徽标 + 模型/强度两下拉均分 + × 移除钮（hover 红，aria-label 保留既有格式）

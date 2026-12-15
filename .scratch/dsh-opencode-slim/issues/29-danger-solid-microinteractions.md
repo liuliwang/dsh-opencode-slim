@@ -4,7 +4,7 @@
 
 **Blocked by:** None（can start immediately）
 
-**Status:** ready-for-human（实现完成，待 review / 人工验收）
+**Status:** done（2026-12-15，人工验收通过：渲染台走查浅/深两主题全部状态屏，无问题）
 
 - [x] 确认钮红实底、focus ring 正常；弹窗仍锚定触发行
 - [x] 职责行 title 属性值 = 对应专家职责全文
