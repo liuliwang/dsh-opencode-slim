@@ -1,6 +1,6 @@
 # Spec: 设置页「智能体团队」布局与文案定稿（2026-12-12 grilling 增量）
 
-**Status:** ready-for-agent
+**Status:** ready-for-human（26–30 已实现合入 docs/settings-page-polish，待 review / 人工验收）
 
 > 本文件是 2026-12-12 示意稿定稿轮的增量 spec（to-spec 产出）。实现决策的权威来源是 feature spec `.scratch/dsh-opencode-slim/spec.md` 的「H. 设置页『智能体团队』与对话页入口行」节（2026-12-12 定稿版）；本文件补齐问题陈述、用户故事与测试口径。可执行拆解见 issues 21（骨架，无阻塞）、22（文案 + popover + composer 改名，blocked by 21）。术语遵循 GLOSSARY.md（2026-12-12 改名注记版）。
 
@@ -64,16 +64,16 @@
 
 ## 增量：设置页美化定稿（2026-12-15 grilling 增量）
 
-**Status:** ready-for-agent
+**Status:** ready-for-human（26–30 已实现合入 docs/settings-page-polish，待 review / 人工验收）
 
 > 2026-12-15 追问轮（Q1–Q14）产出的视觉与轻交互定稿。范围：设置分区内部（页级卡、专家卡、自检行、方案弹窗、备选链面板）；不动行为、数据流与委派逻辑。设计图纸已重出并过检：`design/slim-delegation/img/settings.png`（1280 页级卡+专家卡）、`settings-fill.png`（768 填充态）、`settings-detail.png`（新增细节样张屏：备选链面板三态 / 删除确认弹窗 / 自检运行态）。出处：`design/slim-delegation/components/slim-settings.html` 与 `design/slim-delegation/settings-detail.html`；出图命令 `node scripts/render-design-shots.mjs settings`。
 
 ### 决策（按主题，Q1–Q14 汇总）
 
-1. **备选链面板**（替代旧「缩进两列」表述）：专家卡底部改为全宽内嵌面板——浅底（bg-embed）+ border-l3 + 圆角 8 + 内距 10/12；首行 caption「备选模型链」（复用 -cellcaption）；每条链一行：序号圆徽标（-fbno，16px，interactive-bg-hover 底、10px 字）+ 备选模型/备选强度两下拉（-trigger，flex:1 均分，无列 caption，语义靠 aria-label）+ 行尾移除钮；下方全宽「添加备选」条（dashed 虚线边，hover 转蓝色，与宿主 models 页空态惯例一致）；空态仅剩引导句 + 添加条；锁定组整面板行置灰、注记行不变；满 3 条时注记「最多 3 条，已满」且添加钮置灰（禁用而非隐藏）。
+1. **备选链面板**（替代旧「缩进两列」表述）：专家卡底部改为全宽内嵌面板——浅底（bg-embed）+ border-l3 + 圆角 8 + 内距 10/12；首行 caption「备选模型链」（复用 -cellcaption）；每条链一行：序号圆徽标（-fbno，16px，interactive-bg-hover 底、10px 字）+ 备选模型/备选强度两下拉（-trigger，flex:1 均分，无列 caption，语义靠 aria-label）+ 行尾移除钮；下方全宽「添加备选」条（dashed 虚线边，hover 转蓝色，与宿主 models 页空态惯例一致）；空态仅剩引导句 + 添加条；锁定组整面板（含注记行）一并置灰，注记文案不变（2026-12-15 review 澄清：置灰是整面板视觉态，「注记行不变」指文案不变）；满 3 条时注记「最多 3 条，已满」且添加钮置灰（禁用而非隐藏）。
 2. **移除钮改图标**：-fbremove 由「移除」文字钮改为 22px ghost 图标钮（×，12px 线稿），hover 底 hover-danger、字 state-error；aria-label 保留 `agent.name · 移除 n`。
 3. **方案行**：三个 -ib 图标钮去边框改 ghost（28px 命中区不变，hover 底 interactive-bg-hover）；下拉之后追加「默认」小徽标（复用 -chip；直接复用既有键 schemeNameDefault——方案下拉对出厂方案本就显示「默认」，徽标与下拉名一致，无需新键），解释重命名/删除为何置灰。
-4. **自检行微打磨**：结果块行距统一 4px；状态词上色——「正常」state-success-primary、「不可用」state-error（新类 -docstate + is-ok/is-bad，与 -dot is-bad 同构）；hint 缩进与 dot 中心对齐（padding-left 14px）；运行中按钮文案 doctorRunning 且追加三点脉冲（新类 -dotrun：3 个 4px 圆点 currentColor，opacity 0.3↔1 循环 1.2s 依次延迟 0.2s；`prefers-reduced-motion` 下静止）。
+4. **自检行微打磨**：结果块行距统一 4px；状态词上色——「正常」state-success-primary、「不可用」state-danger（2026-12-15 review 澄清：按「状态词与圆点同色」上位口径取 -dot is-bad 同款令牌，而非字面 state-error；新类 -docstate + is-ok/is-bad，与 -dot is-bad 同构）；hint 缩进与 dot 中心对齐（padding-left 14px）；运行中按钮文案 doctorRunning 且追加三点脉冲（新类 -dotrun：3 个 4px 圆点 currentColor，opacity 0.3↔1 循环 1.2s 依次延迟 0.2s；`prefers-reduced-motion` 下静止）。
 5. **删除确认钮**：-btndanger 升级为红实底（bg state-error、字 label-primary-foreground），取消钮保持 ghost；弹窗保持锚定 popover 形态（不升居中模态）；宿主无 danger-solid hover 令牌，不定义 hover 变色，focus-visible 用 --dsw-focus-ring-color。
 6. **微交互**：-aduty 增加 title 属性承载职责全文（原生 tooltip，零 JS）；插件 slot 的 meta.title 若仍为旧口径则同步为「智能体团队」。
 7. **不动项**：总开关/优先/策略行（已达标）；页级卡含策略行与自检行共五行，图纸已补齐与实机对齐。
@@ -92,7 +92,7 @@
 
 ### 文案
 
-- 新增双语键：仅 `fallbackEmptyGuide`（主模型不可用时按顺序改用备选。/ Used in order when the primary model is unavailable.）。出厂方案徽标不新增键：复用既有 `schemeNameDefault`（默认 / Default，page copy 已映射为 schemeDefault）。
+- 新增双语键：仅 `fallbackEmptyGuide`（主模型不可用时按顺序改用备选。/ Used in order when the primary model is unavailable.）。出厂方案徽标不新增键：复用既有 `schemeNameDefault`（默认 / Default，page copy 已映射为 schemeDefault）。票 30 验收就地修追加（图纸 settings-detail.png 对齐）：`schemeDeleteTitle` 改为带方案名「删除方案「{name}」？」、`schemeDeleteMessage` 改为「方案里的模型分配会一并清除，此操作不能撤销。」、新增 `schemeDeleteConfirm`（确认删除 / Delete）。
 - 既有键复用：fallbackChainColumn、fallbackCapNote、fallbackAdd、fallbackRemove、doctorOk、doctorBad、doctorRunning；策略/自检行 desc 以语言表现有 strategyDescription / doctorDescription 为准（图纸措辞仅示意）。
 
 ### 增量的 Out of Scope 与测试口径
