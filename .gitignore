@@ -15,7 +15,25 @@ npm-debug.log*
 .scratch/dsh-opencode-slim/ui-mock/
 .scratch/dsh-opencode-slim/host-diag.log
 
-# ACL 排障产物（SDDL 备份与诊断 jsonl）——同上，本地留存不进历史
-.scratch/acl-recovery/
+# ACL 排障产物（SDDL 备份与诊断 jsonl）——同上，本地留存不进历史；
+# 通配盖住按事故命名的变体目录（如 acl-recovery-feat-ask-matt）
+.scratch/acl-recovery*/
 *.baiduyun.uploading.cfg
 
+# 实机渲染台（ticket 30 验收用）——根目录 ui-mock/README.md 声明全目录不入库，
+# test/repo-hygiene.test.js 禁跟踪 ui-mock/；.gitignore 负责预防性拦截
+/ui-mock/
+
+# build-npm-readme.mjs 预览模式（不带 --write）的生成产物，勿提交
+README.npm.md
+
+# 本机浏览器路径残留：渲染脚本自带 Edge/Chrome 探测 + DSH_RENDER_BROWSER 覆盖，
+# 无需配置文件，且内容含机器绝对路径
+.scratch/puppeteer-config.json
+
+# mermaid 草稿：与 README.md 的 ```mermaid 块逐字节重复；唯一源是 README，
+# docs/img/mermaid-*.png 由 README 块预渲染（npm 变体管线引用，照常入库）
+.scratch/mmd/
+
+# git worktree 工作树——纯本地概念，自 .git/info/exclude 提升，clone 侧同样生效
+.worktrees/
