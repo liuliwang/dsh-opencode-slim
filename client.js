@@ -1227,7 +1227,9 @@
    * snapshot. mode is the locale-neutral label derivation the client maps to
    * copy: 'not-connected' (button disabled, only when no service is connected)
    * | 'all' | 'none' (stored empty list) | 'partial' (「已选 N 个」 counting the
-   * stored list verbatim — stale names stay stored and count, spec B/H).
+   * stored list verbatim — stale names stay stored and count, spec B/H; the
+   * client may still show 「全部」 for a partial list that exactly equals the
+   * usable set — ticket 31, display only, see explicitListEqualsUsable).
    * Never throws.
    */
   function externalToolsState(externalTools, snapshot, policies) {
@@ -1238,6 +1240,35 @@
     var selected = value;
     if (selected.length === 0) return { mode: 'none', usable: usable, selected: selected };
     return { mode: 'partial', usable: usable, selected: selected };
+  }
+
+  /**
+   * True when the stored explicit list, as a set, is exactly the current
+   * usable set (ticket 31, mirror of config.js): the button may then show
+   * 「全部」 while the stored value stays the explicit list — no write-back
+   * to 'all'. A stale name (list-only) or a newly connected usable service
+   * (usable-only) breaks the equality, so the label falls back to
+   * 「已选 N 个」; order and duplicates do not matter (set semantics).
+   * Never throws.
+   */
+  function explicitListEqualsUsable(selected, usable) {
+    var chosen = [];
+    if (Array.isArray(selected)) {
+      for (var c = 0; c < selected.length; c++) {
+        if (typeof selected[c] === 'string' && chosen.indexOf(selected[c]) === -1) chosen.push(selected[c]);
+      }
+    }
+    var live = [];
+    if (Array.isArray(usable)) {
+      for (var u = 0; u < usable.length; u++) {
+        if (typeof usable[u] === 'string' && live.indexOf(usable[u]) === -1) live.push(usable[u]);
+      }
+    }
+    if (chosen.length !== live.length) return false;
+    for (var i = 0; i < chosen.length; i++) {
+      if (live.indexOf(chosen[i]) === -1) return false;
+    }
+    return true;
   }
 
   /**
@@ -1683,6 +1714,9 @@
       // nothing usable right now → 未连接 with the button disabled; else the
       // four-state label counts only services still usable (stale stored
       // names stay saved but do not count).
+      // Ticket 31: a stored explicit list equal to the usable set as a set
+      // still shows 全部 (display only — storage keeps the list, and a
+      // connectivity change flips the label back to the count).
       var readWrite = agent === 'designer' || agent === 'fixer';
       var serviceSnapshot = servicesReady ? services.value : null;
       var toolsState = externalToolsState(a.externalTools, serviceSnapshot, normalized.externalToolPolicies);
@@ -1705,6 +1739,9 @@
         }
         else if (toolsState.mode === 'all') externalLabel = copy.allTools;
         else if (toolsState.mode === 'none') externalLabel = copy.noneTools;
+        // Ticket 31: an explicit list equal to the usable set as a set is
+        // presented as 全部 (display only — the stored value stays the list).
+        else if (explicitListEqualsUsable(toolsState.selected, toolsState.usable)) externalLabel = copy.allTools;
         else externalLabel = copy.selectedCount(toolsState.selected.length);
         externalDisabled = toolsState.mode === 'not-connected';
         externalRows = serviceRows(serviceSnapshot, a.externalTools, normalized.externalToolPolicies);
@@ -4433,6 +4470,7 @@
           normalizeServiceSnapshot: normalizeServiceSnapshot,
           usableServiceNames: usableServiceNames,
           externalToolsState: externalToolsState,
+          explicitListEqualsUsable: explicitListEqualsUsable,
           normalizeToolEntry: normalizeToolEntry,
           toolNamesOf: toolNamesOf,
           normalizeExternalToolPolicies: normalizeExternalToolPolicies,
