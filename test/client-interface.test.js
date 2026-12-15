@@ -239,7 +239,13 @@ test('stylesheet uses only theme variables and prefixed classes', () => {
     if (/[#][0-9a-fA-F]{3,8}\b/.test(line)) {
       assert.ok(line.includes('var(--dsw-'), `hex color outside a theme variable: ${line}`);
     }
-    assert.ok(line.startsWith('.dsh-opencode-slim-'), `selector must carry the plugin prefix: ${line}`);
+    if (line.startsWith('@media') || line.startsWith('@keyframes')) {
+      // At-rule segments (ticket 28 pulse) stay plugin-scoped: the wrapped
+      // selector / animation name carries the plugin prefix.
+      assert.ok(line.includes('dsh-opencode-slim-'), `at-rule must carry the plugin prefix: ${line}`);
+    } else {
+      assert.ok(line.startsWith('.dsh-opencode-slim-'), `selector must carry the plugin prefix: ${line}`);
+    }
   }
   // Keyboard operability: visible focus ring for the switch and the buttons.
   assert.ok(css.includes('-switch:focus-visible'), 'switch needs a :focus-visible ring');
@@ -909,6 +915,84 @@ test('ticket 04: the doctor row localizes (en)', async () => {
   assert.ok(text.includes('Primary: follows the main session (preflighted at delegation time)'), 'the follow note localizes');
   assert.ok(text.includes('Off'), 'a disabled expert localizes');
   await view.unmount();
+});
+
+// ── ticket 28 (spec 2026-12-15 增量决策 4): state-word color + running pulse ─
+
+/** A done result carrying the two faces only (no specialist verdicts). */
+function faceResult(spawn, llm) {
+  return {
+    phase: 'done',
+    result: {
+      spawnProvider: spawn,
+      llmService: llm,
+      mcpFailures: 0,
+      generatedAt: '2026-12-14T00:00:00.000Z',
+      specialists: [],
+    },
+  };
+}
+
+test('ticket 28: face verdict words carry -docstate is-ok/is-bad on the same tokens as their dot', async () => {
+  const { view } = await mountSection(doctorPage(faceResult(true, false)), zhDict, { runDoctor: () => {} });
+  const okWords = view.container.querySelectorAll('[class*="-docstate is-ok"]');
+  const badWords = view.container.querySelectorAll('[class*="-docstate is-bad"]');
+  assert.equal(okWords.length, 1, 'the healthy face prints exactly one 正常 state word');
+  assert.equal(badWords.length, 1, 'the broken face prints exactly one 不可用 state word');
+  assert.equal(okWords[0].textContent, zhDict.doctorOk);
+  assert.equal(badWords[0].textContent, zhDict.doctorBad);
+  // Same color without asserting values: the word rules reuse the exact var()
+  // expressions the dot rules use, so both resolve to one theme color.
+  const css = T.clientCss;
+  assert.ok(
+    css.includes('-docstate.is-ok{color:var(--dsw-alias-state-success-primary,#22c55e)}'),
+    'is-ok rides the success token the dot base uses',
+  );
+  assert.ok(
+    css.includes('-docstate.is-bad{color:var(--dsw-alias-state-danger,#e5484d)}')
+      && css.includes('-dot.is-bad{background:var(--dsw-alias-state-danger,#e5484d)}'),
+    'is-bad and the dot override share one danger token',
+  );
+  await view.unmount();
+});
+
+test('ticket 28: the running button appends a decorative three-dot pulse', async () => {
+  const { view } = await mountSection(doctorPage({ phase: 'running' }), zhDict, { runDoctor: () => {} });
+  const button = getByRole(view.container, 'button', { name: zhDict.doctorRunning });
+  const pulse = button.querySelector('[class*="-dotrun"]');
+  assert.ok(pulse, 'the pulse element rides the running button');
+  assert.equal(pulse.getAttribute('aria-hidden'), 'true', 'the pulse stays decorative');
+  assert.equal(pulse.querySelectorAll('i').length, 3, 'exactly three dots');
+  await view.unmount();
+});
+
+test('ticket 28: idle and error buttons stay text-only', async () => {
+  for (const page of [doctorPage({ phase: 'idle' }), doctorPage({ phase: 'error', reason: 'face' })]) {
+    const { view } = await mountSection(page, zhDict, { runDoctor: () => {} });
+    assert.equal(view.container.querySelector('[class*="-dotrun"]'), null, 'no pulse outside the running phase');
+    await view.unmount();
+  }
+});
+
+test('ticket 28: the pulse stops under reduced motion and the result block keeps its 4px rhythm', () => {
+  const css = T.clientCss;
+  const mediaAt = css.indexOf('@media (prefers-reduced-motion: reduce)');
+  assert.notEqual(mediaAt, -1, 'the reduced-motion block exists');
+  const media = css.slice(mediaAt);
+  assert.ok(media.includes('-dotrun'), 'the reduced-motion rule targets the pulse dots');
+  assert.ok(media.includes('animation:none'), 'the reduced-motion rule stops the animation');
+  assert.ok(media.includes('opacity:1'), 'the reduced-motion rule pins the dots visible');
+  assert.ok(/-dotrun i\{[^}]*animation:dsh-opencode-slim-dotpulse 1\.2s/.test(css), 'the pulse loops on 1.2s');
+  assert.ok(
+    css.includes('-dotrun i:nth-child(2){animation-delay:0.2s}')
+      && css.includes('-dotrun i:nth-child(3){animation-delay:0.4s}'),
+    'the three dots stagger by 0.2s',
+  );
+  // Row rhythm: the container gap is the only spacing source, and the hint
+  // indents by dot (8px) + gap (6px) so its text aligns with the verdict text.
+  assert.ok(/-doctor\{[^}]*gap:4px/.test(css), 'the result block keeps its 4px gap');
+  assert.ok(css.includes('-doctorline{margin:0}'), 'verdict lines zero their margins');
+  assert.ok(css.includes('-doctorhint{margin:0;padding-left:14px}'), 'hints indent to the dot center');
 });
 
 test('reload notice renders as a polite status region when set', async () => {
