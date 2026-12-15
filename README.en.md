@@ -2,17 +2,61 @@
 
 English · [简体中文](./README.md)
 
-**Swap "one model does everything" for a tunable team of specialists.** dsh-opencode-slim is a DeepSeek Harness (DSH) plugin that gives your lead session a `slim_delegate` tool: bounded work — reconnaissance, architecture review, UI, mechanical edits, image analysis — is handed to five dedicated subagents. Each specialist runs on its own provider, model and reasoning effort; read-only specialists sit behind a tool gate, and the whole team is configured from one settings section.
+[![npm version](https://img.shields.io/npm/v/dsh-opencode-slim)](https://www.npmjs.com/package/dsh-opencode-slim) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-Just talk to your lead agent as usual: 智能体团队优先 is on by default, so the lead receives a built-in routing guide plus the delegation tool and decides by itself when to delegate to whom. It is for DSH users who want quality, speed and cost to each get their due in a long session — a fast, cheap model for scouting, the strongest reasoning model for review.
+**Swap "one model does everything" for a tunable team of specialists.** dsh-opencode-slim is a DeepSeek Harness (DSH) plugin that gives your lead session a `slim_delegate` tool: bounded work — reconnaissance, architecture review, UI, mechanical edits, image analysis — is handed to five dedicated subagents. Each specialist runs on its own provider, model and reasoning effort, with an optional fallback-model chain of up to three entries; read-only specialists sit behind a tool gate; and the whole team is configured from one settings section that includes a one-click self-check card.
+
+Just talk to your lead agent as usual: 智能体团队优先 is on by default, so the lead receives a built-in delegation guide plus the delegation tool and decides by itself when to delegate to whom. It is for DSH users who want quality, speed and cost to each get their due in a long session — a fast, cheap model for scouting, the strongest reasoning model for review.
 
 Ported from the OpenCode plugin [oh-my-opencode-slim](https://github.com/alvinunreal/oh-my-opencode-slim). Canonical terminology lives in [GLOSSARY.md](./GLOSSARY.md); upstream lineage and license obligations are recorded in [NOTICE](./NOTICE).
 
-[Install](#install) · [Quick start](#quick-start) · [Settings reference](#settings-reference) · [FAQ](#faq) · [Known limitations](#known-limitations)
+[What is this](#what-is-this) · [How it works](#how-it-works) · [Install](#install) · [Quick start](#quick-start) · [Settings reference](#settings-reference) · [FAQ](#faq) · [Known limitations](#known-limitations)
 
-![「智能体团队」设置分区示意稿](./design/slim-delegation/img/settings.png)
+## What is this
 
-*The 「智能体团队」 settings section · design mock, in sync with the current implementation*
+Once the plugin is installed and DSH restarted, your lead session is no longer one model doing everything alone — it leads a team of duty-scoped specialists. The lead keeps the full tool surface; the five specialists each carry their own model assignment and (for read-only ones) a tool gate, all configured in the 「智能体团队」 section of the settings dialog.
+
+```mermaid
+flowchart LR
+    U(["你<br/>像平时一样提需求"]) --> M["主会话<br/>slim_delegate 工具 + 委派说明"]
+    M --> X["侦察 explorer<br/>只读"]
+    M --> A["顾问 oracle<br/>只读"]
+    M --> D["设计 designer<br/>读写"]
+    M --> F["修复 fixer<br/>读写"]
+    M --> O["观察 observer<br/>只读 · 看图"]
+    X --> C["每名专家各配各的：<br/>供应商 + 模型 + 推理强度<br/>+ 备选模型链（至多 3 条）"]
+    A --> C
+    D --> C
+    F --> C
+    O --> C
+```
+
+## How it works
+
+Delegation mounts automatically on a **parent-less session** (no `parentSession` in its header) when 启用智能体团队 is on and at least one specialist is enabled. The lead session receives two things:
+
+- **The `slim_delegate` tool** — `agent` (an enabled specialist), `task` (a self-contained description), optional `cwd` (working directory).
+- **The delegation guide** (`slim:delegation`) — a compact list of the enabled specialists with duties and read-only/write markers, telling the model when to delegate and to whom; how eagerly it delegates is set by the 子智能体调用策略 tier.
+
+**Assignments and the fallback chain**: each specialist carries an assignment (model + reasoning effort, plus a fallback-model chain of up to three entries, each = fallback model + fallback effort). Every delegation reads the assignment live; before spawn the route is pre-checked — 主指派 → 备选 1 → … → 备选 3 → 跟随主会话, each entry verified for availability, and the **first route that passes** spawns the child; only if the whole chain fails does it fall back to the main session's route. If a child **fails mid-run**, the plugin automatically re-delegates the same task on the first available fallback after the route actually used (a fresh child; a chain of N fallbacks tolerates N runtime failures; a cancelled delegation is never revived).
+
+```mermaid
+flowchart TD
+    A["发起一次委派"] --> B["现读该专家指派：<br/>模型 + 推理强度 + 备选模型链"]
+    B --> P{"预检主指派"}
+    P -- "可用" --> S["按主指派 spawn 子代理"]
+    P -- "不可用" --> F{"预检 备选 1"}
+    F -- "可用" --> S1["按 备选 1 spawn<br/>回执写明替换"]
+    F -- "不可用" --> E{"预检 备选 2 … 依此沿链"}
+    E -- "有可用备选" --> S2["按第一条可用备选 spawn"]
+    E -- "整链不可用" --> G["回落主会话路线<br/>回执写明替换"]
+    S --> T["子代理运行<br/>回执先行，完成通知随后"]
+    S1 --> T
+    S2 --> T
+    G --> T
+```
+
+What happens next: the tool returns a receipt immediately — the child's name and the model route actually used, including chain substitutions and why each skipped fallback was skipped — while the result itself arrives later as a completion notice to the main session.
 
 ## Meet the five specialists
 
@@ -26,7 +70,8 @@ Ported from the OpenCode plugin [oh-my-opencode-slim](https://github.com/alvinun
 
 ## ✨ Highlights
 
-- **Per-specialist model with a fallback chain** — assign each agent its own provider + model + reasoning effort plus a one-slot fallback; every delegation is pre-checked along 指派模型 → 备选模型 → 跟随主会话, and a mid-run failure re-delegates the same task once on the fallback, automatically.
+- **Per-specialist model with a fallback chain** — assign each agent its own provider + model + reasoning effort plus a fallback-model chain of up to three entries; every delegation is pre-checked along the chain (主指派 → 备选 → 跟随主会话) and the first available route spawns the child; a mid-run failure re-delegates along the chain automatically — a chain of N fallbacks tolerates N failures.
+- **One-click self-check** — the 「自检」 card in the settings section checks the delegation channel and every specialist's model assignment (main assignment and each fallback get their own 可用/不可用 verdict), keeps results on screen, and attaches a diagnosis plus a fix hint to every unavailable entry.
 - **Read-only gating** — 侦察/顾问/观察 children see an allow mask: inspection and search tools plus query-class tools of the MCP services you allow. Write, execute, browser, config, messaging and delegation tools never pass.
 - **智能体团队优先** — the host's generic `subagent` tool stays hidden so ordinary delegation flows through the specialists; `subagent_fork` and `workflow` remain for the cases no specialist covers.
 - **Saves as you click** — settings apply optimistically and take effect immediately, including in sessions that are already open; a failed save rolls back visibly with 「更改未保存，请重试」 and never retries silently.
@@ -70,10 +115,21 @@ Updates afterwards: ordinary edits in the source directory followed by a **DSH r
 
 ## Quick start
 
-After installing and restarting DSH there is nothing else to run: delegation activates automatically in a **parent-less session** (no `parentSession` in its header) when 启用智能体团队 is on and at least one specialist is enabled. Talk to your lead agent as usual — it decides when to delegate. The lead session receives two things:
+After installing and restarting DSH there is nothing else to run: delegation mounts automatically under the [conditions in How it works](#how-it-works). Talk to your lead agent as usual — it decides when to delegate to whom:
 
-- **The `slim_delegate` tool** — `agent` (an enabled specialist), `task` (a self-contained description), optional `cwd` (working directory).
-- **A routing section** (`slim:delegation`) — a compact list of the enabled specialists with duties and read-only/write markers, telling the model when to delegate and to whom.
+```mermaid
+sequenceDiagram
+    participant U as 你
+    participant M as 主会话
+    participant C as 子代理（专家）
+    U->>M: 提需求（或点名 slim_delegate）
+    M->>M: 按委派说明决定派给谁
+    M->>C: 派出（自包含 task）
+    M-->>U: 立即返回回执：名称 / 实际模型 / 替换说明
+    C->>C: 全新上下文里独立干活
+    C->>M: 完成通知（结果）
+    M->>U: 汇总结果答复
+```
 
 You can also name a specialist explicitly, for example:
 
@@ -84,36 +140,53 @@ slim_delegate({
 })
 ```
 
-Write the `task` self-contained: goal, scope, relevant paths, and the expected return, all in one message; pass full file paths when the child must read images or PDFs.
-
-What happens next: the tool returns a receipt immediately — the child's name, the model actually used (or 跟随主会话), and any fallback explanation — while the result itself arrives later as a completion notice to the main session. Several specialists can run concurrently. Children spawn in a fresh context, named after the specialist (`-2` suffix on collision).
-
-If a model misbehaves: the route is pre-checked along 指派模型 → 备选模型 → 跟随主会话 before spawn; a model that fails only at runtime re-delegates the same task once on the fallback, if one is configured and available. Details in the [FAQ](#faq).
+Write the `task` self-contained: goal, scope, relevant paths, and the expected return, all in one message; pass full file paths when the child must read images or PDFs. Several specialists can run concurrently.
 
 Delegation does not recurse: every plugin-spawned child is a leaf — it may report back and message other agents, but it cannot spawn agents of its own, and it never sees this settings surface.
 
-Settings changes apply live: reassign models, toggle specialists, or flip 智能体团队优先 and the next delegation already follows the new configuration; a session created while delegation was off is mounted the moment the master switch comes back on.
+Settings changes apply live: reassign models, extend the fallback chain, toggle specialists, or flip 智能体团队优先 and the next delegation already follows the new configuration; a session created while delegation was off is mounted the moment the master switch comes back on. To confirm a change actually works, run the [one-click self-check](#settings-reference) in the settings section.
 
 ## Settings reference
 
 The section sits between 「模型」 and 「内置插件」 in the DSH settings dialog, rendered by the plugin itself and following the DSH interface language (中文 / English). The conversation input's model menu also carries a 「智能体团队」 entry row.
 
-![输入框模型菜单的智能体团队行示意稿](./design/slim-delegation/img/conversation.png)
+![「智能体团队」设置分区示意稿：左侧导航选中分区，右侧自上而下是名称、启用、优先、调用策略、自检卡与专家卡列表](./design/slim-delegation/img/settings.png)
 
-*The 「智能体团队」 row in the input's model menu · design mock, in sync with the current implementation*
+*The 「智能体团队」 settings section · design mock (layout in sync with the current implementation; on-screen wording subject to the actual UI)*
 
-| 设置项 | 含义与行为 |
+| Setting | Meaning and behavior |
 | --- | --- |
-| 智能体团队名称 | 保存的模型分配方案，可备多套随时切换。「默认」置顶、不可改名不可删除（内容可改）；新建 复制当前方案并切换；名称 1–40 字符、忽略大小写去重；删除当前方案回落「默认」，删除其他方案不动当前选择。 |
-| 启用智能体团队 | 总开关。关闭后新会话不再获得委派工具与路由说明；已打开的主会话在下一次设置写入时同步失去（重新打开即恢复，无需重启）。设置保留。 |
-| 智能体团队优先 | 默认开，仅在总开关开着时有意义。开启时主会话自身的 `subagent` 工具被隐藏，普通委派只走专家；关闭即恢复 `subagent`。`subagent_fork` 与 `workflow` 不受影响。对已打开的会话实时生效。 |
-| 子智能体调用策略 | 路由说明「何时委派」段的档位：保守（说得清才派，小事自做）/ 标准（默认；自包含子任务默认派给职责相符的智能体）/ 激进（能派尽派、并行推进，只留「纯确认类不派」一条护栏）。默认标准；改动实时生效，下一次路由说明组装起用新档。See [docs/delegation-strategy-tiers.md](./docs/delegation-strategy-tiers.md) (Chinese) for the measured differences, probe evidence and implementation notes. |
-| 启用（每个智能体） | 停用的智能体保留设置但不能被委派，控件置灰，并从工具枚举与输入框计数中消失。 |
-| 模型 | 首项「跟随主会话」（默认），其余按供应商分组。当前不可用的模型标「当前不可用」；选中不可用模型时下拉标红并提示「该模型当前不可用，派任务时会改用备选或主会话模型」，设置保留。目录拉取挂起时给出诊断：超时显示「模型目录加载超时。」、宿主目录服务未就绪显示「模型目录服务未就绪。」，下拉内嵌「重试」按钮就地重拉；宿主恢复时自动清除诊断并重拉。「跟随主会话」派任务时不带模型选项。指派不受宿主单会话模型白名单限制。 |
-| 推理强度 | 首项「默认」，其余为该模型声明的档位；模型为「跟随主会话」时锁定「跟随」。「默认」只传模型、不传档位。 |
-| 备选模型 / 备选强度 | 每个智能体的单槽备选链。结构与主选一致，首项均为「跟随主会话」（默认）；主指派为「跟随主会话」时整组锁定「跟随」（该次派任务不读备选字段）。 |
-| 外部工具（只读智能体） | 只读智能体可用的 MCP 面宽，四态：「全部 / 已选 N 个 / 无 / 未连接」。「全部」= 每个已连接服务的查询类工具；勾选列表按已连接服务分组，没有查询类工具的服务置灰「没有可用工具」；没有任何已连接服务时整项禁用。设计/修复固定「全部」，不可点。 |
-| 输入框入口行 | 会话输入框的模型菜单中新增「智能体团队」行：显示「已启用 n/N 名专家」或「已停用」，带总开关可直接开合；实时重渲染，宿主槽位不可用时整行消失。 |
+| 智能体团队名称 | Saved model-assignment schemes, several can be kept and switched at will. 「默认」 is pinned, cannot be renamed or deleted (its contents can); 新建 clones the current scheme and switches to it; names are 1–40 characters, deduplicated case-insensitively; deleting the current scheme falls back to 「默认」, deleting another never changes the current selection. |
+| 启用智能体团队 | Master switch. When off, new sessions no longer receive the delegation tool or the delegation guide; sessions already open lose them on the next settings write (turning it back on restores them, no restart). Settings are kept. |
+| 智能体团队优先 | On by default; only meaningful while the master switch is on. When on, the lead session's own `subagent` tool is hidden and ordinary delegation flows through the specialists; off restores `subagent`. `subagent_fork` and `workflow` are unaffected. Applies live to open sessions. |
+| 子智能体调用策略 | The eagerness tier of the delegation guide's "when to delegate" section: 保守 (delegate only when a task is clearly delegable, do small things yourself) / 标准 (default; self-contained subtasks are delegated to the matching specialist by default) / 激进 (delegate as much as possible, run in parallel, keeping only the "pure-confirmation tasks are not delegated" guardrail). Default 标准; changes apply live, taking effect the next time the delegation guide is assembled. Tier semantics, measured differences and limits: [docs/delegation-strategy-tiers.md](./docs/delegation-strategy-tiers.md) (Chinese). |
+| 启用（每个智能体） | A disabled specialist keeps its settings but cannot be delegated to; its controls grey out and it disappears from the tool enumeration and the input row count. |
+| 模型 | First entry 「跟随主会话」 (default), the rest grouped by provider. Currently unavailable models are marked 「当前不可用」; selecting one turns the dropdown red with the hint 「该模型当前不可用，派任务时会改用备选或主会话模型」, and the setting is kept. A stalled catalog pull reports itself: timeout shows 「模型目录加载超时。」, a not-ready host catalog service shows 「模型目录服务未就绪。」, with an inline 「重试」 button that re-pulls in place; when the host recovers the diagnosis clears and the pull reruns automatically. 「跟随主会话」 sends no model option on delegation. Assignments are not limited by the host's per-session model whitelist. |
+| 推理强度 | First entry 「默认」, the rest are the tiers the chosen model declares; locked to 「跟随」 while the model is 「跟随主会话」. 「默认」 passes only the model, no effort. |
+| 备选模型链 | Each agent has one ordered fallback chain of up to three entries, each = 备选模型 + 备选强度. 「添加备选」 appends, 「×」 removes, and a full chain says 「最多 3 条，已满」; when the main assignment is 「跟随主会话」 the whole chain locks (that delegation also ignores it). Delegations pre-check along the chain: 主指派 → 备选 → 跟随主会话, first available route spawns the child. |
+| 外部工具（只读智能体） | The MCP surface read-only specialists may use, four states: 「全部 / 已选 N 个 / 无 / 未连接」. 「全部」 = the query-class tools of every connected service; the picker groups by connected service and greys out services with 「没有可用工具」; with no connected services the whole row disables. 设计/修复 are fixed to 「全部」 and not clickable. |
+| 一键自检 | Click 「运行自检」 on the 「自检」 card: it checks the delegation channel (子代理通道) and every specialist's model assignment — the main assignment and each fallback get their own 可用/不可用 verdict, 「跟随主会话」 is annotated 「委派时预检」 — and unavailable entries carry a diagnosis with a fix hint (e.g. 「到「备选模型链」移除或更换不可用条目。」). Results stay on screen until the next run; change the config and run it again to re-verify. |
+| 输入框入口行 | The conversation input's model menu gains a 「智能体团队」 row: 「已启用 n/N 名专家」 or 「已停用」, with a master toggle right on the row; re-rendered live, and the row disappears entirely when the host slot is unavailable. |
+
+The fallback chain's three shapes (empty / two entries / full), the scheme-delete confirmation, and the self-check run state:
+
+![备选模型链示意稿：空链、两条备选、加满提示「最多 3 条，已满」，以及删除方案确认弹窗与自检运行态](./design/slim-delegation/img/settings-detail.png)
+
+*Fallback-chain states + scheme-delete confirmation + self-check run · design mock (layout in sync with the current implementation; on-screen wording subject to the actual UI)*
+
+The whole dialog at a narrow width (the self-check card folds with the section):
+
+![窄窗模式下的设置对话框示意稿：左侧导航变窄，「智能体团队」分区与自检卡纵向排布](./design/slim-delegation/img/settings-fill.png)
+
+*The section and self-check card at a narrow width · design mock (layout in sync with the current implementation; on-screen wording subject to the actual UI)*
+
+The input row's two states (side by side):
+
+| Enabled | Disabled |
+| --- | --- |
+| ![输入框模型菜单中的智能体团队行，启用态示意稿](./design/slim-delegation/img/conversation.png) | ![输入框模型菜单中的智能体团队行，停用态示意稿](./design/slim-delegation/img/conversation-off.png) |
+
+*The 「智能体团队」 row: enabled shows 「已启用 5/5 名专家」, disabled shows 「已停用」 · design mock (on-screen wording subject to the actual UI)*
 
 Across the page:
 
@@ -126,6 +199,25 @@ Across the page:
 
 侦察/顾问/观察 children get an **allow mask** (anything not on it is invisible to the model, and tools registered later stay invisible):
 
+```mermaid
+flowchart LR
+    R["只读子代理<br/>侦察 · 顾问 · 观察"]
+    subgraph OK["允许清单（能看到）"]
+        A1["内置只读工具<br/>read / glob / grep / 网络搜索…"]
+        A2["允许服务的查询类 MCP 工具"]
+        A3["纯查询服务整体<br/>context7 · sequential-thinking"]
+    end
+    subgraph NO["清单外（不可见）"]
+        B1["写入 / 执行 / 浏览器<br/>配置 / 消息 / 委派"]
+        B2["带副作用的 MCP 工具"]
+    end
+    R --> A1
+    R --> A2
+    R --> A3
+    R -.->|永远看不到| B1
+    R -.->|永远看不到| B2
+```
+
 - the plugin's built-in read-only candidates (read/glob/grep-style inspection, web search, and similar query-class surfaces — the maintained list is `READ_ONLY_TOOL_CANDIDATES` in [delegation.js](./delegation.js)), intersected with what is actually registered at spawn time;
 - query-class MCP tools (names starting `get_ list_ search_ read_ query_ find_ fetch_ describe_ lookup_`) of the services the agent's 外部工具 setting allows — 「全部」 = every connected service, a list = those services, empty = none;
 - two services are treated as query-only wholesale (`ALWAYS_QUERY_SERVICES` in [config.js](./config.js): `context7`, `sequential-thinking`).
@@ -135,12 +227,13 @@ They can never see write/execute/browser/config/scheduling/messaging/delegation 
 ## FAQ
 
 - **Why don't I see `slim_delegate` in my session?** Delegation mounts only on a parent-less session with 启用智能体团队 on and at least one specialist enabled; delegated children never get the surface. With 智能体团队优先 on, the host's `subagent` tool is hidden instead — `subagent_fork` and `workflow` remain.
-- **The model dropdown is red — what happens on delegation?** The assigned model is currently unavailable. The pre-spawn check switches to the fallback model (备选模型) if configured and available, otherwise to the main session's model; the receipt explains the substitution and your setting is kept.
+- **The model dropdown is red — what happens on delegation?** The assigned model is currently unavailable. The pre-spawn check walks the chain (主指派 → 备选 → 跟随主会话) and the first available route spawns the child; only a fully unavailable chain falls back to the main session's model. The receipt states the route actually used and why each skipped fallback was skipped, and your setting is kept.
 - **The model catalog is stuck at 「正在加载模型目录…」?** A stuck pull says so: 「模型目录加载超时。」 when the pull times out, 「模型目录服务未就绪。」 when the host's catalog service is not ready; the dropdown carries an inline 「重试」 button that re-pulls in place, and when the host recovers the diagnosis clears and the pull reruns automatically — no restart needed.
-- **What if the model fails in the middle of a run?** The child ends with an error notice. If a fallback model is configured and passes the pre-check, the same task is automatically re-delegated once on the fallback (fresh child, name suffix, and a note to check current state first — the failed attempt may have left half-finished changes). Without a fallback, on a failing pre-check, or on a second failure it stops there. Both notices reach the main session.
+- **What if the model fails in the middle of a run?** The child ends with an error notice, and the plugin automatically re-delegates the same task on the first available fallback after the route actually used — a fresh child with a name suffix, carrying the note 「上次尝试运行中失败，可能有半成品改动，先检查现状再继续。」. A chain of N fallbacks tolerates N runtime failures; a cancelled delegation is never revived; and if the whole chain was already exhausted during pre-check there is no fallback left to continue on. Both notices reach the main session.
+- **How do I confirm the current config can actually delegate?** Use the 「一键自检」 card in the settings section: it checks the delegation channel (子代理通道) and every specialist's model assignment (main assignment and each fallback get 可用/不可用 verdicts, 「跟随主会话」 is annotated 「委派时预检」), with diagnoses and fix hints on unavailable entries; results stay until the next run, so change the config and run it again to re-verify.
 - **Can a specialist delegate further?** No. Every plugin-spawned child is a leaf: `subagent`, `subagent_fork`, and `workflow` are masked in every child, regardless of 智能体团队优先.
 - **Do I need to restart DSH after changing settings?** No — settings apply live, including to sessions that are already open. A restart is only needed when the plugin's code changes: install, uninstall, or an ordinary update.
-- **Why can't the observer read my screenshot?** Its assigned model doesn't report image input, so the row shows the grey note 「当前模型不支持图片输入」; if an observer delegation falls back to a non-vision main-session model, the receipt warns about it. `modlens_read_image` still works in that case — a text transcription instead of native vision (requires the modlens plugin).
+- **Why can't the observer read my screenshot?** Its assigned model doesn't report image input, so the row shows the grey note 「当前模型不支持图片输入」; if an observer delegation falls back to a non-vision model (along the chain or to the main session), the receipt warns about it up front. `modlens_read_image` still works in that case — a text transcription instead of native vision (requires the modlens plugin).
 
 ## Known limitations
 
@@ -155,7 +248,7 @@ They can never see write/execute/browser/config/scheduling/messaging/delegation 
 - Per-specialist prompt customization (the upstream inline / @file / append triad) is unsupported: the former extra-instructions field (promptAppend) was removed (ADR 0009), and specialists run on their factory prompt.
 - The upstream runtime hooks (tool-loop-guard, phase-reminder, cache-monitor, and the rest): the DSH plugin surface has no matching event channels.
 - The upstream /killall global delegation abort: no host face; stopping delegation is the settings page's master switch.
-- The aggregated council (the plugin composing councillor agents and merging opinions): depends on a host subagent-messaging face; until it exists there is zero mechanism — the routing section keeps the consensus-review recipe line instead.
+- The aggregated council (the plugin composing councillor agents and merging opinions): depends on a host subagent-messaging face; until it exists there is zero mechanism — the delegation guide keeps the consensus-review recipe line instead.
 - TUI sidebar / companion / ACP external agents: not applicable; ACP's DSH-side counterpart is MCP external tools, covered by the settings page's external-tools picker.
 - The /preset command family: scheme management lives in the settings page; no same-named commands are registered.
 
