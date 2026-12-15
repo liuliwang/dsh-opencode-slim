@@ -46,6 +46,8 @@
   ],
   "scripts": {
     "prepare-test-env": "node scripts/prepare-test-env.mjs",
+    "build:npm-readme": "node scripts/build-npm-readme.mjs",
+    "publish:npm": "node scripts/publish-npm.mjs",
     "check": "node scripts/check-syntax.mjs && node scripts/prepare-test-env.mjs && node --test test/",
     "test": "node scripts/prepare-test-env.mjs && node --test test/"
   },
