@@ -1,6 +1,6 @@
 {
   "name": "dsh-opencode-slim",
-  "version": "1.0.3",
+  "version": "1.1.0",
   "type": "module",
   "description": "Agent delegation for DeepSeek Harness: hand bounded tasks to specialist agents (explorer, oracle, designer, fixer, observer) and pick a model for each. Port of the OpenCode plugin oh-my-opencode-slim.",
   "license": "MIT",

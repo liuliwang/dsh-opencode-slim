@@ -1,0 +1,46 @@
+# npm 发布 workflow：GitHub Actions trusted publishing（OIDC，全程无 token）。
+# 从 v1.1.1 起由本 workflow 发布；v1.1.0 手动首发见 docs/adr/0010。
+name: publish
+
+on:
+  release:
+    types: [published]
+
+# trusted publishing 要求 OIDC id-token 权限（npm ≥11.5.1 / Node ≥22.14）。
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # scripts/publish-npm.mjs 发布前校验本地存在 refs/tags/v{version}
+          # （README 图片 URL 锚定 tag），默认浅克隆不取 tag，必须全量拉取。
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v6
+        with:
+          # Node 24 自带 npm 11.x（trusted publishing 要求 npm ≥11.5.1，
+          # Node 22 自带的 npm 10 不满足）。
+          node-version: 24
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false # release 构建不启用依赖缓存（npm 文档建议）
+
+      - run: npm ci
+
+      - run: npm test
+
+      - name: 幂等守卫——该版本已在 registry 则跳过（手动首发后补建 release 的重放）
+        id: guard
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if npm view "dsh-opencode-slim@$VERSION" version --silent >/dev/null 2>&1; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: npm publish（trusted publishing OIDC）
+        if: steps.guard.outputs.skip != 'true'
+        run: node scripts/publish-npm.mjs
