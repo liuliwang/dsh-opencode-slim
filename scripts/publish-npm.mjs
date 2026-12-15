@@ -3,7 +3,7 @@
 //   npm run publish:npm
 // 需要交互式 TTY：2FA 安全密钥授权与浏览器回调都在当前终端完成。
 import { readFileSync, writeFileSync } from "node:fs";
-import { execSync, spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { buildNpmReadme } from "./build-npm-readme.mjs";
 
 const README = "README.md";
@@ -13,7 +13,8 @@ const version = JSON.parse(readFileSync("package.json", "utf8")).version;
 // tag 必须已存在：npm 变体里的图片 URL 锚定在 v{version} tag 上，tag 缺失会导致 npm 页破图。
 let tagOk = true;
 try {
-  execSync(`git rev-parse --verify --quiet v${version}^{commit}`, { stdio: "pipe" });
+  // 不走 shell：cmd.exe 会把 ^{commit} 的 ^ 当转义符吞掉；refs/tags/ 写法也免转义。
+  execFileSync("git", ["rev-parse", "--verify", "--quiet", `refs/tags/v${version}`], { stdio: "pipe" });
 } catch {
   tagOk = false;
 }
