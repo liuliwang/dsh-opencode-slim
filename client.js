@@ -213,6 +213,13 @@
       '.' + CSS_PREFIX + '-dotrun i:nth-child(3){animation-delay:0.4s}',
       '@keyframes dsh-opencode-slim-dotpulse{0%,100%{opacity:.3}50%{opacity:1}}',
       '@media (prefers-reduced-motion: reduce){.' + CSS_PREFIX + '-dotrun i{animation:none;opacity:1}}',
+      // ticket 29: the delete-confirmation confirm button upgrades to the
+      // danger-solid variant — state-error fill under the inverted primary
+      // label; the cancel button keeps the ghost -btn. The host ships no
+      // danger-solid hover token, so no hover recolor is defined, and the
+      // focus ring stays on the shared -btn:focus-visible rule
+      // (--dsw-focus-ring-color). Overrides the red-ghost -btndanger above.
+      '.' + CSS_PREFIX + '-btndanger{background:var(--dsw-alias-state-error-primary,#ec1313);border:1px solid var(--dsw-alias-state-error-primary,#ec1313);color:var(--dsw-alias-label-primary-foreground,#fff)}',
     ].join('\n');
   }
 
@@ -2221,8 +2228,13 @@
               jsx.jsx('span', { className: CSS_PREFIX + '-acode', children: agent.agent }, 'code'),
             ] }, 'name'),
             // One-line duty brief (ticket 21): resolved through t() so every
-            // face supplies its own wording.
-            jsx.jsx('span', { className: CSS_PREFIX + '-aduty', children: t('agent.' + agent.agent + '.brief') }, 'duty'),
+            // face supplies its own wording. Ticket 29: the title attribute
+            // carries the full duty text as a native (zero-JS) tooltip.
+            jsx.jsx('span', {
+              className: CSS_PREFIX + '-aduty',
+              title: t('agent.' + agent.agent + '.duty'),
+              children: t('agent.' + agent.agent + '.brief'),
+            }, 'duty'),
             readOnly ? jsx.jsx('span', { className: CSS_PREFIX + '-chip', children: t('readOnlyBadge') }, 'chip') : null,
             jsx.jsx(Switch, {
               checked: agent.enabled,

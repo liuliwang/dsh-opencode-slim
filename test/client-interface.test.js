@@ -252,6 +252,23 @@ test('stylesheet uses only theme variables and prefixed classes', () => {
   assert.ok(css.includes('-btn:focus-visible'), 'buttons need a :focus-visible ring');
 });
 
+test('ticket 29: the danger button is a solid state-error fill with no hover recolor', () => {
+  const css = T.clientCss;
+  const rules = [...css.matchAll(/\.dsh-opencode-slim-btndanger\{[^}]*\}/g)].map((m) => m[0]);
+  assert.ok(rules.length >= 1, 'the -btndanger rule exists');
+  const effective = rules.at(-1); // later rules win at equal specificity
+  assert.ok(
+    effective.includes('background:var(--dsw-alias-state-error-primary'),
+    'the solid fill rides the host error token',
+  );
+  assert.ok(
+    effective.includes('color:var(--dsw-alias-label-primary-foreground'),
+    'the label rides the inverted foreground token',
+  );
+  assert.ok(!css.includes('-btndanger:hover'), 'no danger-solid hover token exists — no hover recolor');
+  assert.ok(!css.includes('-btndanger:focus-visible'), 'focus ring stays on the shared -btn rule');
+});
+
 test('harness self-check: mount the probe, find it by role and name, click, assert visible text', async () => {
   const Probe = T.Probe;
   assert.equal(typeof Probe, 'function', 'the factory must expose __test.Probe for the harness self-check');
@@ -618,6 +635,23 @@ test('ticket 21: every specialist card is a name row over a 3-cell grid and a fa
     assert.equal(panel.querySelectorAll('button').length, 1, `${agent}: only the add button on a fresh chain`);
     assert.equal(panel.querySelector('[class*="-fbadd"]').disabled, true, `${agent}: add disabled while the primary follows`);
     assert.ok(panel.textContent.includes(zhDict.fallbackGroupLockNote), `${agent}: group-lock note`);
+  });
+  await view.unmount();
+});
+
+test('ticket 29: the duty line carries the full duty text as its native tooltip title', async () => {
+  const { view } = await mountSection(pageOf(T.defaultConfig(), zhDict, connectedServices()), zhDict);
+  const cards = [...view.container.querySelectorAll('[class*="-card"]')];
+  assert.equal(cards.length, 5);
+  cards.forEach((card, i) => {
+    const agent = T.AGENT_IDS[i];
+    const duty = card.querySelector('[class*="-aduty"]');
+    assert.ok(duty, `${agent}: duty line`);
+    assert.equal(
+      duty.getAttribute('title'),
+      zhDict[`agent.${agent}.duty`],
+      `${agent}: title carries the full duty text (native tooltip)`,
+    );
   });
   await view.unmount();
 });

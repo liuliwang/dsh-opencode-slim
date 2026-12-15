@@ -70,6 +70,10 @@ test('plugins-page meta: zh and en both carry non-empty title and description', 
     assert.equal(typeof dict.meta?.description, 'string');
     assert.ok(dict.meta.description.length > 0, `${lang} meta.description must be non-empty`);
   }
+  // Ticket 29: the plugins-page meta.title follows the section's
+  // 「智能体团队」 naming (spec 2026-12-15 增量决策 6), both languages alike.
+  assert.equal(readJson(path.join('locale', 'zh.json')).meta.title, '智能体团队');
+  assert.equal(readJson(path.join('locale', 'en.json')).meta.title, 'Agent team');
 });
 
 test('LICENSE is MIT; NOTICE records both upstream projects', () => {

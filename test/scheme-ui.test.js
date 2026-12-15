@@ -338,6 +338,18 @@ test('delete confirmation can be cancelled (取消 / Escape / outside) without w
   }
 });
 
+test('ticket 29: the delete confirm button carries the danger-solid variant; cancel stays ghost', async () => {
+  const { view } = await mountSection(multiPage, zhDict);
+  const dialog = await openPopover(view, '删除');
+  assert.ok(dialog.classList.contains(`${T.pluginId}-dialog`), 'the popover keeps the anchored -dialog form');
+  const confirmBtn = getByRole(dialog, 'button', { name: zhDict.schemeConfirm });
+  const cancelBtn = getByRole(dialog, 'button', { name: zhDict.schemeCancel });
+  assert.ok(confirmBtn.classList.contains(`${T.pluginId}-btndanger`), 'confirm button: -btndanger variant');
+  assert.ok(cancelBtn.classList.contains(`${T.pluginId}-btn`), 'cancel stays the ghost -btn');
+  assert.equal(cancelBtn.classList.contains(`${T.pluginId}-btndanger`), false, 'cancel is not danger');
+  await view.unmount();
+});
+
 // ── disabled buttons on the factory scheme ──────────────────────────────────
 
 test('on 默认 the rename and delete buttons are disabled; on a custom scheme they are live', async () => {
