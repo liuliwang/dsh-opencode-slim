@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "智能体委派",
+    "title": "智能体团队",
     "description": "把边界清楚的任务交给专职智能体（侦察、顾问、设计、修复、观察），并按智能体指定模型与推理强度。移植自 OpenCode 插件 oh-my-opencode-slim。"
   }
 }

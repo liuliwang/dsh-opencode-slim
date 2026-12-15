@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Agent Delegation",
+    "title": "Agent team",
     "description": "Hand bounded tasks to specialist agents (explorer, oracle, designer, fixer, observer) and pick a model for each. Ported from the OpenCode plugin oh-my-opencode-slim."
   }
 }
