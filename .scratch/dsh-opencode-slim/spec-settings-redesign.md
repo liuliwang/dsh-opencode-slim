@@ -61,3 +61,42 @@
 - 本增量来自一轮 grilling + 示意稿迭代：四轮推荐制问答锁定骨架 / 锁定态 / 缩进 / 文案治理 / popover / 对话页口径；示意稿六屏（设置页浅深、填充模式含 popover、对话页启停两态）经 check / look 两轮真实渲染检查归零。
 - 模型下拉、外部工具勾选浮层、方案命名输入框等控件全部自写的约束不变（DSH 规定插件不得引用宿主现成控件）。
 - 中英语言表为唯一文案来源；GLOSSARY.md 已同步界面名注记，spec 与 ticket 引用术语时按新表。
+
+## 增量：设置页美化定稿（2026-12-15 grilling 增量）
+
+**Status:** ready-for-agent
+
+> 2026-12-15 追问轮（Q1–Q14）产出的视觉与轻交互定稿。范围：设置分区内部（页级卡、专家卡、自检行、方案弹窗、备选链面板）；不动行为、数据流与委派逻辑。设计图纸已重出并过检：`design/slim-delegation/img/settings.png`（1280 页级卡+专家卡）、`settings-fill.png`（768 填充态）、`settings-detail.png`（新增细节样张屏：备选链面板三态 / 删除确认弹窗 / 自检运行态）。出处：`design/slim-delegation/components/slim-settings.html` 与 `design/slim-delegation/settings-detail.html`；出图命令 `node scripts/render-design-shots.mjs settings`。
+
+### 决策（按主题，Q1–Q14 汇总）
+
+1. **备选链面板**（替代旧「缩进两列」表述）：专家卡底部改为全宽内嵌面板——浅底（bg-embed）+ border-l3 + 圆角 8 + 内距 10/12；首行 caption「备选模型链」（复用 -cellcaption）；每条链一行：序号圆徽标（-fbno，16px，interactive-bg-hover 底、10px 字）+ 备选模型/备选强度两下拉（-trigger，flex:1 均分，无列 caption，语义靠 aria-label）+ 行尾移除钮；下方全宽「添加备选」条（dashed 虚线边，hover 转蓝色，与宿主 models 页空态惯例一致）；空态仅剩引导句 + 添加条；锁定组整面板行置灰、注记行不变；满 3 条时注记「最多 3 条，已满」且添加钮置灰（禁用而非隐藏）。
+2. **移除钮改图标**：-fbremove 由「移除」文字钮改为 22px ghost 图标钮（×，12px 线稿），hover 底 hover-danger、字 state-error；aria-label 保留 `agent.name · 移除 n`。
+3. **方案行**：三个 -ib 图标钮去边框改 ghost（28px 命中区不变，hover 底 interactive-bg-hover）；下拉之后追加「默认」小徽标（复用 -chip；直接复用既有键 schemeNameDefault——方案下拉对出厂方案本就显示「默认」，徽标与下拉名一致，无需新键），解释重命名/删除为何置灰。
+4. **自检行微打磨**：结果块行距统一 4px；状态词上色——「正常」state-success-primary、「不可用」state-error（新类 -docstate + is-ok/is-bad，与 -dot is-bad 同构）；hint 缩进与 dot 中心对齐（padding-left 14px）；运行中按钮文案 doctorRunning 且追加三点脉冲（新类 -dotrun：3 个 4px 圆点 currentColor，opacity 0.3↔1 循环 1.2s 依次延迟 0.2s；`prefers-reduced-motion` 下静止）。
+5. **删除确认钮**：-btndanger 升级为红实底（bg state-error、字 label-primary-foreground），取消钮保持 ghost；弹窗保持锚定 popover 形态（不升居中模态）；宿主无 danger-solid hover 令牌，不定义 hover 变色，focus-visible 用 --dsw-focus-ring-color。
+6. **微交互**：-aduty 增加 title 属性承载职责全文（原生 tooltip，零 JS）；插件 slot 的 meta.title 若仍为旧口径则同步为「智能体团队」。
+7. **不动项**：总开关/优先/策略行（已达标）；页级卡含策略行与自检行共五行，图纸已补齐与实机对齐。
+
+### 图纸类 → 客户端类映射
+
+| 图纸（design 源） | 客户端（client.js） | 说明 |
+|---|---|---|
+| .slim-fb / -fbcap / -fbrow / -fbno / -fbx / -fbadd / -fbnote | -fbpanel / -cellcaption / -fbentry / -fbno / -fbremove / -fbadd / -fbnote | 面板族：结构已在（issue 17/ticket 05），0 CSS，本轮补样式并小幅改构 |
+| .slim-btn / .slim-btnd | -btn / -btndanger | ghost / 红实底 |
+| .slim-ok / .slim-bad（状态词） | -docstate is-ok / is-bad（新增） | 状态词上色 |
+| .slim-dots | -dotrun（新增） | 运行中三点脉冲 |
+| .slim-chip「默认」 | -chip（复用） | 复用既有键 schemeNameDefault（出厂方案在方案下拉已同名显示） |
+| .slim-ib ghost | -ib | 去边框 + hover 底（改样式） |
+| .slim-dres | 结果块容器 | 行距 4px、hint 缩进（改样式） |
+
+### 文案
+
+- 新增双语键：仅 `fallbackEmptyGuide`（主模型不可用时按顺序改用备选。/ Used in order when the primary model is unavailable.）。出厂方案徽标不新增键：复用既有 `schemeNameDefault`（默认 / Default，page copy 已映射为 schemeDefault）。
+- 既有键复用：fallbackChainColumn、fallbackCapNote、fallbackAdd、fallbackRemove、doctorOk、doctorBad、doctorRunning；策略/自检行 desc 以语言表现有 strategyDescription / doctorDescription 为准（图纸措辞仅示意）。
+
+### 增量的 Out of Scope 与测试口径
+
+- 不立 ADR：本轮全部为可逆的视觉与轻交互决策，无不可逆取舍。
+- GLOSSARY.md 不需新增：未引入新领域概念（出厂方案、备选链均为既有术语的界面呈现）。
+- 测试口径沿用面板层 seam：真实渲染断言备选链面板结构（行/徽标/移除钮/添加条/空态引导句/满态禁用）、出厂徽标出现条件（schemeIsFactory）、-aduty title 属性、doctor 状态词类与 -dotrun 元素、meta.title 口径；颜色不断言具体值，由「禁裸色值」扫描门兜底；issue 15/17/21/22 既有测试保持绿。

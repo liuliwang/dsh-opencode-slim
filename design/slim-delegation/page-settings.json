@@ -12,6 +12,12 @@
         "size": "768x800"
       }
     },
+    "settings-detail.html": {
+      "original": {
+        "kind": "dshplugin",
+        "size": "768x1080"
+      }
+    },
     "conversation.html": {
       "original": {
         "kind": "dshplugin",

@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=768">
+  <meta name="dsh-design" content="dshplugin 768x1080">
+  <title>设置细节样张：备选链面板 · 删除确认 · 自检运行态</title>
+  <link rel="stylesheet" href="dsh-shell.css">
+</head>
+<body>
+  <div class="det">
+    <p class="det-cap">样张：设置页细节状态。页级卡与专家卡完整版面见 settings / settings-fill 两屏。</p>
+
+    <h2 class="det-h">备选模型链 · 面板三态</h2>
+    <p class="det-cap">空态：引导句 + 添加条</p>
+    <div class="slim-fb">
+      <div class="slim-fbcap">备选模型链</div>
+      <p class="slim-fbnote">主模型不可用时按顺序改用备选。</p>
+      <button type="button" class="slim-fbadd">添加备选</button>
+    </div>
+    <p class="det-cap">已配两条：序号徽标 + 模型 / 强度 + 移除</p>
+    <div class="slim-fb">
+      <div class="slim-fbcap">备选模型链</div>
+      <div class="slim-fbrow">
+        <span class="slim-fbno">1</span>
+        <button type="button" class="slim-dd"><span>GLM-4.7</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <button type="button" class="slim-dd"><span>默认</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <button type="button" class="slim-fbx" aria-label="移除备选 1"><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <div class="slim-fbrow">
+        <span class="slim-fbno">2</span>
+        <button type="button" class="slim-dd"><span>Kimi K2.5</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <button type="button" class="slim-dd"><span>高</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <button type="button" class="slim-fbx" aria-label="移除备选 2"><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <button type="button" class="slim-fbadd">添加备选</button>
+    </div>
+    <p class="det-cap">已满上限：注记「最多 3 条，已满」，添加条置灰</p>
+    <div class="slim-fb">
+      <div class="slim-fbcap">备选模型链</div>
+      <div class="slim-fbrow">
+        <span class="slim-fbno">1</span>
+        <button type="button" class="slim-dd"><span>GLM-4.7</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <button type="button" class="slim-dd"><span>默认</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <button type="button" class="slim-fbx" aria-label="移除备选 1"><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <div class="slim-fbrow">
+        <span class="slim-fbno">2</span>
+        <button type="button" class="slim-dd"><span>Kimi K2.5</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <button type="button" class="slim-dd"><span>高</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <button type="button" class="slim-fbx" aria-label="移除备选 2"><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <div class="slim-fbrow">
+        <span class="slim-fbno">3</span>
+        <button type="button" class="slim-dd"><span>MiniMax M2</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <button type="button" class="slim-dd"><span>默认</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <button type="button" class="slim-fbx" aria-label="移除备选 3"><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <p class="slim-fbnote">最多 3 条，已满</p>
+      <button type="button" class="slim-fbadd" disabled>添加备选</button>
+    </div>
+
+    <h2 class="det-h">删除确认弹窗</h2>
+    <p class="det-cap">危险确认钮为红色实底；弹窗仍锚定在触发行下方，不升居中模态</p>
+      <div class="det-rel">
+        <div class="det-row">
+          <button type="button" class="slim-dd slim-dd-s"><span>直播排期</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+          <button type="button" class="slim-ib" aria-label="新建方案"><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+          <button type="button" class="slim-ib" aria-label="重命名方案"><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg></button>
+          <button type="button" class="slim-ib" aria-label="删除方案"><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13"/></svg></button>
+        <div class="slim-dlg" role="note">
+          <div class="slim-dt">删除方案「直播排期」？</div>
+          <p class="slim-dm">方案里的模型分配会一并清除，此操作不能撤销。</p>
+        <div class="slim-da">
+            <button type="button" class="slim-btn">取消</button>
+            <button type="button" class="slim-btn slim-btnd">确认删除</button>
+          </div>
+        </div>
+        </div>
+      </div>
+
+    <h2 class="det-h">自检 · 运行中状态</h2>
+    <p class="det-cap">运行中按钮置灰并带三点脉冲；主屏展示的是完成态结果块</p>
+    <div class="det-row">
+      <button type="button" class="slim-btn slim-off">运行中<span class="slim-dots"><i></i><i></i><i></i></span></button>
+    </div>
+  </div>
+
+  <style>
+    .det { width: 768px; box-sizing: border-box; padding: 24px 24px 32px; display: flex; flex-direction: column; gap: 10px; background: var(--dsh-bg); color: var(--dsh-fg); font: 400 14px/1.5 var(--dsh-font); color-scheme: light dark; --slim-muted: light-dark(#62676e, #adb2b8); --slim-red: light-dark(#c93b32, #e5786d); --slim-redhover: light-dark(rgba(201, 59, 50, 0.08), rgba(229, 120, 109, 0.15)); --slim-ok: #22c55e; --slim-popshadow: light-dark(0 8px 24px rgba(0, 0, 0, 0.12), 0 8px 24px rgba(0, 0, 0, 0.4)); }
+    .det .slim-i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; display: block; }
+    .det-h { margin: 14px 0 0; font-size: 14px; font-weight: 600; }
+    .det-cap { margin: 0; font-size: 12px; color: var(--slim-muted); }
+    .det-rel { position: relative; padding-bottom: 140px; }
+    .det-row { position: relative; display: flex; align-items: center; gap: 8px; }
+    .det .slim-dd { height: 30px; border: 1px solid var(--dsh-line); border-radius: var(--dsh-radius-sm); background: var(--dsh-bg); color: var(--dsh-fg); display: inline-flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 8px 0 10px; font-size: 13px; font-family: inherit; cursor: pointer; min-width: 0; width: 100%; box-sizing: border-box; }
+    .det .slim-dd > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .det .slim-dd .slim-i { width: 12px; height: 12px; color: var(--slim-muted); }
+    .det .slim-dd-s { width: auto; min-width: 96px; padding-right: 6px; }
+    .det .slim-ib { width: 28px; height: 28px; border: 0; border-radius: var(--dsh-radius-sm); background: none; color: var(--dsh-fg); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
+    .det .slim-ib .slim-i { width: 14px; height: 14px; }
+    .det .slim-ib:hover { background: var(--dsh-hover); }
+    .det .slim-fb { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--dsh-line); border-radius: var(--dsh-radius-sm); background: var(--dsh-side); padding: 10px 12px; }
+    .det .slim-fbcap { font-size: 12px; line-height: 18px; color: var(--slim-muted); }
+    .det .slim-fbrow { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .det .slim-fbno { flex: none; width: 16px; height: 16px; border-radius: 50%; background: var(--dsh-hover); color: var(--slim-muted); font: 500 10px/16px var(--dsh-font); text-align: center; }
+    .det .slim-fbrow .slim-dd { flex: 1 1 0; width: auto; min-width: 0; }
+    .det .slim-fbx { flex: none; width: 22px; height: 22px; border: 0; border-radius: 6px; background: none; color: var(--slim-muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
+    .det .slim-fbx .slim-i { width: 12px; height: 12px; }
+    .det .slim-fbx:hover { background: var(--slim-redhover); color: var(--slim-red); }
+    .det .slim-fbadd { height: 30px; border: 1px dashed var(--dsh-line); border-radius: var(--dsh-radius-sm); background: none; color: var(--slim-muted); font-size: 12px; font-family: inherit; cursor: pointer; }
+    .det .slim-fbadd:hover { color: var(--dsh-accent); border-color: var(--dsh-accent); }
+    .det .slim-fbadd:disabled { opacity: 0.4; cursor: default; }
+    .det .slim-fbnote { margin: 0; font-size: 12px; line-height: 18px; color: var(--slim-muted); }
+    .det .slim-btn { height: 28px; border: 1px solid var(--dsh-line); border-radius: var(--dsh-radius-sm); background: none; color: var(--dsh-fg); font-size: 12px; font-family: inherit; padding: 0 10px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+    .det .slim-btn.slim-off { opacity: 0.4; cursor: default; }
+    .det .slim-btnd { background: var(--slim-red); border-color: var(--slim-red); color: #ffffff; }
+    .det .slim-dlg { position: absolute; top: calc(100% + 4px); right: 0; width: 300px; box-sizing: border-box; border: 1px solid var(--dsh-line); border-radius: var(--dsh-radius-md); background: var(--dsh-card); box-shadow: var(--slim-popshadow); padding: 14px; z-index: 5; }
+    .det .slim-dt { font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+    .det .slim-dm { margin: 0 0 10px; font-size: 12px; line-height: 18px; color: var(--slim-muted); }
+    .det .slim-da { display: flex; justify-content: flex-end; gap: 8px; }
+    .det .slim-dots { display: inline-flex; align-items: center; gap: 3px; }
+    .det .slim-dots i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; animation: det-pulse 1.2s ease-in-out infinite; }
+    .det .slim-dots i:nth-child(2) { animation-delay: 0.2s; }
+    .det .slim-dots i:nth-child(3) { animation-delay: 0.4s; }
+    @keyframes det-pulse { 0%, 100% { opacity: 0.3; } 50% { opacity: 1; } }
+  </style>
+</body>
+</html>

@@ -12,6 +12,7 @@
       </div>
       <div class="slim-pacts">
         <button type="button" class="slim-dd slim-dd-s"><span>默认</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <span class="slim-chip">默认</span>
         <button type="button" class="slim-ib" aria-label="新建方案" title="新建"><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
         <button type="button" class="slim-ib slim-off" aria-label="重命名方案（默认方案不可重命名）" title="重命名" disabled><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg></button>
         <button type="button" class="slim-ib slim-off" aria-label="删除方案（默认方案不可删除）" title="删除" disabled><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13"/></svg></button>
@@ -33,6 +34,25 @@
       <div class="slim-pop" data-if="pop" role="note">
         打开后只走智能体团队，通用「子智能体」工具不再可用。要继承当前会话上下文，用 <code>subagent_fork</code>；要大规模并行扇出，用 <code>workflow</code>。关掉后恢复子智能体工具。
       </div>
+    </div>
+    <div class="slim-prow">
+      <div class="slim-pinfo">
+        <div class="slim-pt">子智能体调用策略</div>
+        <div class="slim-pd">三档调用倾向：保守少派、标准按文档、激进尽量派</div>
+      </div>
+      <button type="button" class="slim-dd slim-dd-s"><span>标准</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+    </div>
+    <div class="slim-prow">
+      <div class="slim-pinfo">
+        <div class="slim-pt">自检</div>
+        <div class="slim-pd">一键检查委派链路两个通道，结果常驻到下次运行</div>
+      </div>
+      <button type="button" class="slim-btn">运行自检</button>
+    </div>
+    <div class="slim-dres">
+      <div class="slim-dline"><span class="slim-dot"></span><span class="slim-dname">子智能体面</span><span class="slim-ok">正常</span></div>
+      <div class="slim-dline"><span class="slim-dot is-bad"></span><span class="slim-dname">模型面</span><span class="slim-bad">不可用</span></div>
+      <p class="slim-dhint">模型面不可用：未连接模型服务，请到「模型」分区检查。</p>
     </div>
   </section>
 
@@ -59,15 +79,10 @@
         <button type="button" class="slim-dd"><span>全部</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
       </div>
     </div>
-    <div class="slim-sub">
-      <div class="slim-cell">
-        <span class="slim-cap">备选模型</span>
-        <button type="button" class="slim-dd slim-lock"><span>跟随</span></button>
-      </div>
-      <div class="slim-cell">
-        <span class="slim-cap">备选强度</span>
-        <button type="button" class="slim-dd slim-lock"><span>跟随</span></button>
-      </div>
+    <div class="slim-fb">
+      <div class="slim-fbcap">备选模型链</div>
+      <p class="slim-fbnote">主模型不可用时按顺序改用备选。</p>
+      <button type="button" class="slim-fbadd">添加备选</button>
     </div>
   </article>
 
@@ -92,15 +107,21 @@
         <button type="button" class="slim-dd"><span>全部</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
       </div>
     </div>
-    <div class="slim-sub">
-      <div class="slim-cell">
-        <span class="slim-cap">备选模型</span>
+    <div class="slim-fb">
+      <div class="slim-fbcap">备选模型链</div>
+      <div class="slim-fbrow">
+        <span class="slim-fbno">1</span>
         <button type="button" class="slim-dd"><span>GLM-4.7</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
-      </div>
-      <div class="slim-cell">
-        <span class="slim-cap">备选强度</span>
         <button type="button" class="slim-dd"><span>默认</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <button type="button" class="slim-fbx" aria-label="移除备选 1"><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>
+      <div class="slim-fbrow">
+        <span class="slim-fbno">2</span>
+        <button type="button" class="slim-dd"><span>Kimi K2.5</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <button type="button" class="slim-dd"><span>高</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <button type="button" class="slim-fbx" aria-label="移除备选 2"><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <button type="button" class="slim-fbadd">添加备选</button>
     </div>
   </article>
 
@@ -125,15 +146,15 @@
         <button type="button" class="slim-dd slim-fix"><span>全部</span></button>
       </div>
     </div>
-    <div class="slim-sub">
-      <div class="slim-cell">
-        <span class="slim-cap">备选模型</span>
+    <div class="slim-fb">
+      <div class="slim-fbcap">备选模型链</div>
+      <div class="slim-fbrow">
+        <span class="slim-fbno">1</span>
         <button type="button" class="slim-dd"><span>跟随主会话</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
-      </div>
-      <div class="slim-cell">
-        <span class="slim-cap">备选强度</span>
         <button type="button" class="slim-dd slim-lock"><span>跟随</span></button>
+        <button type="button" class="slim-fbx" aria-label="移除备选 1"><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>
+      <button type="button" class="slim-fbadd">添加备选</button>
     </div>
   </article>
 
@@ -159,15 +180,15 @@
       </div>
       <div class="slim-alert">该模型当前不可用，派任务时会改用备选或主会话模型</div>
     </div>
-    <div class="slim-sub">
-      <div class="slim-cell">
-        <span class="slim-cap">备选模型</span>
+    <div class="slim-fb">
+      <div class="slim-fbcap">备选模型链</div>
+      <div class="slim-fbrow">
+        <span class="slim-fbno">1</span>
         <button type="button" class="slim-dd"><span>MiniMax M2</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
-      </div>
-      <div class="slim-cell">
-        <span class="slim-cap">备选强度</span>
         <button type="button" class="slim-dd"><span>默认</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <button type="button" class="slim-fbx" aria-label="移除备选 1"><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>
+      <button type="button" class="slim-fbadd">添加备选</button>
     </div>
   </article>
 
@@ -193,21 +214,21 @@
       </div>
       <div class="slim-vnote">当前模型不支持图片输入</div>
     </div>
-    <div class="slim-sub">
-      <div class="slim-cell">
-        <span class="slim-cap">备选模型</span>
+    <div class="slim-fb">
+      <div class="slim-fbcap">备选模型链</div>
+      <div class="slim-fbrow">
+        <span class="slim-fbno">1</span>
         <button type="button" class="slim-dd"><span>跟随主会话</span><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
-      </div>
-      <div class="slim-cell">
-        <span class="slim-cap">备选强度</span>
         <button type="button" class="slim-dd slim-lock"><span>跟随</span></button>
+        <button type="button" class="slim-fbx" aria-label="移除备选 1"><svg class="slim-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>
+      <button type="button" class="slim-fbadd">添加备选</button>
     </div>
   </article>
 </div>
 
 <style>
-.slim-set { display: flex; flex-direction: column; gap: 12px; color: var(--dsh-fg); font: 400 14px/1.5 var(--dsh-font); color-scheme: light dark; --slim-muted: light-dark(#62676e, #adb2b8); --slim-red: light-dark(#c93b32, #e5786d); --slim-popshadow: light-dark(0 8px 24px rgba(0, 0, 0, 0.12), 0 8px 24px rgba(0, 0, 0, 0.4)); }
+.slim-set { display: flex; flex-direction: column; gap: 12px; color: var(--dsh-fg); font: 400 14px/1.5 var(--dsh-font); color-scheme: light dark; --slim-muted: light-dark(#62676e, #adb2b8); --slim-red: light-dark(#c93b32, #e5786d); --slim-redhover: light-dark(rgba(201, 59, 50, 0.08), rgba(229, 120, 109, 0.15)); --slim-ok: #22c55e; --slim-popshadow: light-dark(0 8px 24px rgba(0, 0, 0, 0.12), 0 8px 24px rgba(0, 0, 0, 0.4)); }
 .slim-set .slim-i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; display: block; }
 .slim-set .slim-h2 { margin: 0; font-size: 16px; font-weight: 600; }
 .slim-set .slim-intro { margin: 2px 0 0; font-size: 13px; color: var(--slim-muted); }
@@ -221,8 +242,9 @@
 .slim-set .slim-pacts { display: flex; align-items: center; gap: 8px; flex: none; }
 .slim-set .slim-q { width: 24px; height: 24px; padding: 0; border: 0; background: none; color: var(--slim-muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; border-radius: 50%; }
 .slim-set .slim-q .slim-i { width: 14px; height: 14px; }
-.slim-set .slim-ib { width: 28px; height: 28px; border: 1px solid var(--dsh-line); border-radius: var(--dsh-radius-sm); background: none; color: var(--dsh-fg); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
+.slim-set .slim-ib { width: 28px; height: 28px; border: 0; border-radius: var(--dsh-radius-sm); background: none; color: var(--dsh-fg); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
 .slim-set .slim-ib .slim-i { width: 14px; height: 14px; }
+.slim-set .slim-ib:hover { background: var(--dsh-hover); }
 .slim-set .slim-ib.slim-off { opacity: 0.4; cursor: default; }
 .slim-set .slim-dd { height: 30px; border: 1px solid var(--dsh-line); border-radius: var(--dsh-radius-sm); background: var(--dsh-bg); color: var(--dsh-fg); display: inline-flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 8px 0 10px; font-size: 13px; font-family: inherit; cursor: pointer; min-width: 0; width: 100%; box-sizing: border-box; }
 .slim-set .slim-dd > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -245,7 +267,32 @@
 .slim-set .slim-chip { flex: none; font-size: 12px; line-height: 1; color: var(--slim-muted); border: 1px solid var(--dsh-line); border-radius: 4px; padding: 2px 6px; }
 .slim-set .slim-space { flex: 1 1 auto; }
 .slim-set .slim-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px 12px; }
-.slim-set .slim-sub { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; padding-left: 14px; margin-left: 2px; border-left: 1px solid var(--dsh-line); }
+.slim-set .slim-fb { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--dsh-line); border-radius: var(--dsh-radius-sm); background: var(--dsh-side); padding: 10px 12px; }
+.slim-set .slim-fbcap { font-size: 12px; line-height: 18px; color: var(--slim-muted); }
+.slim-set .slim-fbrow { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.slim-set .slim-fbno { flex: none; width: 16px; height: 16px; border-radius: 50%; background: var(--dsh-hover); color: var(--slim-muted); font: 500 10px/16px var(--dsh-font); text-align: center; }
+.slim-set .slim-fbrow .slim-dd { flex: 1 1 0; width: auto; min-width: 0; }
+.slim-set .slim-fbx { flex: none; width: 22px; height: 22px; border: 0; border-radius: 6px; background: none; color: var(--slim-muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
+.slim-set .slim-fbx .slim-i { width: 12px; height: 12px; }
+.slim-set .slim-fbx:hover { background: var(--slim-redhover); color: var(--slim-red); }
+.slim-set .slim-fbadd { height: 30px; border: 1px dashed var(--dsh-line); border-radius: var(--dsh-radius-sm); background: none; color: var(--slim-muted); font-size: 12px; font-family: inherit; cursor: pointer; }
+.slim-set .slim-fbadd:hover { color: var(--dsh-accent); border-color: var(--dsh-accent); }
+.slim-set .slim-fbnote { margin: 0; font-size: 12px; line-height: 18px; color: var(--slim-muted); }
+.slim-set .slim-btn { height: 28px; border: 1px solid var(--dsh-line); border-radius: var(--dsh-radius-sm); background: none; color: var(--dsh-fg); font-size: 12px; font-family: inherit; padding: 0 10px; cursor: pointer; }
+.slim-set .slim-btn.slim-off { opacity: 0.4; cursor: default; }
+.slim-set .slim-dres { display: flex; flex-direction: column; gap: 4px; padding: 0 16px 12px; }
+.slim-set .slim-dline { display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 18px; }
+.slim-set .slim-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--slim-ok); }
+.slim-set .slim-dot.is-bad { background: var(--slim-red); }
+.slim-set .slim-dname { color: var(--dsh-fg); white-space: nowrap; }
+.slim-set .slim-ok { color: var(--slim-ok); }
+.slim-set .slim-bad { color: var(--slim-red); }
+.slim-set .slim-dhint { margin: 0; padding-left: 14px; font-size: 12px; line-height: 18px; color: var(--slim-muted); }
+.slim-set .slim-dots { display: inline-flex; align-items: center; gap: 3px; }
+.slim-set .slim-dots i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; animation: slim-pulse 1.2s ease-in-out infinite; }
+.slim-set .slim-dots i:nth-child(2) { animation-delay: 0.2s; }
+.slim-set .slim-dots i:nth-child(3) { animation-delay: 0.4s; }
+@keyframes slim-pulse { 0%, 100% { opacity: 0.3; } 50% { opacity: 1; } }
 .slim-set .slim-cell { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .slim-set .slim-cap { font-size: 12px; color: var(--slim-muted); }
 .slim-set .slim-alert { grid-column: 1 / -1; font-size: 12px; color: var(--slim-red); }
