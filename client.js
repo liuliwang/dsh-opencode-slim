@@ -75,9 +75,14 @@
       '.' + CSS_PREFIX + '-select:disabled{opacity:.4;cursor:default}',
       '.' + CSS_PREFIX + '-btn{height:28px;border:1px solid var(--dsw-alias-border-l3);border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary);padding:0 10px;font-size:12px;line-height:18px;cursor:pointer}',
       '.' + CSS_PREFIX + '-btn:disabled{opacity:.4;cursor:default}',
-      '.' + CSS_PREFIX + '-ib{width:28px;height:28px;flex:none;border:1px solid var(--dsw-alias-border-l3);border-radius:8px;background:none;color:var(--dsw-alias-label-primary);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0}',
+      // ticket 27: ghost icon buttons — no border, the host interactive hover
+      // token paints the light fill on enabled buttons only (the greyed
+      // factory-scheme pair keeps its flat look). The 28px hit area, the
+      // default focus ring and the disabled dimming stay untouched.
+      '.' + CSS_PREFIX + '-ib{width:28px;height:28px;flex:none;border:none;border-radius:8px;background:none;color:var(--dsw-alias-label-primary);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0}',
       '.' + CSS_PREFIX + '-ib:disabled{opacity:.4;cursor:default}',
       '.' + CSS_PREFIX + '-ib svg{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;display:block}',
+      '.' + CSS_PREFIX + '-ib:not(:disabled):hover{background:var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.25))}',
       '.' + CSS_PREFIX + '-btn:focus-visible,' + CSS_PREFIX + '-select:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}',
       // ticket 03: scheme dropdown + popovers (plugin-written per spec H).
       '.' + CSS_PREFIX + '-card{position:relative;flex-wrap:wrap}',
@@ -3018,6 +3023,14 @@
                 menuLabel: t('schemeMenuTrigger'),
                 onSelect: function (id) { props.actions.selectScheme(id); },
               }, 'dropdown'),
+              // Ticket 27: the protected factory scheme explains why 重命名/
+              // 删除 are greyed with a 默认 chip right after the dropdown —
+              // the same readonly-chip class and the same schemeNameDefault
+              // key the dropdown's factory label renders. No new dictionary
+              // keys; non-factory schemes render no badge.
+              page.schemeIsFactory
+                ? jsx.jsx('span', { className: CSS_PREFIX + '-chip', children: t('schemeNameDefault') }, 'factory-badge')
+                : null,
               jsx.jsx('button', {
                 type: 'button',
                 className: CSS_PREFIX + '-ib',

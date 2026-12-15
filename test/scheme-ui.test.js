@@ -368,6 +368,28 @@ test('on 默认 the rename and delete buttons are disabled; on a custom scheme t
   await view.unmount();
 });
 
+// ── factory badge (ticket 27) ───────────────────────────────────────────────
+
+test('factory scheme: 默认 badge rides the action cluster right after the dropdown', async () => {
+  const { view } = await mountSection(factoryPage, zhDict);
+  const container = view.container;
+  const trigger = getByRole(container, 'button', { name: zhDict.schemeLabel });
+  const acts = trigger.closest('[class*="-pacts"]');
+  const badge = acts.querySelector('[class*="-chip"]');
+  assert.ok(badge, 'the factory scheme shows the 默认 badge');
+  assert.equal(badge.textContent, zhDict.schemeNameDefault, 'badge copy shares the dropdown factory-label key (schemeNameDefault)');
+  assert.equal(badge.previousElementSibling, trigger.closest('[class*="-menu"]'), 'the badge follows the dropdown');
+  await view.unmount();
+});
+
+test('custom scheme: no 默认 badge in the action cluster', async () => {
+  const { view } = await mountSection(multiPage, zhDict);
+  const trigger = getByRole(view.container, 'button', { name: zhDict.schemeLabel });
+  const acts = trigger.closest('[class*="-pacts"]');
+  assert.equal(acts.querySelector('[class*="-chip"]'), null, 'non-factory schemes carry no badge');
+  await view.unmount();
+});
+
 // ── apply()-level wiring: actions plan and perform real writes ──────────────
 
 function makeFakeForm(initialState) {
