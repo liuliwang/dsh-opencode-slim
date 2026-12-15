@@ -706,3 +706,92 @@ test('ticket 05: a full chain disables the add control and shows the cap note', 
   assert.equal(fallbackPanel(view, 'explorer').textContent.includes(zhDict.fallbackCapNote), true);
   await view.unmount();
 });
+
+// ── ticket 26: panel visuals (empty guide, icon remove, lock grey-out) ──────
+
+test('ticket 26: an empty chain renders the guide sentence, not a row area', async () => {
+  // Locked-empty (a fresh config): guide + lock note + disabled add, no rows.
+  const { view } = await mountSection(pageOf(T.defaultConfig(), zhDict, readyCatalog()), zhDict);
+  let panel = fallbackPanel(view, 'explorer');
+  assert.equal(panel.querySelector('[class*="-fbrows"]'), null, 'no row area on an empty chain');
+  assert.equal(panel.textContent.includes(zhDict.fallbackEmptyGuide), true, 'the guide explains the panel');
+  assert.equal(panel.textContent.includes(zhDict.fallbackGroupLockNote), true, 'the lock note keeps its copy');
+  assert.equal(fallbackAdd(view, 'explorer').disabled, true, 'the add bar stays locked with the group');
+  await view.unmount();
+
+  // Unlocked-empty: the guide remains, the add bar is live, no cap note.
+  const unlocked = configWith('oracle', { model: { provider: 'openai', model: 'gpt-6' } });
+  const view2 = await mountSection(pageOf(unlocked, zhDict, readyCatalog()), zhDict);
+  panel = fallbackPanel(view2.view, 'oracle');
+  assert.equal(panel.querySelector('[class*="-fbrows"]'), null);
+  assert.equal(panel.textContent.includes(zhDict.fallbackEmptyGuide), true);
+  assert.equal(panel.textContent.includes(zhDict.fallbackCapNote), false);
+  assert.equal(fallbackAdd(view2.view, 'oracle').disabled, false);
+  await view2.view.unmount();
+});
+
+test('ticket 26: each row is a number badge, two dropdowns and an × icon remove', async () => {
+  const config = configWith('explorer', {
+    model: { provider: 'openai', model: 'gpt-6' },
+    fallbacks: [
+      { provider: 'openai', model: 'gpt-5', effort: 'default' },
+      { provider: 'anthropic', model: 'claude', effort: 'default' },
+    ],
+  });
+  const { view } = await mountSection(pageOf(config, zhDict, readyCatalog()), zhDict);
+  const rows = fallbackPanel(view, 'explorer').querySelectorAll('[class*="-fbentry"]');
+  assert.equal(rows.length, 2);
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    const badge = row.querySelector('[class*="-fbno"]');
+    assert.equal(badge.textContent, String(i + 1), 'the badge carries the 1-based order');
+    assert.equal(getAllByRole(row, 'button', { name: zhDict.fallbackModelColumn }).length, 1, 'one model dropdown per row');
+    assert.equal(getAllByRole(row, 'button', { name: zhDict.fallbackEffortColumn }).length, 1, 'one effort dropdown per row');
+    const remove = row.querySelector('[class*="-fbremove"]');
+    assert.equal(
+      remove.getAttribute('aria-label'),
+      `${zhDict['agent.explorer.name']} · ${zhDict.fallbackRemove} ${i + 1}`,
+      'the aria-label keeps the agent · 移除 n format',
+    );
+    assert.equal(remove.textContent.trim(), '', 'the remove control is an icon button: no 「移除」 text');
+    assert.notEqual(remove.querySelector('svg'), null, 'the remove control draws the × glyph');
+  }
+  assert.equal(
+    fallbackPanel(view, 'explorer').textContent.includes(zhDict.fallbackEmptyGuide),
+    false,
+    'the guide is an empty-state-only line',
+  );
+  await view.unmount();
+});
+
+test('ticket 26: a locked group greys the whole panel out; unlocking removes it', async () => {
+  const { view } = await mountSection(pageOf(T.defaultConfig(), zhDict, readyCatalog()), zhDict);
+  assert.equal(fallbackPanel(view, 'explorer').className.includes('is-locked'), true);
+  await view.unmount();
+
+  const unlocked = configWith('explorer', {
+    model: { provider: 'openai', model: 'gpt-6' },
+    fallbacks: [{ provider: 'anthropic', model: 'claude', effort: 'default' }],
+  });
+  const view2 = await mountSection(pageOf(unlocked, zhDict, readyCatalog()), zhDict);
+  assert.equal(fallbackPanel(view2.view, 'explorer').className.includes('is-locked'), false);
+  await view2.view.unmount();
+});
+
+test('ticket 26: the empty guide is bilingual; the en remove keeps its aria format', async () => {
+  const { view } = await mountSection(pageOf(T.defaultConfig(), enDict, readyCatalog()), enDict);
+  const panel = fallbackPanel(view, 'explorer');
+  assert.equal(panel.textContent.includes(enDict.fallbackEmptyGuide), true);
+  assert.equal(panel.textContent.includes(zhDict.fallbackEmptyGuide), false, 'the zh copy never leaks into an en face');
+  await view.unmount();
+
+  const seeded = configWith('oracle', {
+    model: { provider: 'openai', model: 'gpt-6' },
+    fallbacks: [{ provider: 'anthropic', model: 'claude', effort: 'default' }],
+  });
+  const view2 = await mountSection(pageOf(seeded, enDict, readyCatalog()), enDict);
+  const remove = fallbackRemove(view2.view, 'oracle', 1);
+  assert.equal(remove.getAttribute('aria-label'), `${enDict['agent.oracle.name']} · ${enDict.fallbackRemove} 1`);
+  assert.equal(remove.textContent.trim(), '', 'the en face draws the same × glyph');
+  await view2.view.unmount();
+});

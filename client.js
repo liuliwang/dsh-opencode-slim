@@ -168,9 +168,10 @@
       '.' + CSS_PREFIX + '-pacts{position:relative;display:flex;align-items:center;gap:8px;flex:none}',
       '.' + CSS_PREFIX + '-sechead{margin:0 2px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:20px;font-weight:400}',
       // ticket 21: the specialist card stacks vertically — a name row over a
-      // 3-cell grid (模型 / 推理强度 / 外部工具) and an indented 2-cell sub row
-      // (备选模型 / 备选强度). The old flex -card rules above are overridden
-      // here; position:relative survives for the popovers.
+      // 3-cell grid (模型 / 推理强度 / 外部工具) with the fallback chain panel
+      // below (ticket 26 hosts the chain itself; the indent row is gone).
+      // The old flex -card rules above are overridden here; position:relative
+      // survives for the popovers.
       '.' + CSS_PREFIX + '-card{display:block}',
       '.' + CSS_PREFIX + '-arow{display:flex;align-items:center;gap:8px;margin-bottom:10px}',
       '.' + CSS_PREFIX + '-aname{font-weight:600;white-space:nowrap}',
@@ -178,8 +179,8 @@
       '.' + CSS_PREFIX + '-aduty{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}',
       '.' + CSS_PREFIX + '-chip{flex:none;border:1px solid var(--dsw-alias-border-l3);border-radius:4px;padding:2px 6px;color:var(--dsw-alias-label-caption);font-size:12px;line-height:1;white-space:nowrap}',
       '.' + CSS_PREFIX + '-agrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 12px}',
-      '.' + CSS_PREFIX + '-asub{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;margin-top:10px;margin-left:2px;padding-left:14px;border-left:1px solid var(--dsw-alias-border-l3)}',
-      '.' + CSS_PREFIX + '-agrid .' + CSS_PREFIX + '-cell,.' + CSS_PREFIX + '-asub .' + CSS_PREFIX + '-cell{min-width:0;max-width:none}',
+      '.' + CSS_PREFIX + '-asub{display:block;margin-top:10px}',
+      '.' + CSS_PREFIX + '-agrid .' + CSS_PREFIX + '-cell{min-width:0;max-width:none}',
       '.' + CSS_PREFIX + '-muted .' + CSS_PREFIX + '-agrid,.' + CSS_PREFIX + '-muted .' + CSS_PREFIX + '-asub{opacity:.4}',
       // ticket 04 (upstream-parity): the one-shot self-check — a full-width
       // result block under its page row; verdict dots ride the state tokens.
@@ -198,6 +199,26 @@
       '.' + CSS_PREFIX + '-probechevron{display:inline-flex}',
       '.' + CSS_PREFIX + '-probechevron svg{width:12px;height:12px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;transition:transform .15s ease}',
       '.' + CSS_PREFIX + '-doctor.is-empty{display:none}',
+      // ticket 26 (spec 2026-12-15 美化定稿 决策 1+2): the fallback chain
+      // panel — an embedded full-width card with caption, numbered rows and
+      // a dashed add bar; the remove control is a 22px × ghost icon.
+      '.' + CSS_PREFIX + '-fbpanel{display:flex;flex-direction:column;gap:8px;background:var(--dsw-alias-bg-embed,rgba(127,127,127,.14));border:1px solid var(--dsw-alias-border-l3);border-radius:8px;padding:10px 12px}',
+      '.' + CSS_PREFIX + '-fbpanel.is-locked{opacity:.4}',
+      '.' + CSS_PREFIX + '-fbrows{display:flex;flex-direction:column;gap:8px}',
+      '.' + CSS_PREFIX + '-fbentry{display:flex;align-items:center;gap:8px;min-width:0}',
+      '.' + CSS_PREFIX + '-fbno{flex:none;width:16px;height:16px;border-radius:50%;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-size:10px;line-height:16px;font-weight:500;text-align:center}',
+      '.' + CSS_PREFIX + '-fbentry .' + CSS_PREFIX + '-menu{flex:1 1 0;min-width:0;width:auto}',
+      '.' + CSS_PREFIX + '-fbentry .' + CSS_PREFIX + '-trigger{width:100%;max-width:none;min-width:0}',
+      '.' + CSS_PREFIX + '-fbremove{flex:none;width:22px;height:22px;border:none;border-radius:6px;background:none;color:var(--dsw-alias-label-secondary);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0}',
+      '.' + CSS_PREFIX + '-fbremove svg{width:12px;height:12px;display:block;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}',
+      '.' + CSS_PREFIX + '-fbremove:not(:disabled):hover{background:var(--dsw-alias-hover-danger);color:var(--dsw-alias-state-error-primary)}',
+      '.' + CSS_PREFIX + '-fbremove:disabled{opacity:.4;cursor:default}',
+      '.' + CSS_PREFIX + '-fbremove:focus-visible,.' + CSS_PREFIX + '-fbadd:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}',
+      '.' + CSS_PREFIX + '-fbadd{width:100%;height:30px;border:1px dashed var(--dsw-alias-border-l3);border-radius:8px;background:none;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;cursor:pointer;padding:0}',
+      '.' + CSS_PREFIX + '-fbadd:not(:disabled):hover{color:var(--dsw-alias-state-business-primary);border-color:var(--dsw-alias-state-business-primary)}',
+      '.' + CSS_PREFIX + '-fbadd:disabled{opacity:.4;cursor:default}',
+      '.' + CSS_PREFIX + '-fbnotes{display:flex;flex-direction:column;gap:2px}',
+      '.' + CSS_PREFIX + '-fbnote{margin:0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}',
       // ticket 28 (spec 2026-12-15 增量决策 4): self-check row polish — the
       // verdict words ride the same state tokens as the dots (word and dot
       // resolve to one color), hints align to the dot center, and a running
@@ -1343,6 +1364,7 @@
     fallbackRemove: '移除',
     fallbackGroupLockNote: '主模型跟随主会话时，备选链不可编辑',
     fallbackCapNote: '最多 3 条，已满',
+    fallbackEmptyGuide: '主模型不可用时按顺序改用备选。',
     fallbackModelColumn: '备选模型',
     fallbackEffortColumn: '备选强度',
     toolsColumn: '外部工具',
@@ -1471,6 +1493,7 @@
     fallbackRemove: 'Remove',
     fallbackGroupLockNote: 'The chain is locked while the primary model follows the main session',
     fallbackCapNote: 'Up to 3 entries',
+    fallbackEmptyGuide: 'Used in order when the primary model is unavailable.',
     fallbackModelColumn: 'Fallback model',
     fallbackEffortColumn: 'Fallback effort',
     toolsColumn: 'External tools',
@@ -2131,7 +2154,9 @@
         // notes as muted lines. Controls reuse the same Dropdown behavior as
         // the primary route; a locked group renders every row with 跟随
         // labels and no menus, an entry with an unset model keeps its effort
-        // half locked (two-stage lock, per entry).
+        // half locked (two-stage lock, per entry). Ticket 26 (spec
+        // 2026-12-15): the remove control is a × icon button and the empty
+        // chain renders the guide sentence instead of a row area.
         var fbEntries = [];
         for (var fbi = 0; fbi < agent.fallbackChain.length; fbi++) {
           // A fresh scope per row: a bare var capture would point every
@@ -2176,13 +2201,14 @@
               }, 'effort'),
               jsx.jsx('button', {
                 type: 'button',
-                className: CSS_PREFIX + '-btn ' + CSS_PREFIX + '-fbremove',
+                className: CSS_PREFIX + '-fbremove',
                 disabled: agent.enabled === false || agent.fallbackLocked === true,
                 'aria-label': agent.name + ' · ' + t('fallbackRemove') + ' ' + entryNo,
                 onClick: typeof props.onRemoveFallback === 'function'
                   ? function () { props.onRemoveFallback(entry.index); }
                   : undefined,
-                children: t('fallbackRemove'),
+                children: jsx.jsx('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true',
+                  children: jsx.jsx('path', { d: 'M6 6l12 12M18 6L6 18' }, 'x') }, 'x'),
               }, 'remove'),
             ] }, 'fb-' + entryNo));
           })(agent.fallbackChain[fbi]);
@@ -2190,11 +2216,14 @@
         var fbNotes = [];
         if (agent.fallbackLocked === true) fbNotes.push(t('fallbackGroupLockNote'));
         if (agent.fallbackFull === true) fbNotes.push(t('fallbackCapNote'));
-        var fbPanel = jsx.jsxs('div', { className: CSS_PREFIX + '-fbpanel', children: [
+        // Ticket 26: the empty chain renders the guide sentence in the rows
+        // slot; a locked group greys the whole panel out (its controls are
+        // disabled below regardless).
+        var fbPanel = jsx.jsxs('div', { className: CSS_PREFIX + '-fbpanel' + (agent.fallbackLocked === true ? ' is-locked' : ''), children: [
           jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('fallbackChainColumn') }, 'cap'),
           fbEntries.length > 0
             ? jsx.jsx('div', { className: CSS_PREFIX + '-fbrows', children: fbEntries }, 'rows')
-            : null,
+            : jsx.jsx('p', { className: CSS_PREFIX + '-fbnote', children: t('fallbackEmptyGuide') }, 'guide'),
           fbNotes.length > 0
             ? jsx.jsx('div', { className: CSS_PREFIX + '-fbnotes', children: fbNotes.map(function (note, ni) {
                 return jsx.jsx('p', { className: CSS_PREFIX + '-fbnote', children: note }, 'n' + ni);
@@ -2202,7 +2231,7 @@
             : null,
           jsx.jsx('button', {
             type: 'button',
-            className: CSS_PREFIX + '-btn ' + CSS_PREFIX + '-fbadd',
+            className: CSS_PREFIX + '-fbadd',
             disabled: agent.enabled === false || agent.fallbackLocked === true || agent.fallbackFull === true,
             'aria-label': t('fallbackAdd'),
             onClick: typeof props.onAddFallback === 'function' ? props.onAddFallback : undefined,
