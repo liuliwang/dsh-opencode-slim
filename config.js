@@ -17,7 +17,7 @@
 //   Scheme      { id: string, name: string, specialists: Record<agent, Assignment> }
 //   Assignment  { enabled: boolean, model: 'inherit' | { provider, model },
 //                 effort: string, fallbacks: Array<{provider, model, effort}>,
-//                 externalTools: 'all' | string[], promptAppend: string }
+//                 externalTools: 'all' | string[] }
 //
 // Read-time normalization (normalizeConfig) repairs anything a hand edit or an
 // older version may have written WITHOUT losing data: unknown fields and
@@ -56,9 +56,6 @@ export function defaultAssignment() {
     // ({provider, model, effort}) or the '' placeholder addFallback writes.
     fallbacks: [],
     externalTools: 'all',
-    // Ticket 03 (upstream-parity): extra instructions appended after the
-    // factory prompt; '' keeps the prompt untouched.
-    promptAppend: '',
   };
 }
 
@@ -116,9 +113,10 @@ export function normalizeAssignment(value) {
   const tools = out.externalTools;
   const validList = Array.isArray(tools) && tools.every((item) => typeof item === 'string');
   out.externalTools = tools === 'all' || validList ? (tools === 'all' ? 'all' : tools.slice()) : 'all';
-  // Ticket 03 (upstream-parity): a non-string promptAppend repairs to '';
-  // a stored string is kept verbatim (no silent trimming at rest).
-  out.promptAppend = typeof out.promptAppend === 'string' ? out.promptAppend : '';
+  // ADR 0009: the per-specialist promptAppend track was removed; a stored
+  // value is dropped so the next whole-schemes write converges the shape
+  // (same one-write convergence as the legacy fallback-slot migration).
+  delete out.promptAppend;
   return out;
 }
 
@@ -418,11 +416,6 @@ export function applyAction(config, action) {
     // lists survive services coming and going (spec B: plain stored values).
     return withSpecialistField(next, action.agent, 'externalTools', value === 'all' ? 'all' : value.slice());
   }
-  if (action.type === 'setPromptAppend') {
-    if (!AGENT_IDS.includes(action.agent)) return null;
-    if (typeof action.value !== 'string') return null;
-    return withSpecialistField(next, action.agent, 'promptAppend', action.value);
-  }
   if (action.type === 'setExternalPolicy') {
     // Service-level read-only confirmation. 'read-only' unlocks a service whose
     // readOnly status could not be determined; 'auto' withdraws it.
@@ -517,8 +510,8 @@ export function planWrite(config, action) {
     return [{ op: 'set', path: ['externalToolPolicies'], value: next.externalToolPolicies }];
   }
   // toggleSpecialist, renameScheme, selectModel, selectEffort,
-  // selectFallbackModel, selectFallbackEffort, addFallback, removeFallback,
-  // setPromptAppend and selectExternalTools only touch the schemes subtree.
+  // selectFallbackModel, selectFallbackEffort, addFallback, removeFallback
+  // and selectExternalTools only touch the schemes subtree.
   return [{ op: 'set', path: ['schemes'], value: next.schemes }];
 }
 

@@ -168,7 +168,6 @@ async function mountSection(page, dict) {
     selectFallbackEffort: (agent, index, effort) => calls.push(['selectFallbackEffort', agent, index, effort]),
     addFallback: (agent) => calls.push(['addFallback', agent]),
     removeFallback: (agent, index) => calls.push(['removeFallback', agent, index]),
-    setPromptAppend: (agent, value) => calls.push(['setPromptAppend', agent, value]),
   };
   const view = await mount(
     jsx(T.DelegationSection, { t: makeT(dict), usePage: () => page, actions: recording }),
@@ -181,10 +180,10 @@ async function mountSection(page, dict) {
 test('the chain panel sits after tools; a fresh row shows an empty locked panel', async () => {
   const { view, calls } = await mountSection(pageOf(T.defaultConfig(), zhDict, readyCatalog()), zhDict);
   // Column order per ticket 21: grid = 模型 | 推理强度 | 外部工具, then the
-  // sub panels = 备选模型链, then 补充说明.
+  // sub panel = 备选模型链.
   const card = modelTrigger(view, 'explorer').closest('[class*="-card"]');
   const captions = [...card.querySelectorAll('[class*="cellcaption"]')].map((el) => el.textContent);
-  assert.deepEqual(captions, ['模型', '推理强度', '外部工具', '备选模型链', '补充说明']);
+  assert.deepEqual(captions, ['模型', '推理强度', '外部工具', '备选模型链']);
 
   const panel = fallbackPanel(view, 'explorer');
   assert.equal(getAllByRole(panel, 'button', { name: zhDict.fallbackModelColumn }).length, 0, 'no entries on a fresh row');
@@ -638,7 +637,6 @@ async function mountLive(initialPage, dict, extraActions = {}) {
     selectFallbackEffort: (agent, index, effort) => calls.push(['selectFallbackEffort', agent, index, effort]),
     addFallback: (agent) => calls.push(['addFallback', agent]),
     removeFallback: (agent, index) => calls.push(['removeFallback', agent, index]),
-    setPromptAppend: (agent, value) => calls.push(['setPromptAppend', agent, value]),
     ...extraActions,
   };
   function LiveSection({ initial }) {
@@ -706,79 +704,5 @@ test('ticket 05: a full chain disables the add control and shows the cap note', 
   const add = fallbackAdd(view, 'explorer');
   assert.equal(add.disabled, true, 'MAX_FALLBACKS entries fill the panel');
   assert.equal(fallbackPanel(view, 'explorer').textContent.includes(zhDict.fallbackCapNote), true);
-  await view.unmount();
-});
-
-// ── ticket 03 (upstream-parity): the extra-instructions editor ──────────────
-// One textarea + explicit save button per agent card; the draft is stored
-// verbatim (no client-side trim), the saved write folds back through the same
-// version-fenced form as every other control.
-
-/** The prompt editor inside one agent card (the only textarea there). */
-function promptEditor(view, agent, dict = zhDict) {
-  const card = modelTrigger(view, agent, dict).closest('[class*="-card"]');
-  const labels = [dict.promptAppendSave, dict.promptAppendSaved];
-  return {
-    area: card.querySelector('textarea'),
-    save: [...card.querySelectorAll('button')].find((el) => labels.includes(el.textContent.trim())),
-  };
-}
-
-test('ticket 03: the editor renders stored prose; a save posts the draft verbatim', async () => {
-  let config = configWith('oracle', { model: { provider: 'openai', model: 'gpt-6' } });
-  config = T.applyAction(config, { type: 'setPromptAppend', agent: 'oracle', value: 'Read the ADRs first.' });
-  const { view, calls } = await mountSection(pageOf(config, zhDict, readyCatalog()), zhDict);
-  const { area, save } = promptEditor(view, 'oracle');
-  assert.equal(area.value, 'Read the ADRs first.', 'the stored prose renders as the draft');
-  assert.equal(save.disabled, true, 'a clean draft has nothing to save');
-
-  await type(area, '  Second prose  ');
-  assert.equal(save.disabled, false, 'an edited draft enables the save');
-  await click(save);
-  assert.deepEqual(calls.find((entry) => entry[0] === 'setPromptAppend'),
-    ['setPromptAppend', 'oracle', '  Second prose  '], 'the draft is stored verbatim, no trim');
-  await view.unmount();
-});
-
-test('ticket 03: the saved write folds back — the save disables and shows 已保存', async () => {
-  // The editor is uncontrolled (onInput + defaultValue, the scheme-dialog
-  // pattern): the seeded prose additionally proves the key remount shows the
-  // stored value, and the fold-back below proves a write re-seeds the editor.
-  let config = configWith('explorer', { model: { provider: 'openai', model: 'gpt-6' } });
-  config = T.applyAction(config, { type: 'setPromptAppend', agent: 'explorer', value: 'Seed prose.' });
-  const { view, calls, setPage } = await mountLive(pageOf(config, zhDict, readyCatalog()), zhDict, {
-    setPromptAppend: (agent, value) => {
-      calls.push(['setPromptAppend', agent, value]);
-      config = T.applyAction(config, { type: 'setPromptAppend', agent, value });
-      setPage(pageOf(config, zhDict, readyCatalog()));
-    },
-  });
-  const before = promptEditor(view, 'explorer');
-  await type(before.area, 'Fold back');
-  assert.equal(before.save.disabled, false, 'the edited draft enables the save');
-  await click(before.save);
-  // The write folded back through the live page: the draft now equals the
-  // stored value, the save is disabled, and the label reads 已保存 (the
-  // simulated realm has timers, but the test finishes before the 2s reset).
-  const after = promptEditor(view, 'explorer');
-  assert.deepEqual(calls.find((entry) => entry[0] === 'setPromptAppend'), ['setPromptAppend', 'explorer', 'Fold back']);
-  assert.equal(after.area.value, 'Fold back');
-  assert.equal(after.save.disabled, true, 'the folded-back draft is clean again');
-  assert.equal(after.save.textContent.trim(), zhDict.promptAppendSaved);
-  await view.unmount();
-});
-
-test('ticket 03: a disabled agent greys the editor out', async () => {
-  const config = configWith('observer', { enabled: false, model: { provider: 'openai', model: 'gpt-6' } });
-  const { view } = await mountSection(pageOf(config, zhDict, readyCatalog()), zhDict);
-  const { area } = promptEditor(view, 'observer');
-  assert.equal(area.disabled, true, 'no editing on a disabled agent');
-  await view.unmount();
-});
-
-test('ticket 03: the editor carries the en copy too', async () => {
-  const { view } = await mountSection(pageOf(T.defaultConfig(), enDict, readyCatalog()), enDict);
-  const { area } = promptEditor(view, 'explorer', enDict);
-  assert.equal(area.getAttribute('placeholder'), enDict.promptAppendPlaceholder);
   await view.unmount();
 });

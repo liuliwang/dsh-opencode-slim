@@ -34,7 +34,6 @@ test('defaultAssignment matches spec B exactly', () => {
     effort: 'default',
     fallbacks: [],
     externalTools: 'all',
-    promptAppend: '',
   });
 });
 
@@ -234,52 +233,6 @@ test('ticket 05: the two-stage lock gates every fallback write, per entry', () =
   assert.equal(planWrite(seeded, { type: 'selectFallbackEffort', agent: 'explorer', index: 0, effort: 'high' }), null);
   assert.deepEqual(planWrite(seeded, { type: 'addFallback', agent: 'explorer' }).map((op) => op.path), [['schemes']]);
   assert.deepEqual(planWrite(seeded, { type: 'removeFallback', agent: 'explorer', index: 0 }).map((op) => op.path), [['schemes']]);
-});
-
-// ── ticket 03 (upstream-parity): per-specialist extra instructions (promptAppend) ──
-
-test('ticket 03: promptAppend stores the string verbatim and repairs non-strings to ""', () => {
-  // A string survives verbatim — stored without trimming (trimming happens
-  // at attach time); normalization must not "tidy" user prose.
-  assert.equal(normalizeAssignment({ promptAppend: '  keep the prose  ' }).promptAppend, '  keep the prose  ');
-  assert.equal(normalizeAssignment({ promptAppend: '多行\n说明' }).promptAppend, '多行\n说明');
-  // Non-strings repair to the default empty string.
-  assert.equal(normalizeAssignment({}).promptAppend, '');
-  assert.equal(normalizeAssignment({ promptAppend: 42 }).promptAppend, '');
-  assert.equal(normalizeAssignment({ promptAppend: null }).promptAppend, '');
-  // The input is never mutated.
-  const raw = { promptAppend: 'x' };
-  const snapshot = cloneJson(raw);
-  normalizeAssignment(raw);
-  assert.deepEqual(raw, snapshot);
-});
-
-test('ticket 03: setPromptAppend writes through withSpecialistField and rejects garbage', () => {
-  const config = applyAction(undefined, { type: 'setPromptAppend', agent: 'oracle', value: 'Read the ADRs first.' });
-  assert.equal(activeSchemeOf(config).specialists.oracle.promptAppend, 'Read the ADRs first.');
-  // Other specialists stay on the default.
-  assert.equal(activeSchemeOf(config).specialists.explorer.promptAppend, '');
-  // Rejection cases: unknown agent, missing/invalid value.
-  assert.equal(applyAction(config, { type: 'setPromptAppend', agent: 'chief', value: 'x' }), null);
-  assert.equal(applyAction(config, { type: 'setPromptAppend', agent: 'oracle', value: 42 }), null);
-  assert.equal(applyAction(config, { type: 'setPromptAppend', agent: 'oracle' }), null);
-  assert.equal(applyAction(config, { type: 'setPromptAppend' }), null);
-  // Writes never mutate the input.
-  const snapshot = cloneJson(config);
-  applyAction(config, { type: 'setPromptAppend', agent: 'oracle', value: 'more' });
-  assert.deepEqual(config, snapshot);
-  // scheme copy and createScheme carry the prose through.
-  const created = applyAction(config, { type: 'createScheme', name: 'Gamma' });
-  const gamma = created.schemes.find((scheme) => scheme.name === 'Gamma');
-  assert.equal(gamma.specialists.oracle.promptAppend, 'Read the ADRs first.');
-});
-
-test('ticket 03: planWrite routes setPromptAppend through the schemes subtree only', () => {
-  const ops = planWrite(undefined, { type: 'setPromptAppend', agent: 'explorer', value: 'one line' });
-  assert.deepEqual(ops.map((op) => op.path), [['schemes']]);
-  // Rejections plan nothing.
-  assert.equal(planWrite(undefined, { type: 'setPromptAppend', agent: 'chief', value: 'x' }), null);
-  assert.equal(planWrite(undefined, { type: 'setPromptAppend', agent: 'explorer', value: 3 }), null);
 });
 
 test('normalizeConfig repairs garbage into the canonical default', () => {

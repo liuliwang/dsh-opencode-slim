@@ -471,16 +471,16 @@ test('zh page renders every row of ticket 02 in order with live switches', async
   assert.equal(getByRole(view.container, 'button', { name: '删除' }).disabled, true, 'the factory scheme cannot be deleted');
   // Button inventory (ticket 04 + 21 + 03): the page card contributes the
   // scheme dropdown trigger + 新建/重命名/删除; every agent card contributes a
-  // model, an effort, an external-tools trigger, the fallback chain panel's
-  // add button, and the extra-instructions save button (the read-write rows'
-  // tools trigger is disabled but still a button; ticket 05 replaced the two
-  // fallback slots with one panel whose entries are created on demand).
+  // model, an effort, an external-tools trigger, and the fallback chain
+  // panel's add button (the read-write rows' tools trigger is disabled but
+  // still a button; ticket 05 replaced the two fallback slots with one panel
+  // whose entries are created on demand).
   // Switches carry role="switch" and are excluded by the filter.
   const schemeButtons = getAllByRole(view.container, 'button').filter((el) => el.getAttribute('role') !== 'switch');
   assert.deepEqual(
     schemeButtons.map((el) => el.getAttribute('aria-label') ?? el.textContent).map((s) => s.slice(0, 4)),
     ['智能体团', '新建', '重命名', '删除', '智能体团', '子智能体', '运行自检', // the second 智能体团 is the ticket 22 help trigger; 子智能体 is the strategy dropdown; 运行自检 is the ticket 04 doctor row
-      ...['侦察', '顾问', '设计', '修复', '观察'].flatMap(() => ['模型', '推理强度', '外部工具', '添加备选', '保存说明'])],
+    ...['侦察', '顾问', '设计', '修复', '观察'].flatMap(() => ['模型', '推理强度', '外部工具', '添加备选'])],
   );
 
   // Switches: master first, then 专家委派优先, then the five specialists in the

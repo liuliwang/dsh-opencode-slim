@@ -300,7 +300,6 @@ test('both copies repair the same corrupted assignment during a toggle', () => {
     effort: 'default',
     fallbacks: [],
     externalTools: 'all',
-    promptAppend: '',
   });
 });
 
@@ -529,7 +528,6 @@ test('selectEffort is rejected while the model follows the main session, in both
       effort: 'high',
       fallbacks: [],
       externalTools: 'all',
-      promptAppend: '',
     });
     // selectModel replaces the whole pair; a later pick of another model keeps
     // the effort untouched (spec B: the two fields are independent).
@@ -587,7 +585,6 @@ test('fallback chain writes agree in both halves and respect the two locks', () 
         { provider: 'anthropic', model: 'claude', effort: 'max' },
       ],
       externalTools: 'all',
-      promptAppend: '',
     }, tag);
     // Second stage on a fresh seed: the group unlocked, but with the entry's
     // own model unset the effort half stays locked (per entry).

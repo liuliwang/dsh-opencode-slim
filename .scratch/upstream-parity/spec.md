@@ -44,3 +44,4 @@
 - 票 05 实现偏差：重派链位由 `spawnArgs.nextRouteIndex` 携带而非进 `pendingChildren`；parent 路由 spawn 设为耗尽态，运行期不再续派（比原「至多一次」更严）。
 - 票 04 as-built：指引行逐坏项各一条；en 分隔符收进词典 `doctorJoin`；空闲态结果区为空的 role="status" live region（既有 status-region 计数断言 +1）。
 - 票 03 as-built：caption 用「补充说明」；显式保存按钮（受控 textarea 的合成 input 事件在本测试 harness 不触发 React onChange）。
+- 票 03 closure（2026-12-15）：promptAppend 全链已被 ADR 0009 整体移除，共同设计决策 1「定制面单轨」随之作废；本 spec 六项的其余五项不受影响，现状见 docs/adr/0009-remove-prompt-append.md。

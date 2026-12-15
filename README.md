@@ -152,6 +152,7 @@ slim_delegate({
 - 客户端半逐字携带宿主半纯配置层的镜像（两者跑在独立 realm）；`test/parity.test.js` 保证逐字节一致。
 - 设置页由插件自行渲染（非自动生成表单）：宿主设置 UI 变形时，分区可能需要跟着调。
 - 每专家的生成参数（temperature、options 等）未支持：宿主的 AgentOptions 面当前只有 `{provider, model, reasoningEffort?}`，插件不假装支持。
+- 每专家的提示词定制（上游的 inline / @文件 / 追加三轨）不提供：曾经的补充说明（promptAppend）已移除（ADR 0009），专家按出厂提示词运行。
 - 上游的运行期 hooks（tool-loop-guard、phase-reminder、cache-monitor 等）：DSH 插件面没有对应的事件通道。
 - 上游的 /killall 全局中止委派：无宿主面；停止委派用设置页的总开关。
 - council 聚合版（插件合成议员代理并聚合意见）：依赖宿主的子代理消息面，未提供前为零机制——委派说明里保留的是共识评审配方行。

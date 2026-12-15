@@ -152,6 +152,7 @@ They can never see write/execute/browser/config/scheduling/messaging/delegation 
 - The client half carries a verbatim copy of the host-half pure config layer (the two run in separate realms); `test/parity.test.js` keeps them byte-identical.
 - The settings page is rendered by the plugin (no auto-generated form): if the host's settings UI changes shape, the section may need adjusting.
 - Per-specialist generation parameters (temperature, options, etc.) are unsupported: the host's AgentOptions face currently carries `{provider, model, reasoningEffort?}` only, and the plugin does not pretend otherwise.
+- Per-specialist prompt customization (the upstream inline / @file / append triad) is unsupported: the former extra-instructions field (promptAppend) was removed (ADR 0009), and specialists run on their factory prompt.
 - The upstream runtime hooks (tool-loop-guard, phase-reminder, cache-monitor, and the rest): the DSH plugin surface has no matching event channels.
 - The upstream /killall global delegation abort: no host face; stopping delegation is the settings page's master switch.
 - The aggregated council (the plugin composing councillor agents and merging opinions): depends on a host subagent-messaging face; until it exists there is zero mechanism — the routing section keeps the consensus-review recipe line instead.

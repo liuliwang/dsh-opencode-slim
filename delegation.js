@@ -583,7 +583,7 @@ function armRuntimeRespawn({ config, getLlm, logger, started, spawnArgs }) {
           const reason = await routeFallbackReason(llm, parentOptions, candidates[index], signal);
           if (reason !== null) continue; // this entry unusable now — try the next
           const respawnId = `slim-${randomUUID()}`;
-          delegation.reserveChild(respawnId, specialist.code, assignment?.externalTools, assignment?.promptAppend);
+          delegation.reserveChild(respawnId, specialist.code, assignment?.externalTools);
           try {
             const respawned = await spawnSpecialist({
               ...spawnArgs,
@@ -776,7 +776,7 @@ export function createDelegateTool({ config, delegation, liveNow, getLlm, subage
       }
 
       const childId = `slim-${randomUUID()}`;
-      delegation.reserveChild(childId, specialist.code, assignment?.externalTools, assignment?.promptAppend);
+      delegation.reserveChild(childId, specialist.code, assignment?.externalTools);
       // The shared spawn context (ticket 18): one object feeds both the
       // original spawn and the ticket-16 respawn watcher, so the parent/
       // subagents/signal/specialist/task/cwd clump is stated once, plus the
@@ -934,19 +934,14 @@ function attachParentSurface(agent, config, delegation, subagents, liveNow, getL
  * before its first request. Nothing else is attached: the child keeps its own
  * tools and gets no delegation surface of its own.
  *
- * Ticket 03 (upstream-parity): the assignment's `promptAppend` rides after
- * the factory prompt (spec C: role prompt + per-specialist extra
- * instructions, single track — the factory text is never replaced). Blank
- * text appends nothing; non-blank text is trimmed once here, at attach time
- * — storage keeps the raw string verbatim (config.js never trims at rest).
+ * ADR 0009: the per-specialist promptAppend append track was removed —
+ * specialists run on the factory prompt alone; the factory text is never
+ * replaced and nothing rides after it.
  */
-function attachSpecialistSection(agent, code, promptAppend) {
+function attachSpecialistSection(agent, code) {
   const systemPrompt = agent.ctx.systemPrompt;
   if (typeof systemPrompt?.section !== 'function') return;
-  let prompt = buildSpecialistPrompt(code);
-  if (typeof promptAppend === 'string' && promptAppend.trim() !== '') {
-    prompt += `\n\n${promptAppend.trim()}`;
-  }
+  const prompt = buildSpecialistPrompt(code);
   agent.ctx.effect(() => {
     const unregisterSection = systemPrompt.section({
       name: 'slim:specialist',
@@ -1117,15 +1112,15 @@ export function wireDelegation(ctx, config) {
   const canListen = typeof ctx?.on === 'function' && typeof ctx?.effect === 'function';
   if (config === undefined || !canListen) return null;
 
-  // childId -> { code, externalTools, promptAppend } (ticket 03)
+  // childId -> { code, externalTools }
   const pendingChildren = new Map();
   const namesByParent = new Map(); // parent agent id -> Set<child name>
   // Parent agent id -> { agent, live, surface }. `agent` is kept so the
   // onGone callback can drop the entry when the session's scope dies.
   const parentSurfaces = new Map();
   const delegation = {
-    reserveChild(childId, code, externalTools, promptAppend) {
-      pendingChildren.set(childId, { code, externalTools, promptAppend });
+    reserveChild(childId, code, externalTools) {
+      pendingChildren.set(childId, { code, externalTools });
     },
     releaseChild(childId) {
       pendingChildren.delete(childId);
@@ -1282,7 +1277,7 @@ export function wireDelegation(ctx, config) {
       if (reserved !== undefined) {
         pendingChildren.delete(agent.id);
         try {
-          attachSpecialistSection(agent, reserved.code, reserved.promptAppend);
+          attachSpecialistSection(agent, reserved.code);
           if (SPECIALISTS[reserved.code]?.readOnly === true) {
             restrictReadOnlyChild(agent, reserved.externalTools, config.externalToolPolicies);
           }

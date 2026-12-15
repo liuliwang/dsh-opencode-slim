@@ -89,7 +89,6 @@ test('selectEffort writes effort; the lock rejects it while the model is inherit
     effort: 'high',
     fallbacks: [],
     externalTools: 'all',
-    promptAppend: '',
   }, 'selectEffort keeps the empty chain intact');
 });
 
