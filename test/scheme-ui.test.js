@@ -318,8 +318,8 @@ test('删除 asks for confirmation with the scheme name, then writes deleteSchem
   assert.ok(dialog.textContent.includes('「写代码」'), 'the confirmation names the scheme');
   assert.equal(document.activeElement.getAttribute('name') ?? '', '', 'no name collision');
   assert.equal(document.activeElement.tagName, 'BUTTON');
-  assert.equal(document.activeElement.textContent, zhDict.schemeConfirm, 'focus lands on the confirm button');
-  await click(getByRole(dialog, 'button', { name: zhDict.schemeConfirm }));
+  assert.equal(document.activeElement.textContent, zhDict.schemeDeleteConfirm, 'focus lands on the confirm button');
+  await click(getByRole(dialog, 'button', { name: zhDict.schemeDeleteConfirm }));
   assert.deepEqual(calls, [['deleteScheme', 'a']]);
   assert.equal(getAllByRole(view.container, 'dialog').length, 0);
   await view.unmount();
@@ -330,7 +330,7 @@ test('delete confirmation can be cancelled (取消 / Escape / outside) without w
     const { view, calls } = await mountSection(multiPage, zhDict);
     const dialog = await openPopover(view, '删除');
     if (close === 'cancel') await click(getByRole(dialog, 'button', { name: zhDict.schemeCancel }));
-    if (close === 'escape') await press(getByRole(dialog, 'button', { name: zhDict.schemeConfirm }), 'Escape');
+    if (close === 'escape') await press(getByRole(dialog, 'button', { name: zhDict.schemeDeleteConfirm }), 'Escape');
     if (close === 'outside') await mouseDown(dom.document.body);
     assert.deepEqual(calls, [], `${close} must not delete`);
     assert.equal(getAllByRole(view.container, 'dialog').length, 0);
@@ -342,7 +342,7 @@ test('ticket 29: the delete confirm button carries the danger-solid variant; can
   const { view } = await mountSection(multiPage, zhDict);
   const dialog = await openPopover(view, '删除');
   assert.ok(dialog.classList.contains(`${T.pluginId}-dialog`), 'the popover keeps the anchored -dialog form');
-  const confirmBtn = getByRole(dialog, 'button', { name: zhDict.schemeConfirm });
+  const confirmBtn = getByRole(dialog, 'button', { name: zhDict.schemeDeleteConfirm });
   const cancelBtn = getByRole(dialog, 'button', { name: zhDict.schemeCancel });
   assert.ok(confirmBtn.classList.contains(`${T.pluginId}-btndanger`), 'confirm button: -btndanger variant');
   assert.ok(cancelBtn.classList.contains(`${T.pluginId}-btn`), 'cancel stays the ghost -btn');

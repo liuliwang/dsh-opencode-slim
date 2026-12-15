@@ -286,7 +286,7 @@ test('dictionaries carry every rendered key, non-empty, in zh and en', () => {
     'nav', 'title', 'intro',
     'schemeLabel', 'schemeDescription', 'schemeNameDefault', 'schemeNew', 'schemeRename', 'schemeDelete',
     'schemeCreateTitle', 'schemeRenameTitle', 'schemeDeleteTitle', 'schemeDeleteMessage',
-    'schemeNamePlaceholder', 'schemeConfirm', 'schemeCancel',
+    'schemeNamePlaceholder', 'schemeConfirm', 'schemeDeleteConfirm', 'schemeCancel',
     'schemeNameHintEmpty', 'schemeNameHintLong', 'schemeNameHintDuplicate', 'schemeMenuTrigger',
     'masterLabel', 'masterDescription', 'specialistsFirstLabel', 'specialistsFirstDescription',
     'specialistsFirstHelp', 'specialistsFirstHelpLabel',

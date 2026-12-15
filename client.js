@@ -1336,10 +1336,11 @@
     schemeDelete: '删除',
     schemeCreateTitle: '新建方案',
     schemeRenameTitle: '重命名方案',
-    schemeDeleteTitle: '删除方案',
-    schemeDeleteMessage: '确定删除「{name}」吗？删除后无法恢复。',
+    schemeDeleteTitle: '删除方案「{name}」？',
+    schemeDeleteMessage: '方案里的模型分配会一并清除，此操作不能撤销。',
     schemeNamePlaceholder: '输入方案名称',
     schemeConfirm: '确定',
+    schemeDeleteConfirm: '确认删除',
     schemeCancel: '取消',
     schemeNameHintEmpty: '名称不能为空',
     schemeNameHintLong: '名称不能超过 40 个字符',
@@ -1465,10 +1466,11 @@
     schemeDelete: 'Delete',
     schemeCreateTitle: 'New scheme',
     schemeRenameTitle: 'Rename scheme',
-    schemeDeleteTitle: 'Delete scheme',
-    schemeDeleteMessage: 'Delete "{name}"? This cannot be undone.',
+    schemeDeleteTitle: 'Delete scheme "{name}"?',
+    schemeDeleteMessage: 'Model assignments in this scheme will be cleared. This cannot be undone.',
     schemeNamePlaceholder: 'Enter a scheme name',
     schemeConfirm: 'Confirm',
+    schemeDeleteConfirm: 'Delete',
     schemeCancel: 'Cancel',
     schemeNameHintEmpty: 'Name cannot be empty',
     schemeNameHintLong: 'Name cannot exceed 40 characters',
@@ -3035,9 +3037,9 @@
           }, 'popover-rename-' + popover.nonce);
         } else if (popover.kind === 'delete') {
           popoverNode = jsx.jsx(ConfirmPopover, {
-            title: t('schemeDeleteTitle'),
+            title: t('schemeDeleteTitle', { name: page.schemeName }),
             message: t('schemeDeleteMessage', { name: page.schemeName }),
-            confirmLabel: t('schemeConfirm'),
+            confirmLabel: t('schemeDeleteConfirm'),
             cancelLabel: t('schemeCancel'),
             onConfirm: function () {
               var schemeId = popover.schemeId;
