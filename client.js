@@ -198,6 +198,21 @@
       '.' + CSS_PREFIX + '-probechevron{display:inline-flex}',
       '.' + CSS_PREFIX + '-probechevron svg{width:12px;height:12px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;transition:transform .15s ease}',
       '.' + CSS_PREFIX + '-doctor.is-empty{display:none}',
+      // ticket 28 (spec 2026-12-15 增量决策 4): self-check row polish — the
+      // verdict words ride the same state tokens as the dots (word and dot
+      // resolve to one color), hints align to the dot center, and a running
+      // button pulses three 4px dots (static under prefers-reduced-motion).
+      '.' + CSS_PREFIX + '-docstate{color:var(--dsw-alias-state-success-primary,#22c55e)}',
+      '.' + CSS_PREFIX + '-docstate.is-ok{color:var(--dsw-alias-state-success-primary,#22c55e)}',
+      '.' + CSS_PREFIX + '-docstate.is-bad{color:var(--dsw-alias-state-danger,#e5484d)}',
+      '.' + CSS_PREFIX + '-doctorline{margin:0}',
+      '.' + CSS_PREFIX + '-doctorhint{margin:0;padding-left:14px}',
+      '.' + CSS_PREFIX + '-dotrun{display:inline-flex;align-items:center;gap:3px;margin-left:6px;vertical-align:middle}',
+      '.' + CSS_PREFIX + '-dotrun i{width:4px;height:4px;border-radius:50%;background:currentColor;animation:dsh-opencode-slim-dotpulse 1.2s ease-in-out infinite}',
+      '.' + CSS_PREFIX + '-dotrun i:nth-child(2){animation-delay:0.2s}',
+      '.' + CSS_PREFIX + '-dotrun i:nth-child(3){animation-delay:0.4s}',
+      '@keyframes dsh-opencode-slim-dotpulse{0%,100%{opacity:.3}50%{opacity:1}}',
+      '@media (prefers-reduced-motion: reduce){.' + CSS_PREFIX + '-dotrun i{animation:none;opacity:1}}',
     ].join('\n');
   }
 
@@ -3131,13 +3146,23 @@
                 var d = page.doctor || { phase: 'idle' };
                 var btnLabel = d.phase === 'running' ? t('doctorRunning')
                   : (d.phase === 'idle' ? t('doctorRun') : t('doctorRerun'));
-                return jsx.jsx('button', {
+                var btnChildren = [btnLabel];
+                if (d.phase === 'running') {
+                  // Ticket 28: the 运行中… label gains a decorative three-dot
+                  // pulse (aria-hidden — the accessible name stays the label).
+                  btnChildren.push(jsx.jsxs('span', { className: CSS_PREFIX + '-dotrun', 'aria-hidden': 'true', children: [
+                    jsx.jsx('i', {}, 'd1'),
+                    jsx.jsx('i', {}, 'd2'),
+                    jsx.jsx('i', {}, 'd3'),
+                  ] }, 'dots'));
+                }
+                return jsx.jsxs('button', {
                   type: 'button',
                   className: CSS_PREFIX + '-btn',
                   'aria-label': btnLabel,
                   disabled: d.phase === 'running',
                   onClick: function () { props.actions.runDoctor(); },
-                  children: btnLabel,
+                  children: btnChildren,
                 }, 'doctorbtn');
               })(),
             ] }, 'acts'),
@@ -3161,7 +3186,7 @@
               lines.push(jsx.jsxs('p', { className: CSS_PREFIX + '-doctorline', children: [
                 jsx.jsx('span', { className: CSS_PREFIX + '-dot' + (result.spawnProvider === true ? '' : ' is-bad'), 'aria-hidden': 'true' }, 'dot'),
                 jsx.jsx('span', { className: CSS_PREFIX + '-doctorname', children: t('doctorFaceSpawn') }, 'name'),
-                jsx.jsx('span', { children: result.spawnProvider === true ? t('doctorOk') : t('doctorBad') }, 'state'),
+                jsx.jsx('span', { className: CSS_PREFIX + '-docstate' + (result.spawnProvider === true ? ' is-ok' : ' is-bad'), children: result.spawnProvider === true ? t('doctorOk') : t('doctorBad') }, 'state'),
               ] }, 'face-spawn'));
               if (result.spawnProvider !== true) {
                 lines.push(jsx.jsx('p', { className: CSS_PREFIX + '-doctorhint', children: t('doctorHintSpawn') }, 'hint-spawn'));
@@ -3169,7 +3194,7 @@
               lines.push(jsx.jsxs('p', { className: CSS_PREFIX + '-doctorline', children: [
                 jsx.jsx('span', { className: CSS_PREFIX + '-dot' + (result.llmService === true ? '' : ' is-bad'), 'aria-hidden': 'true' }, 'dot'),
                 jsx.jsx('span', { className: CSS_PREFIX + '-doctorname', children: t('doctorFaceLlm') }, 'name'),
-                jsx.jsx('span', { children: result.llmService === true ? t('doctorOk') : t('doctorBad') }, 'state'),
+                jsx.jsx('span', { className: CSS_PREFIX + '-docstate' + (result.llmService === true ? ' is-ok' : ' is-bad'), children: result.llmService === true ? t('doctorOk') : t('doctorBad') }, 'state'),
               ] }, 'face-llm'));
               if (result.llmService !== true) {
                 lines.push(jsx.jsx('p', { className: CSS_PREFIX + '-doctorhint', children: t('doctorHintLlm') }, 'hint-llm'));
