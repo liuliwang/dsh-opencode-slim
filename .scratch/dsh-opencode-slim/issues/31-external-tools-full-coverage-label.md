@@ -4,14 +4,14 @@
 
 **Blocked by:** 无（05 已收口）
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [x] 勾满所有可用服务后按钮显示「全部」；断开一个服务后变回「已选 N 个」（N 含下线名，语义见 05）；该服务重连后恢复「全部」（集合恰好相等判定）
 - [x] 勾满后新 MCP 服务连上：保持「已选 N 个」（集合不等），存储内容不变
 - [x] 存储层不变：勾满不写回 `all`（`toggleExternalService` 语义不变，纯函数测试锁定）
 - [x] 覆盖判定落在纯函数层（`config.js` 导出 + `client.js` 逐字镜像，parity 测试保证两侧一致）；UI 测试覆盖：勾满 →「全部」、含 stale 名打破 →「已选 N 个」、重连恢复 →「全部」、新服务连上 → 不恢复、`all`/空列表/未连接/读写行原样
 - [x] `README.md:167` 与 `README.en.md:167` 同步新规则（「全部」两个来源：取值 `all`，或显式列表与当前可用集合恰好相等；后者随连接变化在两态间摆动）
-- [ ] 门禁全绿；实机目检勾满场景（勾满 →「全部」、断开 → 回落）
+- [x] 门禁全绿；实机目检勾满场景（勾满 →「全部」、断开 → 回落）
 
 ## Comments
 
@@ -21,3 +21,4 @@
 - 实现锚点：label 派生 `client.js:1686-1711`（四态分支处加相等判定）；纯函数 `externalToolsState` `client.js:1233-1241`；勾选写回 `toggleExternalService` `client.js:1294-1314`（不动）。
 - ADR 不立：显示逻辑可逆，不满足 ADR 三条门槛；词汇表不加：本变更是行为语义，按 GLOSSARY 头部纪律只进 spec/ticket。
 - 实现（2026-12-15）：判定落为新纯函数 `explicitListEqualsUsable(selected, usable)`（config.js 导出 + client.js 逐字镜像，`__test` 暴露）；label 派生在 partial 分支消费该判定，mode 仍四态（勾满列表仍是 `'partial'`，弹层勾选渲染不受影响）；勾满仍存列表、不写回 `all`。测试：external-tools.test.js 判定矩阵 + 勾满存列表、parity.test.js 双侧电池（精确相等/stale 打破/断线打破/重连恢复/新服务打破）、external-tools-ui.test.js 连接变化四场景、client-interface.test.js 勾满改判「全部」并将原 3-selected 用例改为带 stale 名。门禁 `npm run check` 422/422 绿；实机目检待集成方执行。
+- 集成收口（2026-12-15）：PR #8 squash 合入 main（9defa26），门禁三跑全绿（fixer、集成复核、pre-commit 钩子）。目检按 26–30 同款渲染台走查标准执行（真实 client.js 组件 + 真实浏览器加载）：场景 A（用户实况 5 服务全勾）侦察按钮「全部」，同段顾问/观察（存值 all）与设计/修复（固定）原样；场景 B（断开 github、存储仍 5 个）侦察回落「已选 5 个」。走查夹具教训：合成工具名须命中 `QUERY_TOOL_PREFIXES`（get_/list_/search_/read_/…）或入 `ALWAYS_QUERY_SERVICES` 白名单，否则服务判 `unknown` 不可用（本次首版夹具 `probe_read` 即踩此坑，恰好反向验证了判定器按 spec F 工作）。live GUI（junction 指 main 工作区）刷新页面即可见新按钮语义；用户存储里的勾满列表无需迁移。
