@@ -75,9 +75,14 @@
       '.' + CSS_PREFIX + '-select:disabled{opacity:.4;cursor:default}',
       '.' + CSS_PREFIX + '-btn{height:28px;border:1px solid var(--dsw-alias-border-l3);border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary);padding:0 10px;font-size:12px;line-height:18px;cursor:pointer}',
       '.' + CSS_PREFIX + '-btn:disabled{opacity:.4;cursor:default}',
-      '.' + CSS_PREFIX + '-ib{width:28px;height:28px;flex:none;border:1px solid var(--dsw-alias-border-l3);border-radius:8px;background:none;color:var(--dsw-alias-label-primary);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0}',
+      // ticket 27: ghost icon buttons — no border, the host interactive hover
+      // token paints the light fill on enabled buttons only (the greyed
+      // factory-scheme pair keeps its flat look). The 28px hit area, the
+      // default focus ring and the disabled dimming stay untouched.
+      '.' + CSS_PREFIX + '-ib{width:28px;height:28px;flex:none;border:none;border-radius:8px;background:none;color:var(--dsw-alias-label-primary);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0}',
       '.' + CSS_PREFIX + '-ib:disabled{opacity:.4;cursor:default}',
       '.' + CSS_PREFIX + '-ib svg{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;display:block}',
+      '.' + CSS_PREFIX + '-ib:not(:disabled):hover{background:var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.25))}',
       '.' + CSS_PREFIX + '-btn:focus-visible,' + CSS_PREFIX + '-select:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}',
       // ticket 03: scheme dropdown + popovers (plugin-written per spec H).
       '.' + CSS_PREFIX + '-card{position:relative;flex-wrap:wrap}',
@@ -214,6 +219,21 @@
       '.' + CSS_PREFIX + '-fbadd:disabled{opacity:.4;cursor:default}',
       '.' + CSS_PREFIX + '-fbnotes{display:flex;flex-direction:column;gap:2px}',
       '.' + CSS_PREFIX + '-fbnote{margin:0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}',
+      // ticket 28 (spec 2026-12-15 增量决策 4): self-check row polish — the
+      // verdict words ride the same state tokens as the dots (word and dot
+      // resolve to one color), hints align to the dot center, and a running
+      // button pulses three 4px dots (static under prefers-reduced-motion).
+      '.' + CSS_PREFIX + '-docstate{color:var(--dsw-alias-state-success-primary,#22c55e)}',
+      '.' + CSS_PREFIX + '-docstate.is-ok{color:var(--dsw-alias-state-success-primary,#22c55e)}',
+      '.' + CSS_PREFIX + '-docstate.is-bad{color:var(--dsw-alias-state-danger,#e5484d)}',
+      '.' + CSS_PREFIX + '-doctorline{margin:0}',
+      '.' + CSS_PREFIX + '-doctorhint{margin:0;padding-left:14px}',
+      '.' + CSS_PREFIX + '-dotrun{display:inline-flex;align-items:center;gap:3px;margin-left:6px;vertical-align:middle}',
+      '.' + CSS_PREFIX + '-dotrun i{width:4px;height:4px;border-radius:50%;background:currentColor;animation:dsh-opencode-slim-dotpulse 1.2s ease-in-out infinite}',
+      '.' + CSS_PREFIX + '-dotrun i:nth-child(2){animation-delay:0.2s}',
+      '.' + CSS_PREFIX + '-dotrun i:nth-child(3){animation-delay:0.4s}',
+      '@keyframes dsh-opencode-slim-dotpulse{0%,100%{opacity:.3}50%{opacity:1}}',
+      '@media (prefers-reduced-motion: reduce){.' + CSS_PREFIX + '-dotrun i{animation:none;opacity:1}}',
     ].join('\n');
   }
 
@@ -3035,6 +3055,14 @@
                 menuLabel: t('schemeMenuTrigger'),
                 onSelect: function (id) { props.actions.selectScheme(id); },
               }, 'dropdown'),
+              // Ticket 27: the protected factory scheme explains why 重命名/
+              // 删除 are greyed with a 默认 chip right after the dropdown —
+              // the same readonly-chip class and the same schemeNameDefault
+              // key the dropdown's factory label renders. No new dictionary
+              // keys; non-factory schemes render no badge.
+              page.schemeIsFactory
+                ? jsx.jsx('span', { className: CSS_PREFIX + '-chip', children: t('schemeNameDefault') }, 'factory-badge')
+                : null,
               jsx.jsx('button', {
                 type: 'button',
                 className: CSS_PREFIX + '-ib',
@@ -3147,13 +3175,23 @@
                 var d = page.doctor || { phase: 'idle' };
                 var btnLabel = d.phase === 'running' ? t('doctorRunning')
                   : (d.phase === 'idle' ? t('doctorRun') : t('doctorRerun'));
-                return jsx.jsx('button', {
+                var btnChildren = [btnLabel];
+                if (d.phase === 'running') {
+                  // Ticket 28: the 运行中… label gains a decorative three-dot
+                  // pulse (aria-hidden — the accessible name stays the label).
+                  btnChildren.push(jsx.jsxs('span', { className: CSS_PREFIX + '-dotrun', 'aria-hidden': 'true', children: [
+                    jsx.jsx('i', {}, 'd1'),
+                    jsx.jsx('i', {}, 'd2'),
+                    jsx.jsx('i', {}, 'd3'),
+                  ] }, 'dots'));
+                }
+                return jsx.jsxs('button', {
                   type: 'button',
                   className: CSS_PREFIX + '-btn',
                   'aria-label': btnLabel,
                   disabled: d.phase === 'running',
                   onClick: function () { props.actions.runDoctor(); },
-                  children: btnLabel,
+                  children: btnChildren,
                 }, 'doctorbtn');
               })(),
             ] }, 'acts'),
@@ -3177,7 +3215,7 @@
               lines.push(jsx.jsxs('p', { className: CSS_PREFIX + '-doctorline', children: [
                 jsx.jsx('span', { className: CSS_PREFIX + '-dot' + (result.spawnProvider === true ? '' : ' is-bad'), 'aria-hidden': 'true' }, 'dot'),
                 jsx.jsx('span', { className: CSS_PREFIX + '-doctorname', children: t('doctorFaceSpawn') }, 'name'),
-                jsx.jsx('span', { children: result.spawnProvider === true ? t('doctorOk') : t('doctorBad') }, 'state'),
+                jsx.jsx('span', { className: CSS_PREFIX + '-docstate' + (result.spawnProvider === true ? ' is-ok' : ' is-bad'), children: result.spawnProvider === true ? t('doctorOk') : t('doctorBad') }, 'state'),
               ] }, 'face-spawn'));
               if (result.spawnProvider !== true) {
                 lines.push(jsx.jsx('p', { className: CSS_PREFIX + '-doctorhint', children: t('doctorHintSpawn') }, 'hint-spawn'));
@@ -3185,7 +3223,7 @@
               lines.push(jsx.jsxs('p', { className: CSS_PREFIX + '-doctorline', children: [
                 jsx.jsx('span', { className: CSS_PREFIX + '-dot' + (result.llmService === true ? '' : ' is-bad'), 'aria-hidden': 'true' }, 'dot'),
                 jsx.jsx('span', { className: CSS_PREFIX + '-doctorname', children: t('doctorFaceLlm') }, 'name'),
-                jsx.jsx('span', { children: result.llmService === true ? t('doctorOk') : t('doctorBad') }, 'state'),
+                jsx.jsx('span', { className: CSS_PREFIX + '-docstate' + (result.llmService === true ? ' is-ok' : ' is-bad'), children: result.llmService === true ? t('doctorOk') : t('doctorBad') }, 'state'),
               ] }, 'face-llm'));
               if (result.llmService !== true) {
                 lines.push(jsx.jsx('p', { className: CSS_PREFIX + '-doctorhint', children: t('doctorHintLlm') }, 'hint-llm'));
