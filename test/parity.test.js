@@ -51,6 +51,7 @@ const PAIRED = [
   'isAlwaysQueryService',
   'usableServiceNames',
   'externalToolsState',
+  'explicitListEqualsUsable',
   'serviceRows',
   'toggleExternalService',
   // ticket 10: vision markers — the endpoint payload hardening and the
@@ -827,6 +828,41 @@ test('externalToolsState agrees on every value × snapshot pair', () => {
   same(host.externalToolsState([], snapshots[1]), { mode: 'none', usable: ['github'], selected: [] });
 });
 
+test('explicitListEqualsUsable agrees on every list × usable pair (ticket 31)', () => {
+  const listInputs = [
+    undefined, null, 42, 'garbage', [],
+    ['github'], ['github', 'fetch'], ['github', 'fetch', 'docs'],
+    ['fetch', 'github', 'docs'], ['github', 'github', 'fetch', 'docs'],
+    ['github', 'fetch', 'ghost'], ['ghost'], ['github', 7], [7],
+  ];
+  // One usable set per connectivity shape: the snapshot itself, one usable
+  // service dropped offline, and a newly connected service added on top.
+  const usableInputs = [
+    [], ['github'], ['github', 'fetch', 'docs'],
+    ['github', 'fetch'],
+    ['github', 'fetch', 'docs', 'fresh'],
+  ];
+  for (const selected of listInputs) {
+    for (const usable of usableInputs) {
+      const label = `selected=${JSON.stringify(selected)} usable=${JSON.stringify(usable)}`;
+      assert.equal(
+        mirrored.explicitListEqualsUsable(selected, usable),
+        host.explicitListEqualsUsable(selected, usable),
+        label,
+      );
+    }
+  }
+  // The ticket's four verdicts as contract anchors on the host half: exact
+  // match → true; a stale stored name breaks it; a disconnected usable
+  // service breaks it; the reconnection restores it; a newly connected
+  // usable service breaks it again.
+  const full = ['github', 'fetch', 'docs'];
+  assert.equal(host.explicitListEqualsUsable(full, full), true, 'exact match');
+  assert.equal(host.explicitListEqualsUsable([...full, 'ghost'], full), false, 'a stale stored name breaks equality');
+  assert.equal(host.explicitListEqualsUsable(full, ['github', 'fetch']), false, 'a disconnected usable service breaks equality');
+  assert.equal(host.explicitListEqualsUsable(full, ['github', 'fetch', 'docs']), true, 'the reconnect restores 全部');
+  assert.equal(host.explicitListEqualsUsable(full, ['github', 'fetch', 'docs', 'fresh']), false, 'a newly connected usable service breaks equality');
+});
 test('serviceRows agrees on every snapshot × assignment pair', () => {
   const snapshot = host.normalizeServiceSnapshot(SERVICE_INPUTS.at(-1));
   const assignments = [

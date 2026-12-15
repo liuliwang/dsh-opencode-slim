@@ -464,11 +464,18 @@ test('derivePageState: disabled states and the {n} placeholder localize', () => 
   const page = pageOf(T.defaultConfig(), enDict);
   assert.equal(page.agents[0].modelLabel, 'Follow main session');
   const config = T.normalizeConfig({
-    schemes: [{ id: 'default', specialists: { observer: { externalTools: ['github', 'fetch', 'internal'] } } }],
+    schemes: [{ id: 'default', specialists: { observer: { externalTools: ['github', 'fetch', 'internal', 'ghost'] } } }],
   });
-  // 'internal' stays stored and counts towards N (spec H: N is the stored
-  // list's length, regardless of current connectivity).
-  assert.equal(pageOf(config, enDict, connectedServices()).agents.at(-1).externalLabel, '3 selected');
+  // 'internal' and 'ghost' stay stored and count towards N (spec H: N is the
+  // stored list's length, regardless of current connectivity; ticket 31: the
+  // stale name also breaks the exact-set equality, keeping the count label).
+  assert.equal(pageOf(config, enDict, connectedServices()).agents.at(-1).externalLabel, '4 selected');
+  // Ticket 31: an explicit list equal to the usable set as a set reads 全部
+  // (order does not matter; storage stays the list).
+  const full = T.normalizeConfig({
+    schemes: [{ id: 'default', specialists: { observer: { externalTools: ['internal', 'github', 'fetch'] } } }],
+  });
+  assert.equal(pageOf(full, enDict, connectedServices()).agents.at(-1).externalLabel, 'All');
 });
 
 // ── component rendering (zh) ────────────────────────────────────────────────

@@ -152,6 +152,67 @@ test('button states: 全部 / 已选 N 个 / 无 / 未连接, disabled only for 
   }
 });
 
+test('ticket 31: a checked-full list reads 全部 and flips with connectivity, storage unchanged', () => {
+  // readyServices(): usable = github, fetch, docs — the stored list matches
+  // it exactly, so the button shows 全部 even though the value is a list.
+  const config = T.normalizeConfig({
+    schemes: [{ id: 'default', specialists: { explorer: { externalTools: ['github', 'fetch', 'docs'] } } }],
+  });
+  const labelOf = (page) => page.agents.find((a) => a.agent === 'explorer').externalLabel;
+  same(labelOf(pageOf(config, zhDict)), '全部');
+
+  // One usable service disconnects (github offline) → the set no longer
+  // matches → 已选 3 个 (N is the stored length, including the offline name).
+  const githubOffline = {
+    status: 'ready',
+    value: T.normalizeServiceSnapshot({ connected: [
+      { id: 'fetch', tools: ['mcp__fetch__fetch_url'] },
+      { id: 'internal', tools: [{ name: 'mcp__internal__deploy_site', readOnly: false }] },
+      { id: 'docs', tools: [] },
+    ], failures: [] }),
+  };
+  same(labelOf(pageOf(config, zhDict, githubOffline)), '已选 3 个');
+
+  // The service reconnects → equality restored → 全部 again.
+  same(labelOf(pageOf(config, zhDict)), '全部');
+
+  // A NEW usable service connects (usable grows beyond the checked set) →
+  // the label stays 已选 3 个 and the stored list is untouched.
+  const freshService = {
+    status: 'ready',
+    value: T.normalizeServiceSnapshot({ connected: [
+      { id: 'github', tools: ['mcp__github__list_issues', 'mcp__github__create_issue'] },
+      { id: 'fetch', tools: ['mcp__fetch__fetch_url'] },
+      { id: 'fresh', tools: ['mcp__fresh__list_x'] },
+      { id: 'internal', tools: [{ name: 'mcp__internal__deploy_site', readOnly: false }] },
+      { id: 'docs', tools: [] },
+    ], failures: [] }),
+  };
+  same(labelOf(pageOf(config, zhDict, freshService)), '已选 3 个');
+  same(config.schemes[0].specialists.explorer.externalTools, ['github', 'fetch', 'docs'], 'storage keeps the explicit list — no write-back to all');
+
+  // The other states keep their original readings (ticket 31 touches only
+  // the partial branch): stored 'all', empty list, nothing connected, and
+  // the read-write rows.
+  const mixed = T.normalizeConfig({
+    schemes: [{ id: 'default', specialists: {
+      oracle: { externalTools: 'all' },
+      observer: { externalTools: [] },
+      explorer: { externalTools: ['github', 'fetch', 'docs'] },
+    } }],
+  });
+  const mixedByAgent = Object.fromEntries(pageOf(mixed, zhDict).agents.map((a) => [a.agent, a]));
+  same(mixedByAgent.oracle.externalLabel, '全部', "stored 'all' still reads 全部");
+  same(mixedByAgent.observer.externalLabel, '无');
+  same(mixedByAgent.designer.externalLabel, '全部');
+  same(mixedByAgent.fixer.externalLabel, '全部');
+  const offline = pageOf(mixed, zhDict, { status: 'ready', value: T.normalizeServiceSnapshot({ connected: [], failures: [] }) });
+  const offlineByAgent = Object.fromEntries(offline.agents.map((a) => [a.agent, a]));
+  for (const agent of T.READ_ONLY_AGENT_IDS) {
+    same(offlineByAgent[agent].externalLabel, '未连接');
+  }
+});
+
 test('designer/fixer render the fixed 全部 and their buttons are not clickable', async () => {
   const { view } = await mountSection(pageOf(T.defaultConfig(), zhDict), zhDict);
   for (const agent of ['designer', 'fixer']) {

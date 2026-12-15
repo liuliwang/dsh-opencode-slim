@@ -889,7 +889,9 @@ export function normalizeExternalTools(value) {
  * snapshot. mode is the locale-neutral label derivation the client maps to
  * copy: 'not-connected' (button disabled, only when no service is connected)
  * | 'all' | 'none' (stored empty list) | 'partial' (「已选 N 个」 counting the
- * stored list verbatim — stale names stay stored and count, spec B/H).
+ * stored list verbatim — stale names stay stored and count, spec B/H; the
+ * client may still show 「全部」 for a partial list that exactly equals the
+ * usable set — ticket 31, display only, see explicitListEqualsUsable).
  * Never throws.
  */
 export function externalToolsState(externalTools, snapshot, policies) {
@@ -900,6 +902,28 @@ export function externalToolsState(externalTools, snapshot, policies) {
   const selected = value;
   if (selected.length === 0) return { mode: 'none', usable, selected };
   return { mode: 'partial', usable, selected };
+}
+
+/**
+ * True when the stored explicit list, as a set, is exactly the current
+ * usable set (ticket 31): the button may then show 「全部」 while the stored
+ * value stays the explicit list — no write-back to 'all'. A stale name
+ * (list-only) or a newly connected usable service (usable-only) breaks the
+ * equality, so the label falls back to 「已选 N 个」; order and duplicates
+ * do not matter (set semantics). Never throws.
+ */
+export function explicitListEqualsUsable(selected, usable) {
+  const chosen = new Set();
+  if (Array.isArray(selected)) {
+    for (const item of selected) if (typeof item === 'string') chosen.add(item);
+  }
+  const live = new Set();
+  if (Array.isArray(usable)) {
+    for (const item of usable) if (typeof item === 'string') live.add(item);
+  }
+  if (chosen.size !== live.size) return false;
+  for (const id of chosen) if (!live.has(id)) return false;
+  return true;
 }
 
 /**

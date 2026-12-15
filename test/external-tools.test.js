@@ -16,6 +16,7 @@ import {
   normalizeServiceSnapshot,
   usableServiceNames,
   externalToolsState,
+  explicitListEqualsUsable,
   serviceRows,
   toggleExternalService,
   applyAction,
@@ -145,6 +146,43 @@ test('externalToolsState: all / none / partial derive from the stored list vs us
   same(externalToolsState(42, snapshot).mode, 'all');
   same(externalToolsState(null, snapshot).mode, 'all');
   same(externalToolsState(['github', 1], snapshot).mode, 'all', 'a list with a non-string is garbage → all');
+});
+
+// ── ticket 31: 勾满 reads 全部 (exact set equality, display only) ───────────
+
+test('explicitListEqualsUsable: exact set equality; stale and new names break it', () => {
+  const usable = ['github', 'fetch', 'docs'];
+  assert.equal(explicitListEqualsUsable(['github', 'fetch', 'docs'], usable), true, 'exact match → true');
+  assert.equal(explicitListEqualsUsable(['docs', 'github', 'fetch'], usable), true, 'order is irrelevant (set semantics)');
+  assert.equal(explicitListEqualsUsable(['github', 'github', 'fetch', 'docs'], usable), true, 'duplicates collapse (set semantics)');
+  assert.equal(explicitListEqualsUsable(['github', 'fetch', 'ghost'], usable), false, 'a stale stored name breaks equality');
+  assert.equal(explicitListEqualsUsable(['github', 'fetch'], usable), false, 'a missing usable service breaks equality');
+  // The connectivity scenarios from the ticket: a usable service dropping
+  // offline breaks equality; its reconnection restores it; a newly connected
+  // usable service (usable grows beyond the snapshot) breaks it again.
+  assert.equal(explicitListEqualsUsable(['github', 'fetch', 'docs'], ['github', 'fetch']), false, 'a disconnected usable service breaks equality');
+  assert.equal(explicitListEqualsUsable(['github', 'fetch', 'docs'], ['github', 'fetch', 'docs']), true, 'the reconnect restores 全部');
+  assert.equal(explicitListEqualsUsable(['github', 'fetch', 'docs'], ['github', 'fetch', 'docs', 'fresh']), false, 'a newly connected usable service breaks equality');
+  // Robustness: hostile shapes never throw and never read as equal.
+  assert.equal(explicitListEqualsUsable(undefined, usable), false);
+  assert.equal(explicitListEqualsUsable(42, usable), false);
+  assert.equal(explicitListEqualsUsable(['github', 7], usable), false, 'non-strings are dropped before comparing');
+  assert.equal(explicitListEqualsUsable(['github'], 'garbage'), false);
+  assert.equal(explicitListEqualsUsable([], []), true);
+});
+
+test('ticket 31 stays display-only: checking the last service stores the list, not all', () => {
+  // toggleExternalService semantics are unchanged (ticket 05): growing the
+  // list to the full usable set stores the complete list — never 'all' — so
+  // future services do not join until the user checks them.
+  const fullList = toggleExternalService(['github', 'fetch'], 'docs', true, ['github', 'fetch', 'docs']);
+  same(fullList, ['github', 'fetch', 'docs']);
+  assert.notEqual(fullList, 'all');
+  // And externalToolsState keeps its four modes: a checked-full list is
+  // still 'partial' (the 全部 reading is the client label derivation).
+  same(externalToolsState(['github', 'fetch', 'docs'], liveSnapshot()), {
+    mode: 'partial', usable: ['github', 'fetch', 'docs'], selected: ['github', 'fetch', 'docs'],
+  });
 });
 
 // ── popover rows: gray-out + checked ────────────────────────────────────────
