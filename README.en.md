@@ -86,6 +86,14 @@ The package is published to npm as `dsh-opencode-slim` and is being listed for i
 - **DSH Market Pro**: search `dsh-opencode-slim` in the marketplace sidebar.
 - **Official Discover page** (subscribed to the community feed): Plugins page → More → Custom plugin market → Discover.
 
+Command-line install (Web GUI profile):
+
+```
+dsh plugin --profile web add dsh-opencode-slim
+```
+
+Or ask the AI in your session to install it through the official plugin manager:
+
 ```
 plugin_manager install_bundle --target "dsh-opencode-slim"
 ```
