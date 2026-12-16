@@ -31,7 +31,9 @@ jobs:
 
       - run: npm ci
 
-      - run: npm test
+      # 语法门禁；完整测试走 prepare-test-env（本机 DSH asar 耦合），runner
+      # 上没有宿主必红，留在本地 pre-commit / pre-tag 门禁里跑。
+      - run: node scripts/check-syntax.mjs
 
       - name: 幂等守卫——该版本已在 registry 则跳过（手动首发后补建 release 的重放）
         id: guard

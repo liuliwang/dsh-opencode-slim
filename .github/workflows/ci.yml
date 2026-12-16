@@ -15,5 +15,6 @@ jobs:
       - run: npm install --package-lock-only
       - run: git diff --exit-code package-lock.json
       - run: npm ci
-      - run: npm run check
-      - run: npm test
+      # 语法门禁；完整测试走 prepare-test-env（本机 DSH asar 耦合），runner
+      # 上没有宿主必红，留在本地 pre-commit / pre-tag 门禁里跑。
+      - run: node scripts/check-syntax.mjs
