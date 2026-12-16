@@ -1,0 +1,35 @@
+# tag 自动建 release：push v* tag → 自动创建 GitHub Release（--generate-notes，
+# 幂等）→ release 事件触发 publish.yml 自动发包。整条发版链自此收敛为
+# 「bump + commit + push tag」一步；release notes 仍可网页精修，publish.yml
+# 的 workflow_dispatch 仍是重放/绑定验证通道（见 docs/adr/0010 追记）。
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      # gh 在 ubuntu-latest 预装；无需 checkout（gh release 走 API，仓库上下文
+      # 由 GITHUB_REPOSITORY 提供）。
+      - name: 创建 GitHub Release（幂等；触发 publish.yml 的 release 事件）
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            echo "release $TAG 已存在，跳过（幂等守卫：release 网页建 tag 也会触发本 workflow）"
+            exit 0
+          fi
+          gh release create "$TAG" \
+            --repo "$REPO" \
+            --verify-tag \
+            --generate-notes \
+            --title "$TAG"
