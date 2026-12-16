@@ -5,6 +5,9 @@ name: publish
 on:
   release:
     types: [published]
+  # 手动重放通道：配合幂等守卫做重发/绑定验证；重发 release 事件需要删
+  # 重建 release，而当前 GitHub UI 已无删除入口，dispatch 更稳。
+  workflow_dispatch:
 
 # trusted publishing 要求 OIDC id-token 权限（npm ≥11.5.1 / Node ≥22.14）。
 permissions:
