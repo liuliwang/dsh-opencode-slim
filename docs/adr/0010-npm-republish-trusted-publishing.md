@@ -7,3 +7,7 @@
 - **顺延旧序列发 1.0.4 并保持纯手动发布**：拒绝。1.0.0–1.0.3 已烧毁且墓碑永久留在 registry 历史，1.0.4 会紧跟一串缺失的版本；用 1.1.0 的整数跳变标记重启断点更诚实。纯手动通道也无可审计的发布流水线，长期依赖个人终端。
 - **v1.1.0 首发即用 CI + trusted publishing**：拒绝。trusted publisher 登记在 npmjs.com 的包设置页，包此刻不存在、无页面可配置；跳过手动首发在平台上不可行。
 - **1.1.0 手动首发 → 登记 trusted publisher → 1.1.1 CI 发布完成绑定 → 收紧 Publishing access（本决策）**：采纳。尊重平台先后约束，以一天为过渡期换到长期可信通道；幂等守卫让补建 release 与误触发都安全，2 天绑定窗口内完成验证并收紧令牌面。
+
+## 追记（2026-12-16）：tag 全自动闭环
+
+本 ADR 的发布链此前差最后一环——release 页须人工在网页创建（v1.1.0 为补建、v1.1.2 漏建导致 npm 发包需手动 dispatch）。新增 .github/workflows/release.yml（触发 `push: tags: v*`，`contents: write`，`gh release create --verify-tag --generate-notes --title $TAG`，内置幂等守卫：release 已存在即跳过——release 网页「新建 tag 发布」同样会推 tag 触发本 workflow，不会成环）。发版流程自此收敛为「bump + commit + push tag」一步：release 页自动出现并反挂 publish.yml 自动发包；notes 仍可网页精修，workflow_dispatch 重放通道不变。
