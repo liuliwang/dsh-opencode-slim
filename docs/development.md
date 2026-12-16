@@ -15,9 +15,19 @@ npm run check    # 提交门禁：全部 .js 语法检查 + 全量测试
 - Registry 备注：开发安装默认 `registry.npmjs.org`；不可达时加 `--registry=https://registry.npmmirror.com` 重跑。
 - DSH 沙箱备注：workspace-write 档下 prepare-test-env 重建 `node_modules\@deepseek-ai` junction（部分指向工作区外的 `Temp\dsh-extracted`）会被拒 EPERM；在 danger-full-access 档跑一次即可，属环境限制而非门禁失败。
 - 新 worktree 引导：`node_modules\.dsh-host` 是 git-ignored 的 junction，新 worktree 天然没有——先 junction 主仓库同目录（`mklink /J node_modules\.dsh-host <主仓库>\node_modules\.dsh-host`）再 `npm install`；worktree 里的 git 写操作（commit/restore）碰的是工作区外的主 `.git`，受限沙箱下需放开一次。
+- worktree 收尾：链接 worktree 里 `git switch main` 必败（main 被主仓检出占用），改走 `git fetch origin` 后 `git switch --detach origin/main`，再删已合并分支（本地 `-d` + `git push origin --delete`）；detach 前必须先 fetch，直接 detach 到未拉取的远端 tip 会报 unable to read tree。
 - 动 main 前先 `git fetch origin` 并核对 `HEAD..origin/main`：远端可能已由别的 PR 携带同样的补丁（5534c56 就这样被 rebase 判定 already-upstream 而丢弃）。
 - 重出示意稿：`node scripts/render-design-shots.mjs [名字前缀…]` 把 `design/*/*.html` 渲染成 `design/*/img/*.png`。脚本自动做两件事——把 `<c-…>` 槽位替换为 `components/<名>.html` 片段（裸开 HTML 槽位是空的：该元素由设计工作台注入），按 `dsh-design` meta 的 `WxH` 定截图尺寸；无头浏览器取 Edge/Chrome 常见安装位，可用 `DSH_RENDER_BROWSER` 覆盖。
 - 测试数量不要写死进文档（会漂移），以 `npm test` 的输出为准。
+
+## 发版
+
+发版链已全自动（ADR 0010 追记）：bump package.json → commit → push `vX.Y.Z` tag，release.yml 随后自动建 release 页（幂等），release 事件再触发 publish.yml 自动发包（trusted publishing，约 1 分钟）。
+
+- **tag 名必须等于 `v` + package.json version**：release.yml 有守卫，不一致直接红。不 bump 就打 tag 的后果不是报错而是静默漏发——publish.yml 的幂等守卫查的是 package.json version，旧版本已在 registry 就跳过，结果是「release 页建成而 npm 没有新包」。
+- **验证顺序**：Actions run 日志里的 `+ dsh-opencode-slim@X.Y.Z` 行是发包成功的权威信号；npm registry 元数据有分钟级传播延迟，`npm view` 读不到新版本先等 1–2 分钟再判，别误判为发布失败。
+- **重放**：发包失败重跑走 Actions → publish → Run workflow 选 tag 手动派发（幂等守卫保证已有版本不重发）；release 页漏建（v1.1.2 就发生过）直接网页补建，release 事件会自动触发 publish。
+- npm README 的图片 URL 锚定在 tag 上（mermaid 一律出图后插入，见 ADR 0001 的出图约束；npm README 由 `scripts/build-npm-readme.mjs` 构建）：改 README 或图后确认产物随代码进 main，再打 tag。
 
 ## 桌面联调链路
 
