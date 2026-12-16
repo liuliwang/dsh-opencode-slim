@@ -56,3 +56,28 @@ base `8 + headerSize`).
 Before whole-tree listings or whole-file byte scans, write a grep/filter script
 that prints only matching lines — full dumps cost a context window each and
 rarely survive compression.
+
+## GitHub web ops (release pages, Actions logs)
+
+Patterns from release sessions (v1.1.2 补建 release 页、取 publish run 日志):
+
+- **URL/API first, DOM last.** Public read data never needs the browser:
+  `web_fetch https://api.github.com/repos/<o>/<r>/...` (runs, releases, tags)
+  and `https://registry.npmjs.org/<pkg>` are stable and one call each. Reserve
+  live DOM for write-only operations (补建 release 页) and page-state checks.
+- **Actions logs in one call.** Anonymous `/actions/runs/<id>/logs` returns
+  403. Instead: GET `/repos/<o>/<r>/actions/runs/<id>/jobs`, take the job's
+  checks id from its check-run URL, then `web_fetch
+  https://github.com/<o>/<r>/commit/<sha>/checks/<id>` — the 302 redirect
+  target returns the whole log body (~19 KB). Save it to disk once instead of
+  re-fetching per question.
+- **Refs go stale on auto re-render.** GitHub re-renders rows in the
+  background; a click by a ref captured earlier has hit the filter button
+  instead of the target row. After any page refresh interruption, re-snapshot
+  before acting; assert on row text (wait_text) before clicking a row-scoped
+  element. Run-list row ids also shift on re-render — never cache them across
+  a navigation.
+- **Scrape selectors: two misses → API.** GitHub class names are build hashes
+  (`css-xxxx`); select by semantics instead (aria-label, data-\*, heading
+  structure). After two selector failures switch to the REST API rather than
+  guessing a third selector.
