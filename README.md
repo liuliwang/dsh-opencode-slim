@@ -86,6 +86,14 @@ flowchart TD
 - **DSH Market Pro**：左侧「插件市场Pro」搜索 `dsh-opencode-slim`。
 - **官方「发现」页**（已订阅社区索引）：插件页 → 更多 → 自定义插件市场 → 发现。
 
+命令行安装（Web GUI profile）：
+
+```
+dsh plugin --profile web add dsh-opencode-slim
+```
+
+或在会话里让 AI 通过官方插件管理器安装：
+
 ```
 plugin_manager install_bundle --target "dsh-opencode-slim"
 ```
