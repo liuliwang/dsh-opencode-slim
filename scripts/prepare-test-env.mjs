@@ -55,4 +55,20 @@ for (const name of fromExtraction) {
   }
 }
 
+// 3) Bare deps imported by the extraction tree that the asar extraction does
+//    not carry: the probe extraction covers only the @deepseek-ai scope, but
+//    dsh-typert-registry also imports bare `zod`. Bridge it from the
+//    workspace's own node_modules (a declared repo dependency) so resolution
+//    from inside the extraction tree succeeds.
+const zodSource = join(workspace, 'node_modules', 'zod');
+if (!existsSync(join(zodSource, 'package.json'))) {
+  console.error('prepare-test-env: workspace node_modules/zod is missing.');
+  console.error('dsh-typert-registry imports bare zod and the asar extraction does not carry it — run npm install first.');
+  process.exit(1);
+}
+const zodTarget = join(extractionNodeModules, 'zod');
+if (!existsSync(zodTarget)) {
+  symlinkSync(zodSource, zodTarget, 'junction');
+}
+
 console.log(`prepare-test-env: ${peers.length} peers + test-only host packages linked`);
