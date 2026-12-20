@@ -21,3 +21,4 @@
 - 已知边界：`subagent_fork` / `workflow` 仍可起子代理（用户裁决保留）；叶化由子代理侧 deny 保证，不依赖父侧。
 - 观测到的宿主行为：`Config` 字段以 accessor 形式注入 `apply(ctx, config)`，宿主半读 `config.specialistsFirst?.get?.()`；`buildRoutingText` 第二参数保持默认 `false`，旧调用方不受影响。
 - 收尾审查（2026-12-11）三条 finding 的修复：①补实时切换测试（总开关/专家开关互切时掩码 lift/restrict）；②关闭 delegation 时创建的主会话在切回时补挂载（`pendingParents` 有界 FIFO ≤50，`syncParentSurfaces` 内挂载）；③主会话作用域 `restrict` 的实机效果仍需重启桌面后人工验证。测试 316 → 318。
+- 2026-12-20（ticket 32 实现附注）：hatch 指路职责已随路由优先级条款移入两分支共用的纪律区，分支注只留一句——若后续再动 generic-subagent 出路文案，先看 ticket 32 的共用条款。

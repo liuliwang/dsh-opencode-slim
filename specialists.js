@@ -307,20 +307,30 @@ export function buildRoutingText(enabled, specialistsFirst = false, strategy = '
     // No concrete specialist is named in the example: a disabled specialist
     // must never leak into the routing section (test-enforced invariant).
     'Consensus review: for a high-stakes decision you may dispatch the same advisory question to several specialists in parallel and synthesize the replies yourself — specialists cannot dispatch each other.',
+    // Ticket 32: the host prompt invites `subagent_fork` for "independent
+    // delegations", which competes with specialist routing — and fork is the
+    // lazier choice since it inherits context. State the precedence once,
+    // shared by both branches: masking `subagent` (below) only removes the
+    // generic tool, it does not reroute fork/workflow. The clause absorbs
+    // the hatch pointers the branch notes used to carry — those notes were
+    // slimmed to their single distinguishing fact to stay under the ~2000
+    // char compactness gate.
+    'Precedence: task-type delegation goes to `slim_delegate`; `subagent_fork` only for context-inheriting hand-offs; `workflow` only on explicit user request.',
   );
-  // 专家委派优先: `subagent` is masked off, so point at the two escape
-  // hatches that stay available. Their names are the host's, not the
-  // plugin's — keep them literal. When it is off (ticket 01, G4) say the
-  // opposite once: the generic tools remain available.
+  // 专家委派优先: `subagent` is masked off; the hatch destinations live in
+  // the shared precedence clause above, so each note keeps only its single
+  // distinguishing fact. Their names are the host's, not the plugin's —
+  // keep them literal. When it is off (ticket 01, G4) say the opposite
+  // once: the generic tools remain available.
   if (specialistsFirst === true) {
     lines2.push(
       '',
-      'The generic `subagent` tool is turned off here by design. To continue this conversation in a fresh agent use `subagent_fork`; to fan work out across many independent pieces use `workflow`.',
+      'The generic `subagent` tool is turned off here by design.',
     );
   } else {
     lines2.push(
       '',
-      'The generic `subagent` tool is available for open-ended delegation; `subagent_fork` and `workflow` cover continuing this conversation and scripted fan-out.',
+      'The generic `subagent` tool is available for open-ended delegation.',
     );
   }
   return lines2.join('\n');
