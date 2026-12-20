@@ -17,7 +17,7 @@
 //                appears in 设置 — the client half (client.js) owns the real
 //                section UI and writes back through the same namespace. It
 //                also wires the delegation trunk (delegation.js): the
-//                `slim_delegate` tool + routing section on main sessions and
+//                `orchestrator` tool + routing section on main sessions and
 //                the specialist prompt on plugin-spawned children, all driven
 //                by the live volatile config.
 //

@@ -3,7 +3,7 @@
 // Covers the full delegation seam with plain-object hosts: the specialist
 // catalog and prompts (specialists.js), the pure selectors over the live
 // config (enabledSpecialists / delegationLive / isParentless), the wiring
-// (wireDelegation: inject + agent/created branches), and the `slim_delegate`
+// (wireDelegation: inject + agent/created branches), and the `orchestrator`
 // tool (schema shape, spawn spec, name-collision retry, graceful degradation).
 //
 // NOTE: the host-module hook MUST be imported first, and every module with
@@ -358,7 +358,7 @@ test('wireDelegation: a session without the spawn provider attaches nothing', ()
   assert.equal(agent.attached.sections.length, 0);
 });
 
-test('agent/created: a parent-less session gets slim_delegate plus the routing section', () => {
+test('agent/created: a parent-less session gets orchestrator plus the routing section', () => {
   const { ctx } = makePluginCtx();
   const config = configStub({ enabledIds: ['explorer', 'fixer'] });
   wireDelegation(ctx, config);
@@ -497,7 +497,7 @@ test('agent/created: volatile-update without a live-surface flip is a no-op', ()
 });
 
 // ---------------------------------------------------------------------------
-// The slim_delegate tool
+// The orchestrator tool
 
 test('tool schema: agent+task are required, per-value duty descriptions survive compilation', () => {
   const tool = createDelegateTool({

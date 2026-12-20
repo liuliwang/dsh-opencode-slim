@@ -8,7 +8,7 @@
 //
 //   1. "Orchestrator" becomes "the agent that called you (主智能体)" — DSH
 //      delegation has no fixed orchestrator role; the caller is whoever runs
-//      `slim_delegate`.
+//      `orchestrator`.
 //   2. Fixer's upstream `@designer` handoff becomes a summary note: DSH
 //      subagents cannot address each other, so fixer only flags design work
 //      and the caller decides any follow-up delegation.
@@ -22,7 +22,7 @@
 /**
  * Specialist registry, keyed by agent id (same ids as config.js AGENT_IDS).
  * `duty` is the exact English sentence from spec.md §C — it is projected into
- * the `slim_delegate` tool schema (per-enum-value description) and into the
+ * the `orchestrator` tool schema (per-enum-value description) and into the
  * routing prompt section, so it must stay a single self-contained sentence.
  */
 export const SPECIALISTS = {
@@ -285,7 +285,7 @@ export function buildRoutingText(enabled, specialistsFirst = false, strategy = '
   const lines2 = [
     '## Delegating work to specialists',
     '',
-    'You can hand self-contained tasks to specialist subagents with the `slim_delegate` tool:',
+    'You can hand self-contained tasks to specialist subagents with the `orchestrator` tool:',
     ...lines,
     '',
     ...propensity,
@@ -315,7 +315,7 @@ export function buildRoutingText(enabled, specialistsFirst = false, strategy = '
     // the hatch pointers the branch notes used to carry — those notes were
     // slimmed to their single distinguishing fact to stay under the ~2000
     // char compactness gate.
-    'Precedence: task-type delegation goes to `slim_delegate`; `subagent_fork` only for context-inheriting hand-offs; `workflow` only on explicit user request.',
+    'Precedence: task-type delegation goes to `orchestrator`; `subagent_fork` only for context-inheriting hand-offs; `workflow` only on explicit user request.',
   );
   // 专家委派优先: `subagent` is masked off; the hatch destinations live in
   // the shared precedence clause above, so each note keeps only its single

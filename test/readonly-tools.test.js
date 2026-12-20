@@ -460,7 +460,7 @@ test('agent/created: non-plugin children are never restricted', () => {
     assert.equal(calls.sections > 0, true, 'parent surface sections attached');
     assert.equal(calls.restrict.length, 1, 'only the spawn mask');
     assert.deepEqual(calls.restrict[0].deny, ['subagent']);
-    assert.equal(calls.registered.includes(DELEGATE_TOOL_NAME), true, 'slim_delegate registered');
+    assert.equal(calls.registered.includes(DELEGATE_TOOL_NAME), true, 'orchestrator registered');
   }
 
   // 专家委派优先 off: the main session keeps the generic `subagent` tool.

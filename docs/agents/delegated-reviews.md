@@ -4,7 +4,7 @@
 
 ## 环境事实
 
-本环境的 `slim_delegate` 专家子代理（explorer / oracle / observer）**不带文件读与 shell 工具面**——它们只有网络搜索、GitHub MCP、图片读取。委托它们审查本地代码、diff 或 spec，任务必然失败：子代理看不到文件，只能拒绝或编造。
+本环境的 `orchestrator` 专家子代理（explorer / oracle / observer）**不带文件读与 shell 工具面**——它们只有网络搜索、GitHub MCP、图片读取。委托它们审查本地代码、diff 或 spec，任务必然失败：子代理看不到文件，只能拒绝或编造。
 
 - 本地代码 / spec / diff 的审查由 lead 亲自执行（`read`、`grep`、`git diff` 都可用，成本低于一轮失败委托）。
 - 确需委托时，把全部输入内联进任务消息（diff 全文、spec 全文、standards 全文），让子代理做纯 read-and-compare。

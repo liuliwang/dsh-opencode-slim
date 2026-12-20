@@ -89,7 +89,7 @@ Triggers: codebase recon → `explorer`; architecture and risk review → `oracl
 机制要点：
 
 - 触发对照由 `TRIGGER_PHRASES` 常量从已启用名单生成（`specialists.js:223`），停用的智能体不得泄漏进说明（测试强制）。
-- `slim_delegate` 工具自身的描述**静态中性**、不随档位变化（`delegation.js:612`）——档位不是唯一的委派信号源。
+- `orchestrator` 工具自身的描述**静态中性**、不随档位变化（`delegation.js:612`）——档位不是唯一的委派信号源。
 - 配置字段 `delegationStrategy`，合法值与默认见 `config.js:32`（`DELEGATION_STRATEGIES`）；设置页三档下拉在 `client.js:3129` 附近。
 
 代码与测试指针：`specialists.js` `buildRoutingText`（246）、`config.js`（32）、`delegation.js`（路由文本回调）、`client.js`（设置下拉）；测试 `test/delegation.test.js`、`test/config.test.js`、`test/client-interface.test.js`、`test/parity.test.js`。

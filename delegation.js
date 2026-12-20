@@ -2,7 +2,7 @@
 //
 // Two host behaviors, driven by the live volatile config (index.js Config):
 //
-//   1. Parent-less agents (main sessions) get the `slim_delegate` tool plus a
+//   1. Parent-less agents (main sessions) get the `orchestrator` tool plus a
 //      routing prompt section — but only while the plugin master is on, at
 //      least one specialist is enabled, and the host's `spawn` subagent
 //      provider is registered. The section's text function re-reads the live
@@ -96,7 +96,7 @@ import { rootOf } from './root-context.js';
 const SPAWN_PROVIDER = 'spawn';
 
 /** Model-facing tool name; also the tool section's tool name in the schema. */
-export const DELEGATE_TOOL_NAME = 'slim_delegate';
+export const DELEGATE_TOOL_NAME = 'orchestrator';
 
 /**
  * Long-running host errors carry a `.code`; DUPLICATE_AGENT_NAME means the
@@ -610,20 +610,20 @@ function armRuntimeRespawn({ config, getLlm, logger, started, spawnArgs }) {
         // Degraded but not silent (ticket 18): the parent still got the
         // host's own error notice; this line only makes the dropped respawn
         // visible.
-        logger?.warn?.(`slim_delegate: runtime respawn dropped: ${error?.message ?? error}`);
+        logger?.warn?.(`orchestrator: runtime respawn dropped: ${error?.message ?? error}`);
       }
     })
     .catch((error) => {
       // The activation result rejects when capture fails; nothing to respawn
       // on. Logged for observability, still never an unhandled rejection.
       logger?.warn?.(
-        `slim_delegate: activation result rejected before respawn could observe it: ${error?.message ?? error}`,
+        `orchestrator: activation result rejected before respawn could observe it: ${error?.message ?? error}`,
       );
     });
 }
 
 /**
- * Build the `slim_delegate` tool definition. The `agent` enum reflects the
+ * Build the `orchestrator` tool definition. The `agent` enum reflects the
  * enabled specialists at attach time; `execute` re-reads the live config so a
  * specialist disabled mid-session is rejected with an actionable message.
  *
@@ -813,7 +813,7 @@ export function createDelegateTool({ config, delegation, liveNow, getLlm, subage
 
 /**
  * Attach the delegation surface to one parent-less agent's own scope: the
- * `slim_delegate` tool plus the routing prompt section. Both registrations
+ * `orchestrator` tool plus the routing prompt section. Both registrations
  * die with the agent's scope. The section text re-reads the live config on
  * every assembly, so mid-session toggles degrade gracefully.
  *
@@ -1193,7 +1193,7 @@ export function wireDelegation(ctx, config) {
   };
 
   // Mid-session master-off (or every specialist disabled) removes the
-  // `slim_delegate` tool from sessions that already carry it: the loader
+  // `orchestrator` tool from sessions that already carry it: the loader
   // fires `loader/volatile-update` on every volatile write (shipping
   // precedent: index.js subscribes the same event for the external-tools
   // face), and the tools DSL unregisters from live scopes (see

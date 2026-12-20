@@ -4,7 +4,7 @@ English · [简体中文](./README.md)
 
 [![npm version](https://img.shields.io/npm/v/dsh-opencode-slim)](https://www.npmjs.com/package/dsh-opencode-slim) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-**Swap "one model does everything" for a tunable team of specialists.** dsh-opencode-slim is a DeepSeek Harness (DSH) plugin that gives your lead session a `slim_delegate` tool: bounded work — reconnaissance, architecture review, UI, mechanical edits, image analysis — is handed to five dedicated subagents. Each specialist runs on its own provider, model and reasoning effort, with an optional fallback-model chain of up to three entries; read-only specialists sit behind a tool gate; and the whole team is configured from one settings section that includes a one-click self-check card.
+**Swap "one model does everything" for a tunable team of specialists.** dsh-opencode-slim is a DeepSeek Harness (DSH) plugin that gives your lead session a `orchestrator` tool: bounded work — reconnaissance, architecture review, UI, mechanical edits, image analysis — is handed to five dedicated subagents. Each specialist runs on its own provider, model and reasoning effort, with an optional fallback-model chain of up to three entries; read-only specialists sit behind a tool gate; and the whole team is configured from one settings section that includes a one-click self-check card.
 
 Just talk to your lead agent as usual: 智能体团队优先 is on by default, so the lead receives a built-in delegation guide plus the delegation tool and decides by itself when to delegate to whom. It is for DSH users who want quality, speed and cost to each get their due in a long session — a fast, cheap model for scouting, the strongest reasoning model for review.
 
@@ -18,7 +18,7 @@ Once the plugin is installed and DSH restarted, your lead session is no longer o
 
 ```mermaid
 flowchart LR
-    U(["你<br/>像平时一样提需求"]) --> M["主会话<br/>slim_delegate 工具 + 委派说明"]
+    U(["你<br/>像平时一样提需求"]) --> M["主会话<br/>orchestrator 工具 + 委派说明"]
     M --> X["侦察 explorer<br/>只读"]
     M --> A["顾问 oracle<br/>只读"]
     M --> D["设计 designer<br/>读写"]
@@ -35,7 +35,7 @@ flowchart LR
 
 Delegation mounts automatically on a **parent-less session** (no `parentSession` in its header) when 启用智能体团队 is on and at least one specialist is enabled. The lead session receives two things:
 
-- **The `slim_delegate` tool** — `agent` (an enabled specialist), `task` (a self-contained description), optional `cwd` (working directory).
+- **The `orchestrator` tool** — `agent` (an enabled specialist), `task` (a self-contained description), optional `cwd` (working directory).
 - **The delegation guide** (`slim:delegation`) — a compact list of the enabled specialists with duties and read-only/write markers, telling the model when to delegate and to whom; how eagerly it delegates is set by the 子智能体调用策略 tier.
 
 **Assignments and the fallback chain**: each specialist carries an assignment (model + reasoning effort, plus a fallback-model chain of up to three entries, each = fallback model + fallback effort). Every delegation reads the assignment live; before spawn the route is pre-checked — 主指派 → 备选 1 → … → 备选 3 → 跟随主会话, each entry verified for availability, and the **first route that passes** spawns the child; only if the whole chain fails does it fall back to the main session's route. If a child **fails mid-run**, the plugin automatically re-delegates the same task on the first available fallback after the route actually used (a fresh child; a chain of N fallbacks tolerates N runtime failures; a cancelled delegation is never revived).
@@ -130,7 +130,7 @@ sequenceDiagram
     participant U as 你
     participant M as 主会话
     participant C as 子代理（专家）
-    U->>M: 提需求（或点名 slim_delegate）
+    U->>M: 提需求（或点名 orchestrator）
     M->>M: 按委派说明决定派给谁
     M->>C: 派出（自包含 task）
     M-->>U: 立即返回回执：名称 / 实际模型 / 替换说明
@@ -142,7 +142,7 @@ sequenceDiagram
 You can also name a specialist explicitly, for example:
 
 ```
-slim_delegate({
+orchestrator({
   "agent": "explorer",
   "task": "Find every file in this repo that handles token refresh; return paths and key line numbers and explain the refresh call chain. Do not change any files."
 })
@@ -234,7 +234,7 @@ They can never see write/execute/browser/config/scheduling/messaging/delegation 
 
 ## FAQ
 
-- **Why don't I see `slim_delegate` in my session?** Delegation mounts only on a parent-less session with 启用智能体团队 on and at least one specialist enabled; delegated children never get the surface. With 智能体团队优先 on, the host's `subagent` tool is hidden instead — `subagent_fork` and `workflow` remain.
+- **Why don't I see `orchestrator` in my session?** Delegation mounts only on a parent-less session with 启用智能体团队 on and at least one specialist enabled; delegated children never get the surface. With 智能体团队优先 on, the host's `subagent` tool is hidden instead — `subagent_fork` and `workflow` remain.
 - **The model dropdown is red — what happens on delegation?** The assigned model is currently unavailable. The pre-spawn check walks the chain (主指派 → 备选 → 跟随主会话) and the first available route spawns the child; only a fully unavailable chain falls back to the main session's model. The receipt states the route actually used and why each skipped fallback was skipped, and your setting is kept.
 - **The model catalog is stuck at 「正在加载模型目录…」?** A stuck pull says so: 「模型目录加载超时。」 when the pull times out, 「模型目录服务未就绪。」 when the host's catalog service is not ready; the dropdown carries an inline 「重试」 button that re-pulls in place, and when the host recovers the diagnosis clears and the pull reruns automatically — no restart needed.
 - **What if the model fails in the middle of a run?** The child ends with an error notice, and the plugin automatically re-delegates the same task on the first available fallback after the route actually used — a fresh child with a name suffix, carrying the note 「上次尝试运行中失败，可能有半成品改动，先检查现状再继续。」. A chain of N fallbacks tolerates N runtime failures; a cancelled delegation is never revived; and if the whole chain was already exhausted during pre-check there is no fallback left to continue on. Both notices reach the main session.
