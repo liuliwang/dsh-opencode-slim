@@ -4,7 +4,7 @@ English · [简体中文](./README.md)
 
 [![npm version](https://img.shields.io/npm/v/dsh-opencode-slim)](https://www.npmjs.com/package/dsh-opencode-slim) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-**Swap "one model does everything" for a tunable team of specialists.** dsh-opencode-slim is a DeepSeek Harness (DSH) plugin that gives your lead session a `orchestrator` tool: bounded work — reconnaissance, architecture review, UI, mechanical edits, image analysis — is handed to five dedicated subagents. Each specialist runs on its own provider, model and reasoning effort, with an optional fallback-model chain of up to three entries; read-only specialists sit behind a tool gate; and the whole team is configured from one settings section that includes a one-click self-check card.
+**Swap "one model does everything" for a tunable team of specialists.** dsh-opencode-slim is a DeepSeek Harness (DSH) plugin that gives your lead session an `orchestrator` tool: bounded work — reconnaissance, architecture review, UI, mechanical edits, image analysis — is handed to five dedicated subagents. Each specialist runs on its own provider, model and reasoning effort, with an optional fallback-model chain of up to three entries; read-only specialists sit behind a tool gate; and the whole team is configured from one settings section that includes a one-click self-check card.
 
 Just talk to your lead agent as usual: 智能体团队优先 is on by default, so the lead receives a built-in delegation guide plus the delegation tool and decides by itself when to delegate to whom. It is for DSH users who want quality, speed and cost to each get their due in a long session — a fast, cheap model for scouting, the strongest reasoning model for review.
 
