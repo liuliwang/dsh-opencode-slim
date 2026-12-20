@@ -1,8 +1,13 @@
-# tag 自动建 release：push v* tag → 校验 tag 名与 package.json version 一致 →
-# 自动创建 GitHub Release（--generate-notes，幂等）→ release 事件触发
-# publish.yml 自动发包。整条发版链自此收敛为「bump + commit + push tag」
-# 一步；release notes 仍可网页精修，publish.yml 的 workflow_dispatch 仍是
-# 重放/绑定验证通道（见 docs/adr/0010 追记）。
+# 发版全链（单 workflow）：push v* tag → 校验 tag 名与 package.json version
+# 一致 → 创建 GitHub Release（--generate-notes，幂等）→ 同一 run 内 npm
+# publish（trusted publishing OIDC）。不再拆 release/publish 两个 workflow：
+# ① GITHUB_TOKEN 创建的 release 页不级联触发其他 workflow（v1.1.3 实测缺口，
+#    publish.yml 的 release 事件永不触发）；
+# ② npm trusted publishing 校验的是「调用方」workflow 文件名而非实际执行
+#    npm publish 的 workflow（官方 troubleshooting 原文），拆分会让 npm 侧
+#    登记随调用形态漂移，内联则调用方=被调方=release.yml，两种语义下都成立。
+# 收敛后「bump + commit + push tag」即完整发版；重放/绑定验证走 Actions 页
+# re-run（两道幂等守卫保证安全），见 docs/adr/0010 追记。
 name: release
 
 on:
@@ -10,11 +15,10 @@ on:
     tags:
       - 'v*'
 
-permissions:
-  contents: write
-
 jobs:
   release:
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       # 读 tag 指向 commit 的 package.json 做一致性校验（checkout 默认即触发
@@ -22,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
 
       # 失败模式：tag 指向的 commit 忘了 bump（package.json 仍是旧 version）→
-      # publish.yml 的幂等守卫查的是 package.json version，会因「旧版本已在
+      # publish job 的幂等守卫查的是 package.json version，会因「旧版本已在
       # registry」静默跳过 → release 页建成而 npm 没发包，全程无红信号。
       # 此处直接把不一致判红，杜绝该缺口。
       - name: 校验 tag 名与 package.json version 一致
@@ -35,7 +39,7 @@ jobs:
 
       # gh 在 ubuntu-latest 预装；建 release 这步无需仓库文件（gh release 走
       # API，仓库上下文由 GITHUB_REPOSITORY 提供）。
-      - name: 创建 GitHub Release（幂等；触发 publish.yml 的 release 事件）
+      - name: 创建 GitHub Release（幂等）
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -50,3 +54,50 @@ jobs:
             --verify-tag \
             --generate-notes \
             --title "$TAG"
+
+  publish:
+    # needs 串行：release 页建成（或确认已存在）后才发包；release job 的
+    # tag-version 校验红灯时本 job 不会执行。
+    needs: release
+    # trusted publishing 要求 OIDC id-token 权限（npm ≥11.5.1 / Node ≥22.14）。
+    # 只给本 job；release job 保持最小权限（contents: write），不复用
+    # workflow 级宽授权。
+    permissions:
+      id-token: write
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # scripts/publish-npm.mjs 发布前校验本地存在 refs/tags/v{version}
+          # （README 图片 URL 锚定 tag），默认浅克隆不取 tag，必须全量拉取。
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v6
+        with:
+          # Node 24 自带 npm 11.x（trusted publishing 要求 npm ≥11.5.1，
+          # Node 22 自带的 npm 10 不满足）。
+          node-version: 24
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false # release 构建不启用依赖缓存（npm 文档建议）
+
+      - run: npm ci
+
+      # 语法门禁；完整测试走 prepare-test-env（本机 DSH asar 耦合），runner
+      # 上没有宿主必红，留在本地 pre-commit / pre-tag 门禁里跑。
+      - run: node scripts/check-syntax.mjs
+
+      # 幂等守卫：该版本已在 registry 则跳过。重放通道是 Actions 页对本
+      # run 的 re-run（workflow_dispatch 随 publish.yml 一并移除）；守卫
+      # 保证 re-run 已发包成功的 run 不会重发。
+      - name: 幂等守卫——该版本已在 registry 则跳过
+        id: guard
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if npm view "dsh-opencode-slim@$VERSION" version --silent >/dev/null 2>&1; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: npm publish（trusted publishing OIDC）
+        if: steps.guard.outputs.skip != 'true'
+        run: node scripts/publish-npm.mjs

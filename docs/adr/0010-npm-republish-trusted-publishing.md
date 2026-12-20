@@ -11,3 +11,7 @@
 ## 追记（2026-12-16）：tag 全自动闭环
 
 本 ADR 的发布链此前差最后一环——release 页须人工在网页创建（v1.1.0 为补建、v1.1.2 漏建导致 npm 发包需手动 dispatch）。新增 .github/workflows/release.yml（触发 `push: tags: v*`，`contents: write`，`gh release create --verify-tag --generate-notes --title $TAG`，内置幂等守卫：release 已存在即跳过——release 网页「新建 tag 发布」同样会推 tag 触发本 workflow，不会成环）。发版流程自此收敛为「bump + commit + push tag」一步：release 页自动出现并反挂 publish.yml 自动发包；notes 仍可网页精修，workflow_dispatch 重放通道不变。
+
+## 追记（2026-12-20）：release/publish 合并为单 workflow，npm 登记随迁
+
+v1.1.3 实测暴露拆分方案的缺口：release.yml 用 `GH_TOKEN: ${{ github.token }}`（GITHUB_TOKEN）创建 release 页，而 GitHub 规定 GITHUB_TOKEN 触发的事件不级联触发其他 workflow——publish.yml 的 release 事件永不触发，发包须手动 dispatch 补救（v1.1.2 是靠 release 页网页创建、以个人 token 触发才偶然躲过）。修复选择把 publish steps 内联进 release.yml 成单 workflow（push tag → 校验 → 建 release → publish 同一 run 串行，`needs` 保证校验红灯不发包）；「publish.yml 改 workflow_call 由 release 调用」被否：npm trusted publishing 校验的是「调用方」workflow 文件名而非实际执行 npm publish 的 workflow（官方文档 troubleshooting 原文；npm/documentation#1755 的作者与 2026-11 实证评论同口径），workflow_call 拆分下登记口径在调用方/被调方两种语义间存在分歧，内联则调用方=被调方=release.yml，两种实现语义下都成立。npm 侧登记（2FA 墙后，仅人工可操作）的 workflow 文件名随之从 publish.yml 改为 release.yml；2026-09 起 npm 支持每包最多 10 条 trusted publisher，旧条目可保留至 v1.1.4 发布验证成功后清理。重放通道从 publish.yml 的 workflow_dispatch 改为 Actions 页 re-run（release/publish 两道幂等守卫不变，re-run 安全）。

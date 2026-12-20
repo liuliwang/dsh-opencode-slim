@@ -22,11 +22,12 @@ npm run check    # 提交门禁：全部 .js 语法检查 + 全量测试
 
 ## 发版
 
-发版链已全自动（ADR 0010 追记）：bump package.json → commit → push `vX.Y.Z` tag，release.yml 随后自动建 release 页（幂等），release 事件再触发 publish.yml 自动发包（trusted publishing，约 1 分钟）。
+发版链已全自动且单 workflow 化（ADR 0010 追记）：bump package.json → commit → push `vX.Y.Z` tag，release.yml 一个 run 内完成建 release 页（幂等）→ npm publish（trusted publishing，约 1 分钟）。
 
-- **tag 名必须等于 `v` + package.json version**：release.yml 有守卫，不一致直接红。不 bump 就打 tag 的后果不是报错而是静默漏发——publish.yml 的幂等守卫查的是 package.json version，旧版本已在 registry 就跳过，结果是「release 页建成而 npm 没有新包」。
+- **tag 名必须等于 `v` + package.json version**：release.yml 有守卫，不一致直接红、publish job 不执行。不 bump 就打 tag 的后果不是报错而是静默漏发——publish job 的幂等守卫查的是 package.json version，旧版本已在 registry 就跳过，结果是「release 页建成而 npm 没有新包」。
+- **npm 侧登记**：trusted publishing 校验调用方 workflow 文件名（官方 troubleshooting 原文），登记的 workflow 是 release.yml（合并前为 publish.yml，v1.1.4 起生效）。
 - **验证顺序**：Actions run 日志里的 `+ dsh-opencode-slim@X.Y.Z` 行是发包成功的权威信号；npm registry 元数据有分钟级传播延迟，`npm view` 读不到新版本先等 1–2 分钟再判，别误判为发布失败。
-- **重放**：发包失败重跑走 Actions → publish → Run workflow 选 tag 手动派发（幂等守卫保证已有版本不重发）；release 页漏建（v1.1.2 就发生过）直接网页补建，release 事件会自动触发 publish。
+- **重放**：发包失败或需重验绑定，走 Actions → release → 对应 run → Re-run all jobs（release / publish 两道幂等守卫保证不重建、不重发）。
 - npm README 的图片 URL 锚定在 tag 上（mermaid 一律出图后插入，见 ADR 0001 的出图约束；npm README 由 `scripts/build-npm-readme.mjs` 构建）：改 README 或图后确认产物随代码进 main，再打 tag。
 
 ## 桌面联调链路
