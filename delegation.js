@@ -95,6 +95,23 @@ import { rootOf } from './root-context.js';
 /** The host spawn backend this plugin delegates through (ships with DSH). */
 const SPAWN_PROVIDER = 'spawn';
 
+/** The host fork backend for context-inheriting hand-offs (ticket 03; the
+ * @deepseek-ai/dsh-subagent-fork-in-process package registers under this
+ * name by default — its config `providerName: z.string().default('fork')`,
+ * src/index.ts:35). */
+const FORK_PROVIDER = 'fork';
+
+/**
+ * Ticket 03: the fork receipt note — what the child inherited, what it
+ * cannot see (parent turns after the one-time snapshot), and which
+ * assignment feature is intentionally off (ADR 0011 keeps the route
+ * identical to the parent's so the KV-prefix reuse is real).
+ */
+const FORK_NOTE =
+  '已按延续模式派发：子代理一次性继承本会话至派发时刻的已完成对话前缀（之后父级的新进展不可见），' +
+  '运行在主会话同一模型路由上（专家模型指派与备选链不生效）。' +
+  'Results arrive later as a completion notice from the child.';
+
 /** Model-facing tool name; also the tool section's tool name in the schema. */
 export const DELEGATE_TOOL_NAME = 'orchestrator';
 
@@ -462,43 +479,304 @@ function firstLine(text, cap = 60) {
  * dsh-subagent types.ts:172-177), which the spawn backend merges over the
  * parent's route (child-agent.ts:98-119). Omitting it is the documented
  * inherit path — no route fields reach the child at all.
+ *
+ * `inheritContext` (ticket 03) switches the backend to the host fork
+ * provider (FORK_PROVIDER): the child is seeded once with the parent's
+ * completed-turn prefix (fork provider `prepareContinuable`), so the task
+ * need not restate context. Fork children keep the parent's route (ADR
+ * 0011), so `agentOptions` is never sent on this path.
+ *
+ * `name: null` (ticket 05) opts out of the sibling name while staying
+ * parent-delivered — the pipeline courier: its settlement notice is the
+ * payload, a stable name would only squat the parent's namespace.
+ *
+ * `delivery: 'caller'` (ticket 05) marks a pipeline intermediate stage: the
+ * host only returns the child's result to the awaiting caller and posts no
+ * settlement notice to the parent (dsh-subagent manager.ts:1120), and
+ * caller-delivered runs take no requested name (manager.ts:436-438 —
+ * 'agent names require a cataloged child'), so name reservation is skipped
+ * for this path entirely.
  */
-async function spawnSpecialist({ delegation, parent, subagents, signal, specialist, task, cwd, childId, agentOptions }) {
+async function spawnSpecialist({ delegation, parent, subagents, signal, specialist, task, cwd, childId, agentOptions, inheritContext, delivery, name: requestedName }) {
   const label = `${specialist.name} · ${firstLine(task)}`;
-  const taken = delegation.takenNames(parent.id);
+  const callerDelivery = delivery === 'caller';
+  // Fork and plain delegations are named parent-delivery children; `null`
+  // opts out (courier), caller-delivery implies unnamed (manager.ts:436-438).
+  const named = callerDelivery !== true && requestedName !== null;
+  const taken = named ? delegation.takenNames(parent.id) : null;
   let attempt = 1;
   for (;;) {
-    const name = attempt === 1 ? specialist.code : `${specialist.code}-${attempt}`;
-    if (attempt >= NAME_ATTEMPT_LIMIT) {
+    const name = named
+      ? (requestedName ?? (attempt === 1 ? specialist.code : `${specialist.code}-${attempt}`))
+      : undefined;
+    if (named && attempt >= NAME_ATTEMPT_LIMIT) {
       throw new Error(`could not find a free subagent name for "${specialist.code}"`);
     }
-    if (taken?.has(name)) {
+    if (named && taken?.has(name)) {
       attempt += 1;
       continue;
     }
     try {
       const started = await subagents.startActivation({
-        provider: SPAWN_PROVIDER,
+        provider: inheritContext === true ? FORK_PROVIDER : SPAWN_PROVIDER,
         label,
-        name,
+        ...(name === undefined ? {} : { name }),
         childId,
         cwd: cwd || undefined,
         prompt: [{ type: 'text', text: task }],
         parent,
         ...(agentOptions === undefined ? {} : { agentOptions }),
         signal,
-        delivery: 'parent',
+        delivery: callerDelivery ? 'caller' : 'parent',
       });
-      delegation.rememberName(parent.id, name);
+      if (name !== undefined) delegation.rememberName(parent.id, name);
       return started;
     } catch (error) {
-      if (error?.code === DUPLICATE_AGENT_NAME) {
+      if (name !== undefined && error?.code === DUPLICATE_AGENT_NAME) {
         attempt += 1;
         continue;
       }
       throw error;
     }
   }
+}
+
+/**
+ * Ticket 05: the stage-boundary task prefix and truncation marker. Every
+ * non-first stage's task is prepended with the previous stage's text output
+ * (the text blocks of `SubagentResult.output: readonly ContentBlock[]`,
+ * dsh-subagent types.ts:260-267 + dsh-llm types.ts:69-72), hard-capped at
+ * PIPELINE_STAGE_OUTPUT_LIMIT characters — beyond the cap the tail is cut
+ * and the marker appended, so one chatty stage cannot drown the next.
+ */
+const PIPELINE_STAGE_PREFIX = '前一阶段的产出如下（作为你的输入继续，不要重复前一阶段的工作）：';
+const PIPELINE_STAGE_TRUNCATED = '\n\n[前一阶段产出超长，已截断]';
+const PIPELINE_STAGE_OUTPUT_LIMIT = 8000;
+
+/**
+ * Ticket 05 ③: the pipeline receipt note — what happens in the background
+ * and how the result arrives.
+ */
+const PIPELINE_NOTE =
+  '流水线已后台串行执行：各阶段产出文本化注入下一阶段任务，最终结果经最后一个阶段的 completion notice 回主会话；' +
+  '若中途取消或失败，会有一条如实列出「已完成 / 已取消或失败 / 未启动」的部分完成通知（父级委派被主动取消时仅记录日志）。';
+
+/**
+ * Ticket 05 ②: build one stage's full task — the previous stage's output
+ * (prefixed, truncated at the cap) ahead of this stage's own text. The
+ * first stage's task is returned untouched.
+ */
+function pipelineStageTask(stage, previousOutput) {
+  const output = typeof previousOutput === 'string' ? previousOutput : '';
+  if (output.length === 0) return stage.task;
+  const body = output.length <= PIPELINE_STAGE_OUTPUT_LIMIT
+    ? output
+    : `${output.slice(0, PIPELINE_STAGE_OUTPUT_LIMIT)}${PIPELINE_STAGE_TRUNCATED}`;
+  return `${PIPELINE_STAGE_PREFIX}\n${body}\n\n${stage.task}`;
+}
+
+/**
+ * Stage output text: the visible text of one stage's settled
+ * `SubagentResult` — `output` is a ContentBlock array, so the text blocks
+ * (`{ type: 'text', text }`, dsh-llm types.ts:69-72) are joined; reasoning,
+ * image and tool blocks are skipped, an absent array yields ''.
+ */
+function stageOutputText(outcome) {
+  const blocks = Array.isArray(outcome?.output) ? outcome.output : [];
+  return blocks
+    .filter((block) => block?.type === 'text' && typeof block.text === 'string')
+    .map((block) => block.text)
+    .join('\n');
+}
+
+/**
+ * Ticket 05 ①: strict semantic validation of the pipeline argument beyond
+ * the JSON-schema shape the host already enforces (the tool-schema DSL
+ * cannot express minItems): stages must be a non-empty array of {agent,
+ * task} rows whose agents are currently enabled specialists. Returns
+ * normalized rows; throws an honest error otherwise.
+ */
+function validatePipelineStages(pipeline, enabledCodes) {
+  const stages = pipeline?.stages;
+  if (Array.isArray(stages) !== true || stages.length === 0) {
+    throw new Error('"pipeline.stages" must be a non-empty array of {agent, task} rows');
+  }
+  return stages.map((stage, index) => {
+    const agent = stage?.agent;
+    const task = stage?.task;
+    if (typeof agent !== 'string' || enabledCodes.includes(agent) !== true) {
+      throw new Error(`pipeline stage ${index + 1}: agent "${agent}" is not an enabled specialist`);
+    }
+    if (typeof task !== 'string' || task.length === 0) {
+      throw new Error(`pipeline stage ${index + 1}: "task" must be a non-empty string`);
+    }
+    return { agent, task };
+  });
+}
+
+/**
+ * Ticket 06 ②: the honest partial-completion rollup — exactly which stages
+ * finished, which failed or was cancelled (with the upstream reason), and
+ * which never started. Never claims the whole pipeline ran.
+ */
+function buildPipelineRollup({ completed, failed, stages }) {
+  const done = completed.length > 0
+    ? `已完成 ${completed.map((entry) => `${entry.name}（${entry.agent}）`).join('、')}`
+    : '无已完成阶段';
+  const parts = [done];
+  if (failed !== undefined) {
+    const stage = stages[Math.min(failed.index, stages.length - 1)];
+    const label = stage?.agent ?? '?';
+    parts.push(
+      failed.kind === 'aborted'
+        ? `已取消 阶段${failed.index + 1}/${stages.length}（${label}）：父级委派已取消`
+        : failed.kind === 'runner'
+          ? `已失败 流水线内部异常（${failed.reason ?? 'unknown'}）`
+          : `已失败 阶段${failed.index + 1}/${stages.length}（${label}，stopReason=${failed.stopReason}${failed.reason === undefined ? '' : `，${failed.reason}`}）`,
+    );
+  }
+  const nextIndex = failed === undefined ? stages.length : failed.index + 1;
+  const remaining = stages.slice(nextIndex).map((stage) => stage.agent);
+  parts.push(remaining.length > 0 ? `未启动 ${remaining.join('、')}` : '无未启动阶段');
+  return parts.join('；');
+}
+
+/**
+ * Ticket 05/06: run one pipeline to completion, detached from the tool call
+ * (the receipt returned long before this runs). Stages spawn serially on
+ * the shared specialist assembly path (reserveChild + spawnSpecialist, so
+ * role prompt, read-only masks and name rules are identical); intermediate
+ * stages are caller-delivered (silent) and the final stage is
+ * parent-delivered, so the host's own settlement notice carries the final
+ * report into the parent session — the plugin adds nothing on top.
+ *
+ * Stage output flows forward as TEXT only: the previous stage's
+ * `SubagentResult.output` is prepended (capped) to the next stage's task;
+ * a missing output degrades to an empty string. Stage routes resolve per
+ * stage through the same 指派模型 → 备选 → 跟随主会话 chain as single
+ * delegations (spawn-anyway semantics; a chain that entirely fails at
+ * preflight just follows the parent's route).
+ *
+ * Terminal semantics (ticket 06): a parent-signal abort stops the launch
+ * loop and is recorded in the log only (the user cancelled deliberately);
+ * a stage settling with stopReason ≠ 'completed' skips everything after it
+ * and its upstream reason is forwarded; any runner exception is swallowed
+ * into the same fate. Every non-completed terminal state produces the
+ * honest partial rollup via buildPipelineRollup — logged through the
+ * injected logger (ticket 18 pattern), and, unless the parent signal
+ * aborted, delivered to the session by one tiny courier child whose task
+ * is to relay the rollup verbatim (no model synthesis — the plugin does
+ * not summarize stage content). A courier spawn failure degrades to the
+ * log line alone. This function itself never rejects: the returned
+ * promise always resolves, and callers only guard against a synchronous
+ * crash before the try.
+ */
+async function runPipelineStages({ config, getLlm, delegation, parent, subagents, signal, stages, cwd, logger, pipelineId }) {
+  const completed = [];
+  let failed;
+  let rollup;
+  try {
+    const parentOptions = parentRouteOf(parent);
+    const llm = typeof getLlm === 'function' ? getLlm() : undefined;
+    for (let index = 0; index < stages.length; index += 1) {
+      if (signal?.aborted === true) {
+        failed = { index, kind: 'aborted' };
+        break;
+      }
+      const stage = stages[index];
+      const specialist = SPECIALISTS[stage.agent];
+      const assignment = specialistAssignment(config, stage.agent);
+      const primaryOptions = assignmentAgentOptions(assignment);
+      const candidates = primaryOptions === undefined
+        ? []
+        : [primaryOptions, ...assignmentFallbackChain(assignment)];
+      const resolved = candidates.length > 0
+        ? await resolveSpawnRoute({ llm, parentOptions, candidates, signal })
+        : { agentOptions: undefined };
+      const task = pipelineStageTask(stage, completed.length === 0 ? '' : completed[completed.length - 1].output);
+      const childId = `slim-${randomUUID()}`;
+      delegation.reserveChild(childId, specialist.code, assignment?.externalTools);
+      try {
+        const started = await spawnSpecialist({
+          delegation,
+          parent,
+          subagents,
+          signal,
+          specialist,
+          task,
+          cwd,
+          childId,
+          agentOptions: resolved.agentOptions,
+          delivery: index === stages.length - 1 ? 'parent' : 'caller',
+        });
+        let outcome;
+        if (started?.result) {
+          try {
+            outcome = await started.result;
+          } catch (error) {
+            outcome = { stopReason: 'error', error };
+          }
+        }
+        const stopReason = outcome?.stopReason ?? 'completed';
+        if (stopReason !== 'completed') {
+          failed = {
+            index,
+            kind: stopReason === 'aborted' ? 'aborted' : 'stage',
+            stopReason,
+            reason: outcome?.error?.message,
+          };
+          break;
+        }
+        completed.push({
+          agent: stage.agent,
+          name: started?.name ?? `${stage.agent}·阶段${index + 1}`,
+          output: stageOutputText(outcome),
+        });
+      } finally {
+        delegation.releaseChild(childId);
+      }
+    }
+    rollup = buildPipelineRollup({ completed, failed, stages });
+  } catch (error) {
+    failed = { index: completed.length, kind: 'runner', reason: error?.message ?? String(error) };
+    try {
+      rollup = buildPipelineRollup({ completed, failed, stages });
+    } catch {
+      rollup = `流水线 ${pipelineId} 内部异常终止`;
+    }
+  }
+  if (failed === undefined) return { status: 'completed' };
+  logger?.warn?.(`pipeline ${pipelineId}: ${rollup}`);
+  if (failed.kind === 'aborted') return { status: 'aborted', rollup };
+  // Stage failure or runner exception: relay the rollup to the parent
+  // session through one courier child (parent-delivered, so its notice is
+  // the rollup). Best effort only — a courier spawn failure degrades to
+  // the log line above.
+  try {
+    const specialist = SPECIALISTS[stages[0].agent];
+    const childId = `slim-${randomUUID()}`;
+    delegation.reserveChild(childId, specialist.code, undefined);
+    try {
+      await spawnSpecialist({
+        delegation,
+        parent,
+        subagents,
+        signal,
+        specialist,
+        task:
+          `这是流水线 ${pipelineId} 的部分完成状态汇总。请把下面这行内容作为完成通知原样转达，` +
+          `不要补充任何分析、检索或修改：\n${rollup}`,
+        cwd,
+        childId,
+        name: null,
+      });
+    } finally {
+      delegation.releaseChild(childId);
+    }
+  } catch (error) {
+    logger?.warn?.(`pipeline ${pipelineId}: courier rollup failed to spawn: ${error?.message ?? error}`);
+  }
+  return { status: 'failed', rollup };
 }
 
 /**
@@ -663,21 +941,70 @@ export function createDelegateTool({ config, delegation, liveNow, getLlm, subage
     description:
       'Delegate a self-contained task to a specialist subagent ' +
       '(explorer/oracle/designer/fixer/observer). The specialist runs in a ' +
-      'fresh context and reports back to you as a completion notice.',
+      'fresh context and reports back to you as a completion notice. ' +
+      'With inheritContext the child starts from this conversation\'s ' +
+      'history instead of a fresh context; with pipeline the specialist ' +
+      'stages run serially and feed each other\'s output.',
     parameters: {
       agent: agentProperty,
       task: {
         type: 'string',
-        required: true,
         description:
           'Self-contained task: goal, scope, relevant paths, and what to ' +
           'return. It must make sense without this conversation\'s context; ' +
-          'for image/PDF analysis pass the full file path.',
+          'for image/PDF analysis pass the full file path. Required unless ' +
+          'pipeline is given.',
       },
       cwd: {
         type: 'string',
         description:
           'Working directory for the child agent; defaults to this session\'s working directory.',
+      },
+      inheritContext: {
+        type: 'boolean',
+        description:
+          'Fork mode (ticket 03): spawn through the host fork provider so the ' +
+          'child starts from this session\'s completed-turn prefix — a one-time ' +
+          'snapshot; parent turns after the delegation are invisible to it — ' +
+          'instead of needing the task to restate context. The child runs on ' +
+          'the parent\'s model route: specialist model assignment and the ' +
+          'fallback chain do not apply; a missing fork backend fails with ' +
+          'the host\'s own error. Mutually exclusive with pipeline.',
+      },
+      pipeline: {
+        type: 'object',
+        additionalProperties: false,
+        description:
+          'Staged pipeline (tickets 05/06): run specialist stages serially, ' +
+          'feeding each stage\'s text output into the next stage\'s task. The ' +
+          'final result arrives as the last stage\'s completion notice; an ' +
+          'interruption produces an honest partial-completion notice. ' +
+          'Mutually exclusive with task and inheritContext.',
+        properties: {
+          stages: {
+            type: 'array',
+            required: true,
+            description: 'Ordered stages; each runs to completion before the next starts.',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                agent: {
+                  type: 'string',
+                  required: true,
+                  description: 'Specialist code for this stage.',
+                },
+                task: {
+                  type: 'string',
+                  required: true,
+                  description:
+                    'This stage\'s task; the previous stage\'s output is ' +
+                    'prepended automatically.',
+                },
+              },
+            },
+          },
+        },
       },
     },
     output: {
@@ -698,9 +1025,31 @@ export function createDelegateTool({ config, delegation, liveNow, getLlm, subage
             required: true,
             description: 'How the result arrives, plus the fallback reason when the assigned model was unusable.',
           },
+          pipeline: {
+            type: 'boolean',
+            required: true,
+            description: 'True when the task was dispatched as a staged pipeline.',
+          },
+          pipelineId: {
+            type: 'string',
+            description: 'Pipeline run id when pipeline is true.',
+          },
+          stages: {
+            type: 'array',
+            description: 'Planned specialist codes in order when pipeline is true.',
+            items: { type: 'string' },
+          },
         },
       },
       render(_args, value) {
+        if (value.pipeline === true) {
+          return [
+            {
+              type: 'text',
+              text: `流水线 ${value.pipelineId} 已派发：${(value.stages ?? []).join(' → ')}。${value.note}`,
+            },
+          ];
+        }
         return [
           {
             type: 'text',
@@ -731,6 +1080,85 @@ export function createDelegateTool({ config, delegation, liveNow, getLlm, subage
       // follow the parent's model. The note carries every failed entry's
       // route and reason.
       const assignment = specialistAssignment(config, args.agent);
+
+      // Ticket 03/05: argument guards the schema cannot express. "task" is
+      // optional in the schema so a pipeline can omit it; single and fork
+      // modes still require it. pipeline and inheritContext are exclusive.
+      if (args.pipeline === undefined && args.inheritContext !== true && typeof args.task !== 'string') {
+        throw new Error('orchestrator needs "task", or "pipeline" with a non-empty "stages" list');
+      }
+      if (args.pipeline !== undefined && (args.inheritContext === true || typeof args.task === 'string')) {
+        throw new Error('"pipeline" is mutually exclusive with "task" and "inheritContext"; pass one mode only');
+      }
+
+      // Ticket 03 fork mode: context-inheriting hand-off through the host
+      // fork provider. The child's context is the parent's completed-turn
+      // prefix captured once at creation (host prepareContinuable), so the
+      // task carries only the new instruction and the route stays the
+      // parent's (ADR 0011 — no agentOptions, no fallback chain, therefore
+      // no runtime respawn watcher to arm). A missing fork backend surfaces
+      // as the host's own start error, passed through honestly (issue 04).
+      if (args.inheritContext === true) {
+        const childId = `slim-${randomUUID()}`;
+        delegation.reserveChild(childId, specialist.code, assignment?.externalTools);
+        try {
+          const started = await spawnSpecialist({
+            delegation,
+            parent: exec.agent,
+            subagents,
+            signal: exec.signal,
+            specialist,
+            task: args.task,
+            cwd: args.cwd,
+            inheritContext: true,
+            childId,
+            name: null,
+          });
+          return {
+            agent: specialist.code,
+            subagent: started.name,
+            model: '跟随主会话（fork 继承父级路由）',
+            note: FORK_NOTE,
+            pipeline: false,
+          };
+        } finally {
+          delegation.releaseChild(childId);
+        }
+      }
+
+      // Ticket 05 pipeline mode: validate semantically, then run detached —
+      // the receipt returns immediately (③) while the stages chain in the
+      // background on the captured spawn context. The runner itself never
+      // rejects; the .catch below only guards a synchronous crash before
+      // its own try (belt and braces).
+      if (args.pipeline !== undefined) {
+        const stages = validatePipelineStages(args.pipeline, enabledCodes);
+        const pipelineId = `pipe-${randomUUID().slice(0, 8)}`;
+        runPipelineStages({
+          config,
+          getLlm,
+          delegation,
+          parent: exec.agent,
+          subagents,
+          signal: exec.signal,
+          stages,
+          cwd: args.cwd,
+          logger,
+          pipelineId,
+        }).catch((error) => {
+          logger?.warn?.(`pipeline ${pipelineId}: runner crashed: ${error?.message ?? error}`);
+        });
+        return {
+          agent: stages[0].agent,
+          subagent: `(pipeline ${pipelineId})`,
+          model: '多阶段串行（各阶段按指派解析路由）',
+          note: PIPELINE_NOTE,
+          pipeline: true,
+          pipelineId,
+          stages: stages.map((stage) => stage.agent),
+        };
+      }
+
       const primaryOptions = assignmentAgentOptions(assignment);
       const candidates = primaryOptions === undefined
         ? []
@@ -803,6 +1231,7 @@ export function createDelegateTool({ config, delegation, liveNow, getLlm, subage
           subagent: started.name,
           model: modelText,
           note,
+          pipeline: false,
         };
       } finally {
         delegation.releaseChild(childId);
@@ -857,14 +1286,21 @@ function attachParentSurface(agent, config, delegation, subagents, liveNow, getL
       /* degrade: a dying scope cannot take registrations; the next sync no-ops */
     }
   };
-  // 专家委派优先: while on, the generic `subagent` tool is masked off this
-  // session's own tool view. `subagent_fork` and `workflow` stay available —
-  // they cover cases the five specialists cannot (inherit this conversation,
-  // script-level fan-out), so hiding the whole family would remove real
-  // capability without a specialist equivalent. The mask is scope-local
-  // (agent.ctx), applies from the next tool assembly, and is lifted live when
-  // the user flips the setting.
-  let liftSpawnMask = null;
+  // 专家委派优先: while on, all three host spawn tools are masked off this
+  // session's own tool view — `subagent`, `subagent_fork` and `workflow` —
+  // so delegation can only go through the five specialists. Widened from the
+  // original `subagent`-only mask (2026-12-20 user decision, superseding the
+  // ticket 32 "rule, not mask" posture for this switch): context-inheriting
+  // hand-offs and script-level fan-out lose their carrier while the switch
+  // is on; that price is accepted and turning the switch off restores the
+  // tools. The mask is scope-local (agent.ctx), applies from the next tool
+  // assembly, and is lifted live when the user flips the setting.
+  const SPAWN_MASK_TOOLS = ['subagent', 'subagent_fork', 'workflow'];
+  let liftSpawnMask = [];
+  // Ticket 06 ④: a per-tool restrict failure is logged once (warn), so an
+  // older host missing one spawn tool is observable without spamming the
+  // log on every sync retry.
+  const maskWarned = new Set();
   const syncSpawnMask = () => {
     let wanted = false;
     try {
@@ -872,22 +1308,41 @@ function attachParentSurface(agent, config, delegation, subagents, liveNow, getL
     } catch {
       wanted = false;
     }
-    if (wanted === (liftSpawnMask !== null)) return;
+    if (wanted === (liftSpawnMask.length > 0)) return;
     if (wanted) {
-      try {
-        liftSpawnMask = agent.ctx.tools.restrict({ deny: ['subagent'] });
-      } catch {
-        // Older host without the built-in tool: nothing to mask.
-        liftSpawnMask = null;
+      // Per-tool restricts, each with its own degrade: the host rejects a
+      // restriction naming an unregistered tool, so one missing spawn tool
+      // must not sink the masks for the others. An all-degraded outcome
+      // simply retries on the next sync instead of pretending the mask is
+      // in place.
+      for (const name of SPAWN_MASK_TOOLS) {
+        try {
+          const lift = agent.ctx.tools.restrict({ deny: [name] });
+          if (typeof lift === 'function') liftSpawnMask.push(lift);
+        } catch {
+          if (maskWarned.has(name) !== true) {
+            maskWarned.add(name);
+            try {
+              agent.ctx.logger?.warn?.(
+                `spawn mask: could not restrict "${name}" on this host; it stays visible this session`,
+              );
+            } catch {
+              /* degrade: no logger on this scope; the missing mask stays a silent no-op */
+            }
+          }
+          /* older host without this spawn tool: nothing to mask for it */
+        }
       }
       return;
     }
-    try {
-      liftSpawnMask();
-    } catch {
-      /* degrade: the scope may be tearing down; the mask dies with it anyway */
+    for (const lift of liftSpawnMask) {
+      try {
+        lift();
+      } catch {
+        /* degrade: the scope may be tearing down; the mask dies with it anyway */
+      }
     }
-    liftSpawnMask = null;
+    liftSpawnMask = [];
   };
   agent.ctx.effect(() => {
     removed = false;

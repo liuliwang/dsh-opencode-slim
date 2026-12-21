@@ -74,7 +74,7 @@ function mutableConfig(initial = {}) {
  * tool names (definitions returns one `{ name }` per seeded name). Records
  * every restrict call. `restrictImpl` overrides restrict for retry tests.
  */
-function makeMaskedAgent({ id = 'slim-test', parentless = false, names = [], restrictImpl } = {}) {
+function makeMaskedAgent({ id = 'slim-test', parentless = false, names = [], restrictImpl, logger } = {}) {
   const calls = { restrict: [], lifted: [], sections: 0, registered: [] };
   const tools = {
     register(tool) {
@@ -100,6 +100,7 @@ function makeMaskedAgent({ id = 'slim-test', parentless = false, names = [], res
       // the `subagents` live gate now comes from the plugin context instead.
       subagents: { getProvider: (name) => (name === 'spawn' ? { name } : undefined) },
       tools,
+      logger,
       systemPrompt: {
         getSectionOrder: (name) => ({ TOOL_SUBAGENT: 2800, DEPLOYMENT_PERSONA_PREFIX: 0 })[name],
         section() {
@@ -450,16 +451,15 @@ test('agent/created: non-plugin children are never restricted', () => {
     assert.equal(calls.registered.length, 0);
   }
   // A main session (parent-less, not ours): gets the parent surface plus the
-  // 专家委派优先 spawn mask — `subagent` hidden, the fork/workflow escape
-  // hatches kept.
+  // 专家委派优先 spawn mask — `subagent`, `subagent_fork` and `workflow` all
+  // hidden (widened 2026-12-20).
   {
     const { ctx } = makePluginCtx();
     wireDelegation(ctx, configStub());
     const { agent, calls } = makeMaskedAgent({ id: 'agent-main', parentless: true, names: MIXED_REGISTRY });
     ctx.emit('agent/created', { agent });
     assert.equal(calls.sections > 0, true, 'parent surface sections attached');
-    assert.equal(calls.restrict.length, 1, 'only the spawn mask');
-    assert.deepEqual(calls.restrict[0].deny, ['subagent']);
+    assert.deepEqual(calls.restrict.map((f) => f.deny), [['subagent'], ['subagent_fork'], ['workflow']], 'one per-tool spawn mask each');
     assert.equal(calls.registered.includes(DELEGATE_TOOL_NAME), true, 'orchestrator registered');
   }
 
@@ -472,6 +472,61 @@ test('agent/created: non-plugin children are never restricted', () => {
     assert.equal(calls.restrict.length, 0, 'no spawn mask when specialists-first is off');
     assert.equal(calls.registered.includes(DELEGATE_TOOL_NAME), true);
   }
+});
+
+// Per-tool degrade: a host that rejects a restriction naming an unregistered
+// tool must not lose the masks for the spawn tools it does have — the
+// widened mask is three independent restricts, never one combined call.
+test('spawn mask: an unregistered spawn tool degrades alone, the others stay masked', () => {
+  const { ctx } = makePluginCtx();
+  wireDelegation(ctx, configStub());
+  const rejectWorkflow = (filter, calls) => {
+    if (filter.deny[0] === 'workflow') throw new Error('host rejects a restriction naming an unregistered tool');
+    calls.restrict.push(filter);
+    return () => calls.lifted.push(filter);
+  };
+  const { agent, calls } = makeMaskedAgent({ id: 'agent-main', parentless: true, names: MIXED_REGISTRY, restrictImpl: rejectWorkflow });
+  ctx.emit('agent/created', { agent });
+  assert.deepEqual(calls.restrict.map((f) => f.deny), [['subagent'], ['subagent_fork']], 'workflow alone is degraded');
+});
+
+// Ticket 06 ④: a degrade is observable exactly once per tool — the warn fires
+// on the first restrict failure and stays quiet on later syncs of the same
+// wireDelegation scope, while the rest of the surface (orchestrator tool and
+// the other two masks) mounts untouched.
+test('spawn mask: a degraded tool warns once per tool and the surface still mounts', () => {
+  const { ctx } = makePluginCtx();
+  const { state, stub } = (() => {
+    const s = { enabled: true, specialistsFirst: true };
+    return { state: s, stub: configAccessors(s) };
+  })();
+  wireDelegation(ctx, stub);
+  const warns = [];
+  const rejectWorkflow = (filter, calls) => {
+    if (filter.deny[0] === 'workflow') throw new Error('host rejects a restriction naming an unregistered tool');
+    calls.restrict.push(filter);
+    return () => calls.lifted.push(filter);
+  };
+  const { agent, calls } = makeMaskedAgent({
+    id: 'agent-main',
+    parentless: true,
+    names: MIXED_REGISTRY,
+    restrictImpl: rejectWorkflow,
+    logger: { warn: (message) => warns.push(message) },
+  });
+  ctx.emit('agent/created', { agent });
+  assert.equal(warns.length, 1, 'one warn for the degraded tool');
+  assert.ok(warns[0].includes('spawn mask') && warns[0].includes('"workflow"'), 'the warn names the mask seam and the tool');
+  assert.equal(calls.registered.includes(DELEGATE_TOOL_NAME), true, 'the orchestrator tool still mounts');
+
+  // Flip off/on to force a fresh sync: workflow degrades again, but the
+  // per-tool warn dedupe keeps the log quiet.
+  state.specialistsFirst = false;
+  ctx.emit('loader/volatile-update', {});
+  state.specialistsFirst = true;
+  ctx.emit('loader/volatile-update', {});
+  assert.equal(warns.length, 1, 'still exactly one warn across syncs');
+  assert.equal(calls.restrict.length, 4, 'subagent and subagent_fork re-applied (2 + 2)');
 });
 // 专家委派优先: a main session created while delegation is off must be
 // mounted when the feature is switched on (no plugin re-registration).
@@ -487,15 +542,14 @@ test('delegation off at creation: switch-on mounts the session and its spawn mas
   state.enabled = true;
   ctx.emit('loader/volatile-update', {});
   assert.equal(calls.registered.includes(DELEGATE_TOOL_NAME), true, 'surface mounted on switch-on');
-  assert.equal(calls.restrict.length, 1, 'spawn mask applied with the surface');
-  assert.deepEqual(calls.restrict[0].deny, ['subagent'], 'only the generic subagent is denied');
+  assert.deepEqual(calls.restrict.map((f) => f.deny), [['subagent'], ['subagent_fork'], ['workflow']], 'spawn mask applied with the surface, one restrict per tool');
 
   state.specialistsFirst = false;
   ctx.emit('loader/volatile-update', {});
-  assert.equal(calls.lifted.length, 1, 'mask lifted when specialists-first flips off');
+  assert.equal(calls.lifted.length, 3, 'all three masks lifted when specialists-first flips off');
   state.specialistsFirst = true;
   ctx.emit('loader/volatile-update', {});
-  assert.equal(calls.restrict.length, 2, 'mask re-applied when specialists-first flips on');
+  assert.equal(calls.restrict.length, 6, 'all three masks re-applied when specialists-first flips on');
 });
 
 test('master switch off lifts the spawn mask live and back on re-applies it', () => {
@@ -504,13 +558,13 @@ test('master switch off lifts the spawn mask live and back on re-applies it', ()
   wireDelegation(ctx, stub);
   const { agent, calls } = makeMaskedAgent({ id: 'agent-main', parentless: true, names: MIXED_REGISTRY });
   ctx.emit('agent/created', { agent });
-  assert.equal(calls.restrict.length, 1);
+  assert.equal(calls.restrict.length, 3);
 
   state.enabled = false;
   ctx.emit('loader/volatile-update', {});
-  assert.equal(calls.lifted.length, 1, 'master off lifts the mask live');
+  assert.equal(calls.lifted.length, 3, 'master off lifts all three masks live');
 
   state.enabled = true;
   ctx.emit('loader/volatile-update', {});
-  assert.equal(calls.restrict.length, 2, 'master back on re-applies the mask');
+  assert.equal(calls.restrict.length, 6, 'master back on re-applies the masks');
 });

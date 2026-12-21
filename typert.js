@@ -203,7 +203,7 @@ const $remote = createTypertRemoteInfo(
             additionalProperties: true,
           },
         },
-        sourceLocation: { file: 'index.js', line: 275, column: 3 },
+        sourceLocation: { file: 'index.js', line: 276, column: 3 },
       },
       'opencodeSlim/snapshot': {
         service: 'opencodeSlim',
@@ -242,7 +242,7 @@ const $remote = createTypertRemoteInfo(
             additionalProperties: true,
           },
         },
-        sourceLocation: { file: 'index.js', line: 253, column: 3 },
+        sourceLocation: { file: 'index.js', line: 254, column: 3 },
       },
       'opencodeSlim/vision': {
         service: 'opencodeSlim',
@@ -304,7 +304,7 @@ const $remote = createTypertRemoteInfo(
             additionalProperties: true,
           },
         },
-        sourceLocation: { file: 'index.js', line: 414, column: 3 },
+        sourceLocation: { file: 'index.js', line: 415, column: 3 },
       },
       'opencodeSlim/watch': {
         service: 'opencodeSlim',
@@ -348,7 +348,7 @@ const $remote = createTypertRemoteInfo(
             },
           },
         },
-        sourceLocation: { file: 'index.js', line: 447, column: 3 },
+        sourceLocation: { file: 'index.js', line: 448, column: 3 },
       },
     },
   },
