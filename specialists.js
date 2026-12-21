@@ -291,6 +291,10 @@ export function buildRoutingText(enabled, specialistsFirst = false, strategy = '
     ...propensity,
     '',
     'Write the task so the specialist can act without seeing this conversation: goal, scope, relevant paths, what to return, and who runs which checks. For image/PDF analysis (observer), pass the full file path.',
+    // Issue 03: the two schema additions get one honest line — the prompt
+    // text must match what the tool actually accepts (G1). Kept single-line:
+    // the routing length gate sits just above this text.
+    '`inheritContext: true` forks a one-shot continuation of this conversation (parent routing; later parent turns stay invisible); `pipeline` stages run serially in the background and the final completion notice carries the outcome.',
   ];
   if (hasObserver) {
     lines2.push(
@@ -307,27 +311,17 @@ export function buildRoutingText(enabled, specialistsFirst = false, strategy = '
     // No concrete specialist is named in the example: a disabled specialist
     // must never leak into the routing section (test-enforced invariant).
     'Consensus review: for a high-stakes decision you may dispatch the same advisory question to several specialists in parallel and synthesize the replies yourself — specialists cannot dispatch each other.',
-    // Ticket 32: the host prompt invites `subagent_fork` for "independent
-    // delegations", which competes with specialist routing — and fork is the
-    // lazier choice since it inherits context. State the precedence once,
-    // shared by both branches: masking `subagent` (below) only removes the
-    // generic tool, it does not reroute fork/workflow. The clause absorbs
-    // the hatch pointers the branch notes used to carry — those notes were
-    // slimmed to their single distinguishing fact to stay under the ~2000
-    // char compactness gate.
-    'Precedence: task-type delegation goes to `orchestrator`; `subagent_fork` only for context-inheriting hand-offs; `workflow` only on explicit user request.',
+    // Ticket 32, updated 2026-12-20 (widened spawn mask): both branches
+    // carry the routing rule once. With the mask on, all three spawn tools
+    // are hidden — name them, since the host prompt may still advertise
+    // them; with it off (ticket 01, G4) the original clause keeps
+    // fork/workflow from absorbing task-type delegation while the generic
+    // tool note states the tool remains for open-ended work.
+    specialistsFirst === true
+      ? 'Precedence: task-type delegation goes to `orchestrator` — `subagent`, `subagent_fork` and `workflow` are turned off here by design, so no other delegation path exists.'
+      : 'Precedence: task-type delegation goes to `orchestrator`; `subagent_fork` only for context-inheriting hand-offs; `workflow` only on explicit user request.',
   );
-  // 专家委派优先: `subagent` is masked off; the hatch destinations live in
-  // the shared precedence clause above, so each note keeps only its single
-  // distinguishing fact. Their names are the host's, not the plugin's —
-  // keep them literal. When it is off (ticket 01, G4) say the opposite
-  // once: the generic tools remain available.
-  if (specialistsFirst === true) {
-    lines2.push(
-      '',
-      'The generic `subagent` tool is turned off here by design.',
-    );
-  } else {
+  if (specialistsFirst !== true) {
     lines2.push(
       '',
       'The generic `subagent` tool is available for open-ended delegation.',

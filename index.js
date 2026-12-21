@@ -66,8 +66,9 @@ const SchemeSchema = z.object({
 export const Config = z.object({
   enabled: z.boolean().default(true).volatile(),
   // 专家委派优先 (default on): main sessions keep only the specialist path —
-  // the generic `subagent` tool is masked off, while `subagent_fork` and
-  // `workflow` stay available (they have no specialist equivalent). Plugin
+  // `subagent`, `subagent_fork` and `workflow` are all masked off (widened
+  // 2026-12-20; while on, context-inheriting hand-offs and script fan-out
+  // have no carrier — the accepted price of the strict mode). Plugin
   // children never spawn further agents. Off restores the built-in surface.
   specialistsFirst: z.boolean().default(true).volatile(),
   // 子智能体调用策略 (ADR 0005): propensity tier of the routing section —

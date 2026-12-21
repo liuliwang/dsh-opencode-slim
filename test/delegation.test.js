@@ -220,7 +220,13 @@ test('routing text: lists enabled specialists with duties and read-only markers;
   assert.ok(text.includes('full file path'));
   assert.ok(text.includes('completion notice'));
   assert.ok(text.includes('Precedence:'), 'shared precedence clause is present (ticket 32)');
-  assert.ok(text.length < 2000, `routing section must stay within ~420 tokens after the discipline lines (got ${text.length} chars)`);
+  assert.ok(text.includes('inheritContext'), 'issue 03: the fork continuation note names the schema field');
+  assert.ok(text.includes('pipeline'), 'issue 03: the pipeline note is present');
+  // Issue 03 recalibrated: the gate was set at 2000 (~420 tokens) before the
+  // two capability notes joined the shared section; the 3-specialist fixture
+  // now lands just above 2.2K chars (~470 tokens). Kept as a hard trip-wire
+  // against prompt creep, not as a soft budget.
+  assert.ok(text.length < 2300, `routing section must stay compact after the discipline lines (got ${text.length} chars)`);
 });
 
 test('routing text: delegation strategy tiers swap only the propensity paragraph (ADR 0005)', () => {
@@ -251,12 +257,13 @@ test('routing text: delegation strategy tiers swap only the propensity paragraph
   assert.equal(buildRoutingText(enabled, false, undefined), byTier.balanced, 'missing tier falls back to balanced');
 });
 
-test('routing text: the escape-hatch note flips with 专家委派优先 (ticket 01 G4)', () => {
+test('routing text: the escape-hatch note flips with 专家委派优先 (ticket 01 G4, widened 2026-12-20)', () => {
   const enabled = enabledSpecialists(configStub({ enabledIds: ['explorer'] }));
   const on = buildRoutingText(enabled, true, 'balanced');
   const off = buildRoutingText(enabled, false, 'balanced');
   assert.ok(on.includes('Precedence:') && off.includes('Precedence:'), 'precedence clause is shared by both branches (ticket 32)');
-  assert.ok(on.includes('turned off here by design'), 'mask on: names the two escape hatches');
+  assert.ok(on.includes('turned off here by design'), 'mask on: names the three masked spawn tools');
+  assert.ok(on.includes('subagent_fork') && on.includes('workflow'), 'mask on: names all three hidden tools');
   assert.ok(!on.includes('open-ended delegation'), 'mask on: no generic-tool note');
   assert.ok(off.includes('open-ended delegation'), 'mask off: notes that the generic tools remain');
   assert.ok(!off.includes('turned off here by design'), 'mask off: no masking claim');
@@ -499,7 +506,7 @@ test('agent/created: volatile-update without a live-surface flip is a no-op', ()
 // ---------------------------------------------------------------------------
 // The orchestrator tool
 
-test('tool schema: agent+task are required, per-value duty descriptions survive compilation', () => {
+test('tool schema: agent required, task optional for pipelines, fork/pipeline params compile, per-value duty descriptions survive compilation', () => {
   const tool = createDelegateTool({
     config: configStub(),
     delegation: stubDelegation(),
@@ -510,8 +517,8 @@ test('tool schema: agent+task are required, per-value duty descriptions survive 
 
   const parameters = tool.parameters;
   assert.equal(parameters.type, 'object', 'defineTool compiles the implicit parameter map to an object schema');
-  assert.deepEqual(parameters.required, ['agent', 'task']);
-  const { agent, task, cwd } = parameters.properties;
+  assert.deepEqual(parameters.required, ['agent'], 'task is optional so pipeline-only calls validate');
+  const { agent, task, cwd, inheritContext, pipeline } = parameters.properties;
   assert.ok(Array.isArray(agent.oneOf));
   assert.deepEqual(
     agent.oneOf.map((branch) => branch.const),
@@ -522,6 +529,16 @@ test('tool schema: agent+task are required, per-value duty descriptions survive 
     assert.equal(branch.description, SPECIALISTS[branch.const].duty, 'each enum value carries its duty sentence');
   }
   assert.match(task.description, /self-contained/i);
+  assert.match(task.description, /pipeline/i, 'task description states when it may be omitted');
+  assert.equal(inheritContext.type, 'boolean');
+  assert.ok(inheritContext.description, 'inheritContext carries a description');
+  assert.equal(pipeline.type, 'object');
+  assert.equal(pipeline.additionalProperties, false, 'nested pipeline object must be closed');
+  assert.deepEqual(pipeline.required, ['stages']);
+  const stageSchema = pipeline.properties.stages.items;
+  assert.equal(stageSchema.type, 'object');
+  assert.equal(stageSchema.additionalProperties, false);
+  assert.deepEqual(stageSchema.required, ['agent', 'task']);
   assert.ok(!parameters.required.includes('cwd'), 'cwd is optional');
   assert.equal(cwd.required, undefined);
 
@@ -531,15 +548,183 @@ test('tool schema: agent+task are required, per-value duty descriptions survive 
   assert.equal(out.additionalProperties, false);
   // Compilation lifts per-property required flags onto the object's required
   // array (scalars keep only type + annotations).
-  assert.deepEqual(out.required, ['agent', 'subagent', 'model', 'note']);
+  assert.deepEqual(out.required, ['agent', 'subagent', 'model', 'note', 'pipeline']);
   for (const key of ['agent', 'subagent', 'model', 'note']) {
     assert.equal(out.properties[key].type, 'string', `output.${key} is a string`);
     assert.ok(out.properties[key].description, `output.${key} carries a description`);
   }
+  assert.equal(out.properties.pipeline.type, 'boolean');
+  assert.equal(out.properties.pipelineId.type, 'string');
+  assert.equal(out.properties.stages.type, 'array');
   assert.equal(typeof tool.output.render, 'function');
   // The compiled wrapper validates args before delegating to the predicate.
   assert.equal(tool.isConcurrencySafe({ agent: 'explorer', task: 't' }), true);
   assert.equal(tool.isConcurrencySafe({}), false, 'invalid args are never concurrency-safe');
+});
+
+// ---------------------------------------------------------------------------
+// Tickets 03/05: fork hand-offs and staged pipelines (issues 03/04)
+
+test('execute: inheritContext forks through the fork provider and returns the fork receipt', async () => {
+  const { agent, specs } = makeParent();
+  const delegation = stubDelegation();
+  // The real fork provider auto-names its cataloged children; emulate that.
+  const forkRegistry = {
+    async startActivation(spec) {
+      specs.push(spec);
+      return { childId: spec.childId, name: spec.name ?? `fork-${specs.length}`, result: Promise.withResolvers().promise };
+    },
+  };
+  const tool = createDelegateTool({ config: configStub(), delegation, liveNow: () => true, subagents: forkRegistry });
+
+  const result = await tool.execute(
+    { agent: 'explorer', task: 'continue the auth investigation', inheritContext: true },
+    { agent },
+  );
+
+  assert.equal(result.model, '跟随主会话（fork 继承父级路由）');
+  assert.match(result.note, /一次性继承/);
+  assert.equal(result.pipeline, false);
+  assert.equal(result.subagent, 'fork-1');
+  const spec = specs[0];
+  assert.equal(spec.provider, 'fork', 'the spawn rides the host fork provider');
+  assert.equal(spec.name, undefined, 'fork children take no ledger name');
+  assert.equal(spec.delivery, 'parent');
+  assert.equal(spec.agentOptions, undefined, 'fork = parent routing (ADR 0011): no agentOptions');
+  assert.equal(spec.agentPreset, undefined);
+  assert.equal(delegation.pending.size, 0, 'the reservation is released on the success path');
+});
+
+test('execute: a missing fork backend rejects with the host start error, reservation released', async () => {
+  const { agent, specs } = makeParent();
+  const delegation = stubDelegation();
+  const brokenRegistry = {
+    async startActivation(spec) {
+      specs.push(spec);
+      throw new Error('spawn provider "fork" is not registered');
+    },
+  };
+  const tool = createDelegateTool({ config: configStub(), delegation, liveNow: () => true, subagents: brokenRegistry });
+
+  await assert.rejects(
+    tool.execute({ agent: 'oracle', task: 't', inheritContext: true }, { agent }),
+    /fork/,
+  );
+  assert.equal(delegation.pending.size, 0, 'releaseChild ran on the failure path too');
+});
+
+test('execute: pipeline receipt returns at once; stages chain serially with the previous output injected', async () => {
+  const { agent, specs, results, registry } = makeParent();
+  const delegation = stubDelegation();
+  const tool = createDelegateTool({ config: configStub(), delegation, liveNow: () => true, subagents: registry });
+
+  const result = await tool.execute(
+    { agent: 'explorer', pipeline: { stages: [{ agent: 'explorer', task: 'find' }, { agent: 'oracle', task: 'review' }] } },
+    { agent },
+  );
+
+  assert.equal(result.pipeline, true);
+  assert.match(result.pipelineId, /^pipe-/);
+  assert.deepEqual(result.stages, ['explorer', 'oracle']);
+  assert.match(result.note, /串行/);
+  assert.equal(result.subagent, `(pipeline ${result.pipelineId})`);
+
+  await waitFor(() => specs.length >= 1, 'the first stage spawned');
+  assert.equal(specs[0].delivery, 'caller', 'intermediate stages stay caller-delivered');
+  assert.equal(specs[0].name, undefined, 'intermediate stages take no catalog name');
+  results[0].resolve({
+    stopReason: 'completed',
+    output: [{ type: 'reasoning', thinking: 'internal' }, { type: 'text', text: 'STAGE1-OUT' }],
+  });
+
+  await waitFor(() => specs.length >= 2, 'the second stage spawned');
+  const second = specs[1];
+  assert.equal(second.delivery, 'parent', 'the final stage delivers through the parent');
+  assert.equal(second.name, 'oracle');
+  assert.ok(second.prompt[0].text.startsWith('前一阶段的产出如下'), 'the stage prefix is present');
+  assert.ok(second.prompt[0].text.includes('STAGE1-OUT'), 'the previous stage text rides into the next task');
+  assert.ok(second.prompt[0].text.endsWith('review'), 'the stage task itself comes last');
+  results[1].resolve({ stopReason: 'completed', output: [] });
+
+  await waitFor(() => delegation.pending.size === 0, 'every reservation released');
+  assert.equal(specs.length, 2, 'a fully completed pipeline sends no courier');
+});
+
+test('execute: pipeline validates stages semantically and guards task/pipeline exclusivity', async () => {
+  const { agent, registry } = makeParent();
+  const tool = createDelegateTool({
+    config: configStub({ enabledIds: ['explorer'] }),
+    delegation: stubDelegation(),
+    liveNow: () => true,
+    subagents: registry,
+  });
+
+  await assert.rejects(
+    tool.execute({ agent: 'explorer', pipeline: { stages: [] } }, { agent }),
+    /non-empty/,
+  );
+  await assert.rejects(
+    tool.execute({ agent: 'explorer', pipeline: { stages: [{ agent: 'oracle', task: 't' }] } }, { agent }),
+    /is not an enabled specialist/,
+    'a disabled specialist cannot hide inside a stage list',
+  );
+  await assert.rejects(
+    tool.execute({ agent: 'explorer', task: 't', pipeline: { stages: [{ agent: 'explorer', task: 'u' }] } }, { agent }),
+    /mutually exclusive/,
+  );
+  await assert.rejects(
+    tool.execute({ agent: 'explorer' }, { agent }),
+    /needs "task"/,
+    'no task and no pipeline is an honest error',
+  );
+});
+
+test('execute: a failed stage stops the chain, logs the rollup and sends one courier child', async () => {
+  const { agent, specs, results, registry } = makeParent();
+  const delegation = stubDelegation();
+  const logs = [];
+  const logger = { warn: (message) => logs.push(message) };
+  const tool = createDelegateTool({ config: configStub(), delegation, liveNow: () => true, subagents: registry, logger });
+
+  await tool.execute(
+    { agent: 'explorer', pipeline: { stages: [{ agent: 'explorer', task: 'find' }, { agent: 'oracle', task: 'review' }] } },
+    { agent },
+  );
+  await waitFor(() => specs.length >= 1, 'the first stage spawned');
+  results[0].resolve({ stopReason: 'error', output: [] });
+
+  await waitFor(() => specs.length >= 2, 'the courier spawned');
+  const courier = specs[1];
+  assert.equal(courier.name, undefined, 'the courier takes no ledger name');
+  assert.equal(courier.delivery, 'parent', 'parent delivery makes the courier notice reach the session');
+  assert.ok(courier.prompt[0].text.includes('部分完成状态汇总'));
+  assert.ok(courier.prompt[0].text.includes('已失败 阶段1/2（explorer，stopReason=error）'), 'the rollup states the failure honestly');
+  assert.ok(courier.prompt[0].text.includes('未启动 oracle'), 'the never-started stage is named');
+  assert.equal(specs.length, 2, 'later stages never spawn past a failure');
+  assert.equal(delegation.pending.size, 0, 'courier reservation released');
+  assert.ok(logs.some((line) => line.startsWith('pipeline pipe-')), 'the rollup is logged before the courier');
+});
+
+test('output render: pipeline receipts print the dispatch line, single receipts stay unchanged', () => {
+  const tool = createDelegateTool({ config: configStub(), delegation: stubDelegation(), liveNow: () => true });
+  const pipelineText = tool.output.render({}, {
+    agent: 'explorer',
+    subagent: '(pipeline pipe-abc)',
+    model: 'm',
+    note: '注意',
+    pipeline: true,
+    pipelineId: 'pipe-abc',
+    stages: ['explorer', 'oracle'],
+  })[0].text;
+  assert.match(pipelineText, /流水线 pipe-abc 已派发：explorer → oracle。注意/);
+  const singleText = tool.output.render({}, {
+    agent: 'explorer',
+    subagent: 'explorer',
+    model: '跟随主会话',
+    note: 'note',
+    pipeline: false,
+  })[0].text;
+  assert.match(singleText, /Delegated to explorer/);
 });
 
 test('tool schema: the agent enum reflects the enabled set at attach time', () => {
@@ -582,6 +767,7 @@ test('execute: spawns a fresh-context child and returns the delegation receipt',
     subagent: 'explorer',
     model: '跟随主会话',
     note: 'Results arrive later as a completion notice from the child.',
+    pipeline: false,
   });
   assert.equal(specs.length, 1);
   const spec = specs[0];
