@@ -98,16 +98,18 @@ test('result codec round-trips a real snapshot and rejects malformed payloads', 
   const value = create().parse({
     connected: [{ id: 'sequential-thinking', tools: [{ name: 'mcp__sequential-thinking__sequentialthinking', readOnly: null }] }],
     failures: [{ id: 'github', message: 'connect failed' }],
+    chainSupported: true,
   });
   assert.equal(value.connected[0].id, 'sequential-thinking');
   assert.equal(value.failures[0].message, 'connect failed');
 
   // Ticket 13-A: an empty tool list is a legal no-detail entry
   // (manager-connected, registry detail unreadable), not a malformed payload.
-  const noDetail = create().parse({ connected: [{ id: 'ghost', tools: [] }], failures: [] });
+  const noDetail = create().parse({ connected: [{ id: 'ghost', tools: [] }], failures: [], chainSupported: false });
   assert.deepEqual(noDetail.connected, [{ id: 'ghost', tools: [] }]);
 
   assert.throws(() => create().parse({ connected: [{ id: 'x' }] }));
+  assert.throws(() => create().parse({ connected: [], failures: [] }), 'chainSupported is required (ticket 05)');
 });
 
 test('direct invocation adapters dispatch onto the service implementation', async () => {
@@ -144,6 +146,7 @@ test('direct invocation adapters dispatch onto the service implementation', asyn
       },
     ],
     failures: [{ id: 'broken-server', message: 'boom' }],
+    chainSupported: false,
   });
 });
 
@@ -168,6 +171,7 @@ test('ticket 13-A: a manager-connected server with no registry detail arrives as
   assert.deepEqual(result, {
     connected: [{ id: 'ghost-registry', tools: [] }],
     failures: [{ id: 'broken-server', message: 'auth' }],
+    chainSupported: false,
   }, 'connected-without-detail counts as connected; non-terminal states stay absent');
 });
 
@@ -197,6 +201,7 @@ test('dual-host enumeration: tools.getAll (0.3.x) drives the snapshot; a throwin
       { id: 'sequential-thinking', tools: [{ name: 'mcp__sequential-thinking__sequentialthinking', readOnly: null }] },
     ],
     failures: [],
+    chainSupported: false,
   }, 'the 0.3.x getAll enumeration feeds the snapshot like definitions() did');
 
   // 0.3.x `getAll()` THROWS while the scope has no selected root
@@ -215,6 +220,7 @@ test('dual-host enumeration: tools.getAll (0.3.x) drives the snapshot; a throwin
   assert.deepEqual(degraded, {
     connected: [{ id: 'sequential-thinking', tools: [] }],
     failures: [],
+    chainSupported: false,
   }, 'a throwing getAll degrades to the 13-A fallback');
 });
 
@@ -403,6 +409,11 @@ test('doctor unwraps the volatile config refs before resolving assignments', asy
   assert.equal(snap.enabled, true);
   assert.equal(snap.activeScheme, 'scheme-1');
   assert.deepEqual(snap.schemes, [{ id: 'scheme-1', specialists: {} }]);
+  // ADR 0013: the chain field rides the snapshot when the caller carries it.
+  const withChain = liveConfigSnapshot({ ...vola, mainFallbacks: { get: () => [{ provider: 'p', model: 'm', effort: 'high' }] } });
+  assert.deepEqual(withChain.mainFallbacks, [{ provider: 'p', model: 'm', effort: 'high' }]);
+  // …and the passthrough contract stays key-for-key for configs predating it.
+  assert.deepEqual(liveConfigSnapshot(plain), plain, 'a plain-object config passes through untouched');
 
   // Doctor regression (issue 25 follow-up): the host wraps every config field
   // in a Volatile ref. Scheme-1 assigns explorer a dead provider, so a
@@ -499,4 +510,119 @@ test('doctor without an llm service fails every concrete verdict with the llm-mi
   assert.ok(explorer.primary.reason.includes('llm 服务缺失'), 'the llm-missing reason leads');
   assert.equal(explorer.fallbacks[0].ok, false);
   assert.ok(explorer.fallbacks[0].reason.includes('llm 服务缺失'));
+});
+
+// ── ticket 02 (main-session fallback chain): the record view ────────────────
+
+test('doctor carries the mainChain record view: null without a store, shaped with one', async () => {
+  const { OpencodeSlimToolsService } = await import('../index.js');
+  const { createFallbackStore } = await import('../fallback-store.js');
+  const base = { list: () => [] };
+  // One Context per service: the Service base registers itself per context,
+  // and a second registration on the same context throws (cordis).
+  const makeService = (store) => new OpencodeSlimToolsService(
+    new Context(), 'opencodeSlim', base, { definitions: () => [] }, null, null, { getProvider: () => ({}) }, null, store,
+  );
+
+  // No store: the strict wire schema demands the key, so the view degrades
+  // to null (the chain feature is simply not wired on this host).
+  const bareView = await makeService(undefined).doctor();
+  assert.equal(bareView.mainChain, null, 'no store → mainChain is null');
+
+  // Memory-only store with no reroute yet: persistent false, last null.
+  const emptyView = await makeService(createFallbackStore()).doctor();
+  assert.deepEqual(emptyView.mainChain, { persistent: false, entries: [], last: null });
+
+  // After a reroute record: the clamped record surfaces verbatim.
+  const store = createFallbackStore();
+  store.record({
+    at: '2026-12-27T08:00:00.000Z',
+    from: { provider: 'deepseek', model: 'deepseek-chat', effort: 'default' },
+    to: { provider: 'anthropic', model: 'claude', effort: 'high' },
+    failure: { code: 'PROVIDER_ERROR', message: 'boom' },
+  });
+  const view = await makeService(store).doctor();
+  assert.equal(view.mainChain.persistent, false, 'memory-only mirror never claims persistence');
+  assert.deepEqual(view.mainChain.last, {
+    at: '2026-12-27T08:00:00.000Z',
+    from: { provider: 'deepseek', model: 'deepseek-chat', effort: 'default' },
+    to: { provider: 'anthropic', model: 'claude', effort: 'high' },
+    code: 'PROVIDER_ERROR',
+    message: 'boom',
+  });
+
+  // The strict registry schema accepts every shape the view produces.
+  const registryCtx = new Context();
+  new TypertRegistry(registryCtx).register(TYPERT);
+  const doctorDescriptor = registryCtx.typert.local.get('opencodeSlim/doctor');
+  for (const sample of [bareView, emptyView, view]) {
+    const echoed = await doctorDescriptor.invoke(
+      { opencodeSlim: { doctor: async () => sample } },
+      {},
+      undefined,
+    );
+    assert.deepEqual(echoed, sample, 'the strict wire schema admits the doctor view');
+  }
+});
+
+test('the doctor result schema declares mainChain beside the specialists', async () => {
+  const source = await readFile(join(here, '..', 'typert.js'), 'utf8');
+  assert.ok(source.includes('mainChain'), 'typert.js lost the mainChain schema field');
+  const jsonSchemaText = source.slice(source.indexOf("jsonSchema: {", source.indexOf("'opencodeSlim/doctor'")));
+  assert.ok(jsonSchemaText.includes("required: ['persistent', 'entries', 'last']"), 'the mainChain jsonSchema object shape drifted');
+});
+
+// ── ticket 05: the chain-support probe rides the snapshot view ──────────────
+
+test('the snapshot view carries the chain-support probe verdict', async () => {
+  const { OpencodeSlimToolsService } = await import('../index.js');
+  const ctx = new Context();
+  const service = new OpencodeSlimToolsService(ctx, 'opencodeSlim', { list: () => [] }, { definitions: () => [] });
+  // Default: unknown host → off (an unknown host must not advertise a chain).
+  assert.equal(service.snapshot().chainSupported, false);
+  // The wire probe writes the verdict right after construction (index.js).
+  service.chainSupported = true;
+  assert.equal(service.snapshot().chainSupported, true);
+});
+
+// ── ticket 04: the chain entries availability verdicts ──────────────────────
+
+test('doctor grades mainChain entries with the specialist-chain verdict', async () => {
+  const { OpencodeSlimToolsService } = await import('../index.js');
+  const { createFallbackStore } = await import('../fallback-store.js');
+  const base = { list: () => [] };
+  const makeService = (llm, config) => new OpencodeSlimToolsService(
+    new Context(), 'opencodeSlim', base, { definitions: () => [] }, llm, config, { getProvider: () => ({}) }, null, createFallbackStore(),
+  );
+
+  // No live config: no chain entries are declared, so the list is empty.
+  const bareView = await makeService(null, null).doctor();
+  assert.deepEqual(bareView.mainChain.entries, [], 'no config → no entry verdicts');
+
+  // llm missing: a configured entry fails with the llm-missing reason; an
+  // unset entry is skipped by the walker, so its verdict says unset.
+  const config = volatileConfig({
+    mainFallbacks: [
+      { provider: 'anthropic', model: 'claude', effort: 'high' },
+      { provider: '', model: '', effort: 'default' },
+    ],
+    schemes: [{ id: 'default', specialists: {} }],
+  });
+  const view = await makeService(null, config).doctor();
+  assert.equal(view.mainChain.entries.length, 2);
+  assert.equal(view.mainChain.entries[0].ok, false);
+  assert.ok(view.mainChain.entries[0].reason.includes('llm 服务缺失'));
+  assert.deepEqual(view.mainChain.entries[1], { ok: true, unset: true });
+
+  // The verdict walks the same resolveCallConfig the reroute uses — the
+  // effort rides along as reasoningEffort, with no inherit placeholder.
+  const seen = [];
+  const llm = {
+    resolveCallConfig: (callConfig) => {
+      seen.push(callConfig);
+      return { provider: callConfig.provider, model: callConfig.model, apiKey: 'k', baseUrl: 'u' };
+    },
+  };
+  await makeService(llm, config).doctor();
+  assert.deepEqual(seen[0], { provider: 'anthropic', model: 'claude', reasoningEffort: 'high' }, 'the effort rides into the preflight');
 });

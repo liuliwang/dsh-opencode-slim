@@ -81,6 +81,7 @@ function makeCopy(dict) {
     agentDuty: (agent) => dict[`agent.${agent}.duty`],
     modelUnavailableTag: dict.modelUnavailableTag,
     modelUnavailableHint: dict.modelUnavailableHint,
+    mainChainEmptyEntry: dict.mainChainEmptyEntry,
   };
 }
 
@@ -199,7 +200,9 @@ test('the chain panel sits after tools; a fresh row shows an empty locked panel'
 
 test('every agent row has a chain panel; a disabled agent greys the whole panel out', async () => {
   const { view } = await mountSection(pageOf(T.defaultConfig(), zhDict, readyCatalog()), zhDict);
-  assert.equal(view.container.querySelectorAll('[class*="-fbpanel"]').length, 5);
+  // Ticket 03: the page also renders the main-session chain panel (its own
+  // -fbpanel), so the count is one per agent plus the main chain.
+  assert.equal(view.container.querySelectorAll('[class*="-fbpanel"]').length, 6);
   assert.equal(getAllByRole(view.container, 'button', { name: zhDict.fallbackModelColumn }).length, 0);
   await view.unmount();
 
@@ -361,7 +364,8 @@ test('bilingual: English labels, notes, and hint follow the en dictionary', asyn
   const row = page.agents.find((entry) => entry.agent === 'explorer');
   assert.equal(row.fallbackChain[0].modelLabel, 'Claude');
   const { view } = await mountSection(page, enDict);
-  assert.equal(view.container.querySelectorAll('[class*="-fbpanel"]').length, 5);
+  // One panel per agent plus the main-session chain (ticket 03).
+  assert.equal(view.container.querySelectorAll('[class*="-fbpanel"]').length, 6);
   assert.equal(getAllByRole(view.container, 'button', { name: enDict.fallbackModelColumn }).length, 1);
   assert.equal(labelOf(fallbackAdd(view, 'explorer')), enDict.fallbackAdd);
   const panel = fallbackPanel(view, 'explorer');

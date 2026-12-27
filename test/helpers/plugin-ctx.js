@@ -32,6 +32,11 @@ const SERVICE_FACTORIES = {
   // `undefined` exactly like the previous hand-written fakes; extend here
   // (and only here) when a test needs a real double.
   llm: () => undefined,
+  // Declared for the fallback record store (ticket 02). Like llm, no test
+  // reads it today: `undefined` keeps apply() on its probe-skip path (no
+  // facility → memory-only records), matching the hand-written fakes that
+  // preceded this helper.
+  storageDomain: () => undefined,
 };
 
 /** Factories for services requested inside ctx.inject(['name', …]) children

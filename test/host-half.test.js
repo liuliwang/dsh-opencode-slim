@@ -29,23 +29,24 @@ test('exports the loader contract: name matches the Loader row id, inject is an 
   assert.ok(Array.isArray(plugin.inject));
   assert.deepEqual(
     plugin.inject,
-    ['subagents', 'llm'],
-    'the subagents/llm services resolve onto the module context (agent-scoped reads are inject-guarded on the host)',
+    ['subagents', 'llm', 'storageDomain'],
+    'the subagents/llm/storageDomain services resolve onto the module context (agent-scoped reads are inject-guarded on the host)',
   );
 });
 
-test('Config exists and declares exactly the six volatile top-level fields', () => {
+test('Config exists and declares exactly the seven volatile top-level fields', () => {
   const Config = plugin.Config;
   assert.equal(typeof Config, 'function', 'Config is a schemastery schema (callable validator)');
   assert.equal(Config.type, 'object');
   const fields = Config.dict ?? {};
-  assert.deepEqual(Object.keys(fields), ['enabled', 'specialistsFirst', 'delegationStrategy', 'activeScheme', 'schemes', 'externalToolPolicies']);
+  assert.deepEqual(Object.keys(fields), ['enabled', 'specialistsFirst', 'delegationStrategy', 'activeScheme', 'schemes', 'externalToolPolicies', 'mainFallbacks']);
   assert.equal(fields.enabled?.type, 'boolean');
   assert.equal(fields.specialistsFirst?.type, 'boolean');
   assert.equal(fields.delegationStrategy?.type, 'string');
   assert.equal(fields.activeScheme?.type, 'string');
   assert.equal(fields.schemes?.type, 'array');
   assert.equal(fields.externalToolPolicies?.type, 'dict');
+  assert.equal(fields.mainFallbacks?.type, 'array');
   // Every top-level field is volatile (hot-reloadable); nothing else exists.
   for (const field of Object.values(fields)) {
     assert.equal(typeof field.volatile, 'function', `${field.type} field must carry the volatile marker`);
@@ -167,4 +168,86 @@ test('client and host halves agree on the settings namespace (row id)', () => {
   assert.match(clientSource, /NS\s*=\s*['"]opencode-slim['"]/, 'client uses the row id as the settings namespace');
   const yaml = readFileSync(path.join(packageRoot, 'cordis.patch.yml'), 'utf8');
   assert.match(yaml, /- id:\s*opencode-slim/, 'row id stays opencode-slim');
+});
+
+// ── ticket 02: the fallback record store mount in apply ─────────────────────
+
+test('apply mounts the fallback store on a storageDomain facility, fire-and-forget', async () => {
+  const { createFallbackStore } = await import('../fallback-store.js');
+  const opened = [];
+  const facility = {
+    open: async (spec) => {
+      opened.push(spec);
+      return {
+        global: {
+          get: () => ({ last: null }),
+          set: async () => {},
+        },
+        close: async () => {},
+      };
+    },
+  };
+  const disposers = [];
+  const ctx = {
+    storageDomain: facility,
+    logger: { warn() {} },
+    inject(names, callback) { return callback({ settings: { configure() {} }, effect(fn) { /* face effect: never invoked by the fake */ } }); },
+    effect(fn) { disposers.push(fn); },
+    // wireFallbackChain capability probes read these; a fake-host null keeps
+    // the chain itself unwired (its own tests cover the wired paths).
+    llm: null,
+  };
+  plugin.apply(ctx, plugin.Config(undefined));
+  // apply stays synchronous: nothing is awaited at declaration time.
+  assert.equal(disposers.length, 1, 'the store mount registers exactly one unload disposer');
+  // The dynamic import of the real dsh-storage-domain resolves against the
+  // asar-linked peers; open() is the observable boundary.
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(opened.length, 1, 'the domain spec was opened on the facility');
+  assert.equal(opened[0].name, 'opencode_slim_main_fallback');
+  // The disposer closes the handle; a second call stays harmless.
+  await disposers[0]();
+  await disposers[0]();
+});
+
+test('apply degrades silently without a storageDomain facility', async () => {
+  const ctx = {
+    logger: { warn() {} },
+    inject(names, callback) { return callback({ settings: { configure() {} }, effect() {} }); },
+    // No storageDomain, no effect: the soft dependency path.
+  };
+  plugin.apply(ctx, plugin.Config(undefined));
+});
+
+test('a 0.2.2-shaped host loads apply with storageDomain declared (rule 3)', async () => {
+  // CODING_STANDARDS rule 3 / ADR 0006: a static inject entry the old host
+  // does not provide must not block loading. The 0.2.2 inject resolver is
+  // lenient — a declared name without a service resolves to a plain
+  // undefined property read (the inject-guard throw is 0.3.0 behavior) — so
+  // pin the whole load path on that shape: apply runs to completion, the
+  // inject calls stay unchanged, and with no facility nothing registers (no
+  // mount disposer, no wire effect): the plugin stays fully inert.
+  const calls = { inject: [], disposers: [] };
+  const known = { settings: { configure() {} }, mcpManager: undefined, tools: undefined };
+  const ctx = {
+    logger: { warn() {} },
+    inject(names, callback) {
+      calls.inject.push([...names]);
+      // 0.2.2 resolver shape: only known services resolve; the rest come
+      // through as plain undefined property reads. The child context itself
+      // still carries the standard lifecycle methods.
+      const resolved = { effect() {} };
+      for (const name of names) resolved[name] = known[name];
+      return callback(resolved);
+    },
+    effect(fn) { calls.disposers.push(fn); },
+  };
+  assert.doesNotThrow(() => plugin.apply(ctx, plugin.Config(undefined)));
+  assert.deepEqual(
+    calls.inject,
+    [['settings'], ['mcpManager', 'tools']],
+    'the storageDomain declaration adds no inject call (service probes are plain ctx reads)',
+  );
+  assert.equal(calls.disposers.length, 0, 'no facility, no mount — memory-only and fully inert');
 });

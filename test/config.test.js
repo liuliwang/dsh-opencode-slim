@@ -17,6 +17,7 @@ import {
   normalizeAssignment,
   isModelRef,
   normalizeConfig,
+  normalizeMainFallbacks,
   activeSchemeOf,
   applyAction,
   createSchemeFrom,
@@ -59,7 +60,39 @@ test('defaultConfig: master on, factory scheme selected, exactly one scheme', ()
     activeScheme: FACTORY_SCHEME_ID,
     schemes: [factoryScheme()],
     externalToolPolicies: {},
+    mainFallbacks: [],
   });
+});
+
+test('normalizeMainFallbacks repairs entries, truncates to MAX_FALLBACKS, drops non-lists', () => {
+  assert.deepEqual(normalizeMainFallbacks([
+    { provider: 'p1', model: 'm1' },                        // effort defaults
+    { provider: 42, model: 'm2', effort: 'high', junk: 1 }, // repairs, drops junk
+    'garbage',                                              // placeholder entry
+  ]), [
+    { provider: 'p1', model: 'm1', effort: 'default' },
+    { provider: '', model: 'm2', effort: 'high' },
+    { provider: '', model: '', effort: 'default' },
+  ]);
+  assert.deepEqual(normalizeMainFallbacks(null), []);
+  assert.deepEqual(normalizeMainFallbacks(undefined), []);
+  assert.deepEqual(normalizeMainFallbacks('nope'), []);
+  // The limit is a parameter: the fallback chain clamps harder than the schema.
+  assert.deepEqual(normalizeMainFallbacks([{ provider: 'x', model: 'y', effort: 'low' }], 0), []);
+});
+
+test('mainFallbacks rides normalizeConfig: lists converge, hostile shapes land empty (ADR 0013)', () => {
+  const normalized = normalizeConfig({
+    mainFallbacks: [{ provider: 'p', model: 'm', effort: 'high' }, 'junk'],
+  });
+  assert.deepEqual(normalized.mainFallbacks, [
+    { provider: 'p', model: 'm', effort: 'high' },
+    { provider: '', model: '', effort: 'default' },
+  ]);
+  assert.deepEqual(normalizeConfig({ mainFallbacks: 'nope' }).mainFallbacks, []);
+  assert.deepEqual(normalizeConfig({}).mainFallbacks, []);
+  // The master switch stays untouched by the chain field.
+  assert.equal(normalizeConfig({ mainFallbacks: [{ provider: 'p', model: 'm' }] }).enabled, true);
 });
 
 test('normalizeAssignment repairs every invalid field to schema-valid shape', () => {

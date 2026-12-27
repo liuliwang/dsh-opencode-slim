@@ -39,6 +39,15 @@ DSH 0.3.0 起 cordis 把对注入宿主服务的链式属性读（如 `ctx.remot
 - **face 级测试的 config fixture 必须 volatile 形态**（`test/helpers/volatile-config.js`）；普通对象 fixture 掩盖退化，等于把规则 2 的历史教训重演一遍。
 - 长驻宿主 GUI document 下，`ensureStylesheet` 对已存在 `<style>` 必须**就地刷新 textContent**（3be0ef5：短路复用让新 CSS 永不生效，无约束 svg 按 SVG 默认渲染成大黑三角）；测试 `client-interface.test.js` 的 ensureStylesheet 区块锁死该行为。
 
+### 5. 服务快照是双半镜像；软依赖边界只声明一种形状
+
+doctor/snapshot 视图的字段在 `config.js`（协议半）与 `client.js`（渲染半）各有一份构造，`test/parity.test.js` 穷举只是最后防线——PR #18 两次只改一半到门禁才炸，review 又抓到一次形状冗余：
+
+- 改快照/doctor 字段时同批改三处：`config.js` 半、`client.js` 渲染半（含文案 keys）、parity/穷举期望值；字段缺席时的默认值三处一致（票 05 `chainSupported` 原型加了镜像半没加；票 03 删「备注」漏双语半）。
+- 软依赖数据结构只声明一种形状，调用方负责把输入适配到唯一形状（`record()` 的 `?? entry` 双形状分支是 review 删的——门禁测不出形状冗余）。
+- 可能缺席的输入的默认值进构造器字面量，守卫通过之后才读 raw 属性（票 05 把赋值移到守卫前 → `Cannot read properties of undefined`；穷举提前 return 路径漏默认字段的修法相同）。
+- 依据与实证：PR #18 review 报告 + 票 05 门禁三轮失败（26a4087 / d0a8de5）。
+
 ## 机械规则
 
 - `npm test` 全绿（零依赖 node:test，一条命令跑完）；`npm run check` = 语法扫描 + 全量测试，是本地一键门禁。

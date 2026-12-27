@@ -29,6 +29,8 @@ import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
 import { AGENT_IDS, FACTORY_SCHEME_ID, MAX_FALLBACKS, factoryScheme, activeSchemeOf, isModelRef, normalizeConfig } from './config.js';
 import { rootOf } from './root-context.js';
 import { describeService, doctorRouteVerdict, liveConfigSnapshot, wireDelegation } from './delegation.js';
+import { normalizeRoute, wireFallbackChain } from './fallback-chain.js';
+import { createFallbackStore } from './fallback-store.js';
 
 const AssignmentSchema = z.object({
   enabled: z.boolean().default(true),
@@ -85,6 +87,22 @@ export const Config = z.object({
   // across schemastery builds (z.const is not available in every host runtime),
   // and normalizeConfig/serviceReadOnlyness drop any other stored mode.
   externalToolPolicies: z.dict(z.string()).default({}).volatile(),
+  // Main-session LLM fallback chain (ADR 0013): the ordered backup routes the
+  // conversation model call falls through when the primary fails. Same entry
+  // shape as the per-specialist fallbacks; entries with an empty provider or
+  // model are unset placeholders the pure layer skips at read time. An empty
+  // list keeps the chain off.
+  mainFallbacks: z
+    .array(
+      z.object({
+        provider: z.string().default(''),
+        model: z.string().default(''),
+        effort: z.string().default('default'),
+      }),
+    )
+    .max(MAX_FALLBACKS)
+    .default([])
+    .volatile(),
 });
 
 export const name = 'opencode-slim';
@@ -98,7 +116,7 @@ export const name = 'opencode-slim';
 // `cannot get property "subagents" without inject` (probed live on the real
 // desktop host, 2026-12-10 — the tool was silently skipped on every new
 // session until this declaration existed).
-export const inject = ['subagents', 'llm'];
+export const inject = ['subagents', 'llm', 'storageDomain'];
 
 // ── external-tools face (ticket 05) ──────────────────────────────────────────
 // The 未决项 verdict (verified against the DSH source, see the ticket's
@@ -220,7 +238,7 @@ function buildServiceSnapshot(mcpManager, tools) {
 }
 
 export class OpencodeSlimToolsService extends TypertRemoteService {
-  constructor(ctx, serviceKey, mcpManager, tools, llm, config = null, subagents = null, delegation = null) {
+  constructor(ctx, serviceKey, mcpManager, tools, llm, config = null, subagents = null, delegation = null, fallbackStore = null) {
     super(ctx, serviceKey);
     this.mcpManager = mcpManager ?? null;
     this.tools = tools ?? null;
@@ -232,6 +250,15 @@ export class OpencodeSlimToolsService extends TypertRemoteService {
     this.subagents = subagents ?? null;
     /** The delegation trunk, kept only for its doctor probe (issue 25). */
     this.delegation = typeof delegation?.probe === 'function' ? delegation : null;
+    /** Soft dependency: the main-session fallback record store (ticket 02). */
+    this.fallbackStore = fallbackStore;
+    /**
+     * Ticket 05: whether the host exposed the interception contract. The
+     * plugin's wire probe writes the verdict onto the instance right after
+     * construction (see the inject effect); until then the honest default is
+     * off — an unknown host must not advertise a working chain.
+     */
+    this.chainSupported = false;
     /**
      * Capture probe (issue 25 diagnosis): exactly what this face saw at
      * construction, so the doctor can tell "captured null" apart from
@@ -256,7 +283,10 @@ export class OpencodeSlimToolsService extends TypertRemoteService {
   }
 
   snapshotOf() {
-    return buildServiceSnapshot(this.mcpManager, this.tools);
+    // Ticket 05: the chain-support probe rides every snapshot/watch payload
+    // so the settings page can lock the panel with an honest explanation.
+    const view = buildServiceSnapshot(this.mcpManager, this.tools);
+    return { ...view, chainSupported: this.chainSupported === true };
   }
 
   /**
@@ -399,6 +429,57 @@ export class OpencodeSlimToolsService extends TypertRemoteService {
       }
       view.specialists.push(entry);
     }
+    // 主会话备用链记录面（ticket 02）：持久化标志与最近一次成功换道。
+    // 每一步降级安全——缺 store、读抛错都只是 null/空记录，不影响其余视图。
+    // null 只表达「链未接线」；接了 store 但还没发生过接管是 persistent:false
+    // + last:null，客户端据此显示「尚未发生接管」而不是整行隐藏。
+    // 票 04：entries 是逐条目可用性判定，与专家链条目同款 doctorRouteVerdict；
+    // 未配置条目（空 provider/model）由换道器跳过，因此报 unset 而不是假装可用。
+    try {
+      const chainEntries = Array.isArray(normalized?.mainFallbacks) ? normalized.mainFallbacks : [];
+      const chainVerdicts = [];
+      for (const chainEntry of chainEntries) {
+        try {
+          if (!isModelRef(chainEntry) || chainEntry.provider === '' || chainEntry.model === '') {
+            chainVerdicts.push({ ok: true, unset: true });
+            continue;
+          }
+          chainVerdicts.push(
+            await doctorRouteVerdict(
+              this.llm,
+              {
+                provider: chainEntry.provider,
+                model: chainEntry.model,
+                ...(chainEntry.effort && chainEntry.effort !== 'default' ? { reasoningEffort: chainEntry.effort } : {}),
+              },
+            ),
+          );
+        } catch {
+          // per-item degrade: a broken verdict names itself instead of
+          // failing the whole chain line
+          chainVerdicts.push({ ok: false, reason: 'verdict failed' });
+        }
+      }
+      const record = this.fallbackStore && typeof this.fallbackStore.read === 'function' ? this.fallbackStore.read() : null;
+      view.mainChain = !this.fallbackStore
+        ? null
+        : {
+              persistent: this.fallbackStore?.persistent === true,
+              entries: chainVerdicts,
+              last:
+                record && typeof record === 'object'
+                  ? {
+                      at: typeof record.at === 'string' ? record.at : '',
+                      from: normalizeRoute(record.from),
+                      to: normalizeRoute(record.to),
+                      code: typeof record.code === 'string' ? record.code : '',
+                      message: typeof record.message === 'string' ? record.message : '',
+                    }
+                  : null,
+            };
+    } catch {
+      view.mainChain = null;
+    }
     return view;
   }
 
@@ -496,6 +577,41 @@ export function apply(ctx, config) {
   // context or config cannot support it.
   const delegation = wireDelegation(ctx, config);
 
+  // Main-session fallback chain (ADR 0013, ticket 01): the conversation-turn
+  // model call falls through the configured backup routes on failure. Soft —
+  // wireFallbackChain returns {supported:false} (and wires nothing) on any
+  // host without the interception contract; see the module header.
+  // The fallback record store (ticket 02, ADR 0013) mounts on the host's
+  // storageDomain facility when present: one record per successful reroute,
+  // read back by the settings diagnostic line. Soft — no facility, failed
+  // mount, or unload all degrade to memory-only records; the chain itself is
+  // never blocked by persistence.
+  const fallbackStore = createFallbackStore();
+  try {
+    const facility = ctx.storageDomain;
+    if (facility !== undefined && facility !== null && typeof facility.open === 'function') {
+      // Fire-and-forget mount: apply stays synchronous (shipped convention —
+      // it returns nothing), the chain and the doctor read the memory mirror
+      // meanwhile, and the durable layer lands whenever the dynamic import
+      // resolves. Unload closes the handle; an already-closed medium must
+      // never reject teardown.
+      fallbackStore.attach(facility).then((attached) => {
+        if (!attached) ctx.logger?.warn('fallback chain: storage domain unavailable, records stay in-memory only');
+      }, (error) => {
+        ctx.logger?.warn('fallback chain: storage domain mount failed', error);
+      });
+      ctx.effect(() => { fallbackStore.close(); });
+    }
+  } catch (error) {
+    // degrade: the memory mirror keeps serving the doctor view
+    ctx.logger?.warn('fallback chain: storage domain facility probe failed', error);
+  }
+  const chainWire = wireFallbackChain(ctx, config, null, fallbackStore);
+  // Ticket 05: the probe verdict rides the snapshot view so the settings
+  // page can lock the chain panel with an honest 「当前宿主版本不支持」
+  // instead of leaving the rows editable against a chain that never fires.
+  const chainSupported = chainWire?.supported === true;
+
   // External-tools face (ticket 05): soft dependency on the MCP manager and
   // the tool registry — without either the face stays absent and the client
   // half simply shows the 未连接 button. Constructing the service registers
@@ -509,7 +625,12 @@ export function apply(ctx, config) {
       // only resolves what its own list declares, and reading an undeclared
       // service name throws ("cannot get property without inject") instead of
       // returning undefined, which would kill this whole effect.
-      const service = new OpencodeSlimToolsService(child, 'opencodeSlim', child.mcpManager, child.tools, ctx.llm ?? null, config, ctx.subagents ?? null, delegation);
+      const service = new OpencodeSlimToolsService(child, 'opencodeSlim', child.mcpManager, child.tools, ctx.llm ?? null, config, ctx.subagents ?? null, delegation, fallbackStore);
+      // The verdict is computed once at apply time by the wire probe above;
+      // the constructor defaults to false (an unknown host must not
+      // advertise a working chain), so stamp the computed value onto the
+      // instance before the face ever serves a snapshot.
+      service.chainSupported = chainSupported;
       return () => service.stop();
     }, 'opencode-slim external-tools face');
   });

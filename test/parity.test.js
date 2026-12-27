@@ -27,6 +27,7 @@ const PAIRED = [
   'defaultConfig',
   'normalizeAssignment',
   'normalizeConfig',
+  'normalizeMainFallbacks',
   'activeSchemeOf',
   'validateSchemeName',
   'nextSchemeId',
@@ -124,6 +125,11 @@ const INPUTS = [
     schemes: [{ id: 'default' }, { id: 'scheme-1' }, { id: 'scheme-3' }],
     activeScheme: 'scheme-1',
   },
+  // ADR 0013: the main-session fallback chain — repair, placeholders, and the
+  // over-limit truncation must converge identically in both halves.
+  { mainFallbacks: [{ provider: 'p1', model: 'm1', effort: 'high' }] },
+  { mainFallbacks: [{ provider: 9, model: 'm2' }, 'junk', { provider: 'p3', model: 'm3' }, { provider: 'p4', model: 'm4' }] },
+  { mainFallbacks: 'nope' },
 ];
 
 function defaultShape() {
