@@ -151,8 +151,8 @@ function liveActiveScheme(config) {
  * A plain-object config (tests, minimal fake hosts) passes through
  * untouched, so both shapes stay readable through one helper.
  *
- * @param {{ enabled?: unknown, activeScheme?: unknown, schemes?: unknown } | undefined | null} config
- * @returns {object | null} {enabled, activeScheme, schemes} plain values, or null without a config.
+ * @param {{ enabled?: unknown, activeScheme?: unknown, schemes?: unknown, mainFallbacks?: unknown } | undefined | null} config
+ * @returns {object | null} {enabled, activeScheme, schemes, mainFallbacks?} plain values, or null without a config.
  */
 export function liveConfigSnapshot(config) {
   if (config === undefined || config === null) return null;
@@ -161,6 +161,10 @@ export function liveConfigSnapshot(config) {
     enabled: read(config.enabled),
     activeScheme: read(config.activeScheme),
     schemes: read(config.schemes),
+    // ADR 0013: absent on configs that predate the field — the passthrough
+    // contract for plain objects stays key-for-key, so the field is only
+    // added when the caller carries it.
+    ...(config.mainFallbacks !== undefined ? { mainFallbacks: read(config.mainFallbacks) } : {}),
   };
 }
 

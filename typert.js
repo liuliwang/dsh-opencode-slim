@@ -109,6 +109,22 @@ const _doctorResult$schema = () =>
       })
       .nullable()
       .describe('Issue-25 probe: plugin/face-child fiber states plus inject/committed key lists at doctor time.'),
+    mainChain: z
+      .object({
+        persistent: z.boolean().describe('Whether the fallback record store has a live storage-domain handle.'),
+        last: z
+          .object({
+            at: z.string(),
+            from: z.object({ provider: z.string(), model: z.string(), effort: z.string() }),
+            to: z.object({ provider: z.string(), model: z.string(), effort: z.string() }),
+            code: z.string(),
+            message: z.string(),
+          })
+          .nullable()
+          .describe('The most recent successful reroute, or null before the first one.'),
+      })
+      .nullable()
+      .describe('Main-session fallback chain records (ticket 02): null when the chain feature itself is off.'),
   }));
 
 const $remote = createTypertRemoteInfo(
@@ -198,12 +214,42 @@ const $remote = createTypertRemoteInfo(
                 required: ['childState', 'pluginState', 'pluginInject', 'pluginCommitted', 'childInject', 'childCommitted'],
                 additionalProperties: true,
               },
+              mainChain: {
+                type: ['object', 'null'],
+                properties: {
+                  persistent: { type: 'boolean' },
+                  last: {
+                    type: ['object', 'null'],
+                    properties: {
+                      at: { type: 'string' },
+                      from: {
+                        type: 'object',
+                        properties: { provider: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' } },
+                        required: ['provider', 'model', 'effort'],
+                        additionalProperties: true,
+                      },
+                      to: {
+                        type: 'object',
+                        properties: { provider: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' } },
+                        required: ['provider', 'model', 'effort'],
+                        additionalProperties: true,
+                      },
+                      code: { type: 'string' },
+                      message: { type: 'string' },
+                    },
+                    required: ['at', 'from', 'to', 'code', 'message'],
+                    additionalProperties: true,
+                  },
+                },
+                required: ['persistent', 'last'],
+                additionalProperties: true,
+              },
             },
-            required: ['spawnProvider', 'llmService', 'mcpFailures', 'generatedAt', 'specialists'],
+            required: ['spawnProvider', 'llmService', 'mcpFailures', 'generatedAt', 'specialists', 'mainChain'],
             additionalProperties: true,
           },
         },
-        sourceLocation: { file: 'index.js', line: 276, column: 3 },
+        sourceLocation: { file: 'index.js', line: 296, column: 3 },
       },
       'opencodeSlim/snapshot': {
         service: 'opencodeSlim',
@@ -242,7 +288,7 @@ const $remote = createTypertRemoteInfo(
             additionalProperties: true,
           },
         },
-        sourceLocation: { file: 'index.js', line: 254, column: 3 },
+        sourceLocation: { file: 'index.js', line: 271, column: 3 },
       },
       'opencodeSlim/vision': {
         service: 'opencodeSlim',
@@ -304,7 +350,7 @@ const $remote = createTypertRemoteInfo(
             additionalProperties: true,
           },
         },
-        sourceLocation: { file: 'index.js', line: 415, column: 3 },
+        sourceLocation: { file: 'index.js', line: 432, column: 3 },
       },
       'opencodeSlim/watch': {
         service: 'opencodeSlim',
@@ -348,7 +394,7 @@ const $remote = createTypertRemoteInfo(
             },
           },
         },
-        sourceLocation: { file: 'index.js', line: 448, column: 3 },
+        sourceLocation: { file: 'index.js', line: 465, column: 3 },
       },
     },
   },

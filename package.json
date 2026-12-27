@@ -39,6 +39,8 @@
     "root-context.js",
     "specialists.js",
     "delegation.js",
+    "fallback-chain.js",
+    "fallback-store.js",
     "cordis.patch.yml",
     "locale",
     "README.md",
@@ -68,6 +70,7 @@
   "peerDependencies": {
     "@deepseek-ai/cordis": "*",
     "@deepseek-ai/dsh-tools": "*",
+    "@deepseek-ai/dsh-storage-domain": "*",
     "@deepseek-ai/dsh-typert-protocol": "*",
     "@deepseek-ai/schemastery": "*"
   },

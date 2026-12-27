@@ -403,6 +403,11 @@ test('doctor unwraps the volatile config refs before resolving assignments', asy
   assert.equal(snap.enabled, true);
   assert.equal(snap.activeScheme, 'scheme-1');
   assert.deepEqual(snap.schemes, [{ id: 'scheme-1', specialists: {} }]);
+  // ADR 0013: the chain field rides the snapshot when the caller carries it.
+  const withChain = liveConfigSnapshot({ ...vola, mainFallbacks: { get: () => [{ provider: 'p', model: 'm', effort: 'high' }] } });
+  assert.deepEqual(withChain.mainFallbacks, [{ provider: 'p', model: 'm', effort: 'high' }]);
+  // …and the passthrough contract stays key-for-key for configs predating it.
+  assert.deepEqual(liveConfigSnapshot(plain), plain, 'a plain-object config passes through untouched');
 
   // Doctor regression (issue 25 follow-up): the host wraps every config field
   // in a Volatile ref. Scheme-1 assigns explorer a dead provider, so a
@@ -499,4 +504,64 @@ test('doctor without an llm service fails every concrete verdict with the llm-mi
   assert.ok(explorer.primary.reason.includes('llm 服务缺失'), 'the llm-missing reason leads');
   assert.equal(explorer.fallbacks[0].ok, false);
   assert.ok(explorer.fallbacks[0].reason.includes('llm 服务缺失'));
+});
+
+// ── ticket 02 (main-session fallback chain): the record view ────────────────
+
+test('doctor carries the mainChain record view: null without a store, shaped with one', async () => {
+  const { OpencodeSlimToolsService } = await import('../index.js');
+  const { createFallbackStore } = await import('../fallback-store.js');
+  const base = { list: () => [] };
+  // One Context per service: the Service base registers itself per context,
+  // and a second registration on the same context throws (cordis).
+  const makeService = (store) => new OpencodeSlimToolsService(
+    new Context(), 'opencodeSlim', base, { definitions: () => [] }, null, null, { getProvider: () => ({}) }, null, store,
+  );
+
+  // No store: the strict wire schema demands the key, so the view degrades
+  // to null (the chain feature is simply not wired on this host).
+  const bareView = await makeService(undefined).doctor();
+  assert.equal(bareView.mainChain, null, 'no store → mainChain is null');
+
+  // Memory-only store with no reroute yet: persistent false, last null.
+  const emptyView = await makeService(createFallbackStore()).doctor();
+  assert.deepEqual(emptyView.mainChain, { persistent: false, last: null });
+
+  // After a reroute record: the clamped record surfaces verbatim.
+  const store = createFallbackStore();
+  store.record({
+    at: '2026-12-27T08:00:00.000Z',
+    from: { provider: 'deepseek', model: 'deepseek-chat', effort: 'default' },
+    to: { provider: 'anthropic', model: 'claude', effort: 'high' },
+    failure: { code: 'PROVIDER_ERROR', message: 'boom' },
+  });
+  const view = await makeService(store).doctor();
+  assert.equal(view.mainChain.persistent, false, 'memory-only mirror never claims persistence');
+  assert.deepEqual(view.mainChain.last, {
+    at: '2026-12-27T08:00:00.000Z',
+    from: { provider: 'deepseek', model: 'deepseek-chat', effort: 'default' },
+    to: { provider: 'anthropic', model: 'claude', effort: 'high' },
+    code: 'PROVIDER_ERROR',
+    message: 'boom',
+  });
+
+  // The strict registry schema accepts every shape the view produces.
+  const registryCtx = new Context();
+  new TypertRegistry(registryCtx).register(TYPERT);
+  const doctorDescriptor = registryCtx.typert.local.get('opencodeSlim/doctor');
+  for (const sample of [bareView, emptyView, view]) {
+    const echoed = await doctorDescriptor.invoke(
+      { opencodeSlim: { doctor: async () => sample } },
+      {},
+      undefined,
+    );
+    assert.deepEqual(echoed, sample, 'the strict wire schema admits the doctor view');
+  }
+});
+
+test('the doctor result schema declares mainChain beside the specialists', async () => {
+  const source = await readFile(join(here, '..', 'typert.js'), 'utf8');
+  assert.ok(source.includes('mainChain'), 'typert.js lost the mainChain schema field');
+  const jsonSchemaText = source.slice(source.indexOf("jsonSchema: {", source.indexOf("'opencodeSlim/doctor'")));
+  assert.ok(jsonSchemaText.includes("required: ['persistent', 'last']"), 'the mainChain jsonSchema object shape drifted');
 });

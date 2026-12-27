@@ -13,6 +13,9 @@
 //                                     'aggressive'), default 'balanced'
 //   activeScheme  string             id of the selected scheme, default 'default'
 //   schemes       Array<Scheme>      at least the factory scheme 'default'
+//   mainFallbacks Array<Entry>       ordered backup routes of the main-session
+//                                     LLM call (ADR 0013); entries leaving
+//                                     provider/model empty are placeholders
 //
 //   Scheme      { id: string, name: string, specialists: Record<agent, Assignment> }
 //   Assignment  { enabled: boolean, model: 'inherit' | { provider, model },
@@ -85,6 +88,19 @@ export function isConcreteFallback(entry) {
 }
 
 /**
+ * Repair the main-session fallback list (ADR 0013) into schema-valid shape
+ * (never mutating the input). Same per-entry repair as the per-specialist
+ * fallbacks, truncating to MAX_FALLBACKS; a non-list lands empty — the chain
+ * is off. Placeholder entries (empty provider or model) are kept: the settings
+ * UI writes them for half-finished rows, and the fallback chain filters them
+ * out at read time (isConcreteFallback).
+ */
+export function normalizeMainFallbacks(values, limit = MAX_FALLBACKS) {
+  if (!Array.isArray(values)) return [];
+  return values.slice(0, limit).map(normalizeFallbackEntry);
+}
+
+/**
  * Repair one assignment object into schema-valid shape (never mutating the
  * input). Written values must always satisfy the volatile schema: an invalid
  * value would make the host's volatile commit silently refuse the write and
@@ -135,6 +151,7 @@ export function defaultConfig() {
     activeScheme: FACTORY_SCHEME_ID,
     schemes: [factoryScheme()],
     externalToolPolicies: {},
+    mainFallbacks: [],
   };
 }
 
@@ -204,6 +221,7 @@ export function normalizeConfig(raw) {
     activeScheme,
     schemes,
     externalToolPolicies: normalizeExternalToolPolicies(base.externalToolPolicies),
+    mainFallbacks: normalizeMainFallbacks(base.mainFallbacks),
   };
 }
 

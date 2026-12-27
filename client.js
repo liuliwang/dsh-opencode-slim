@@ -342,7 +342,7 @@
   }
 
   function defaultConfig() {
-    return { enabled: true, specialistsFirst: true, delegationStrategy: 'balanced', activeScheme: FACTORY_SCHEME_ID, schemes: [factoryScheme()], externalToolPolicies: {} };
+    return { enabled: true, specialistsFirst: true, delegationStrategy: 'balanced', activeScheme: FACTORY_SCHEME_ID, schemes: [factoryScheme()], externalToolPolicies: {}, mainFallbacks: [] };
   }
 
   function isModelRef(value) {
@@ -367,6 +367,18 @@
     return isPlainObject(entry)
       && typeof entry.provider === 'string' && entry.provider !== ''
       && typeof entry.model === 'string' && entry.model !== '';
+  }
+
+  /** Repair the main-session fallback list (ADR 0013) into schema-valid shape
+   * (never mutating the input). Same per-entry repair as the per-specialist
+   * fallbacks, truncating to MAX_FALLBACKS; a non-list lands empty — the chain
+   * is off. Placeholder entries (empty provider or model) are kept: the
+   * settings UI writes them for half-finished rows, and the fallback chain
+   * filters them out at read time (isConcreteFallback). */
+  function normalizeMainFallbacks(values, limit) {
+    if (limit === undefined) limit = MAX_FALLBACKS;
+    if (!Array.isArray(values)) return [];
+    return values.slice(0, limit).map(normalizeFallbackEntry);
   }
 
   /** Repair one assignment object into schema-valid shape (never mutating input). */
@@ -465,6 +477,7 @@
       activeScheme: activeScheme,
       schemes: schemes,
       externalToolPolicies: normalizeExternalToolPolicies(base.externalToolPolicies),
+      mainFallbacks: normalizeMainFallbacks(base.mainFallbacks),
     };
   }
 
@@ -1462,7 +1475,7 @@
     visionShortNote: '当前模型不支持图片输入',
     // Ticket 04 (upstream-parity): the one-shot self-check row.
     doctorLabel: '一键自检',
-    doctorDescription: '检查委派通道与每名专家的模型指派是否可用。',
+    doctorDescription: '检查委派通道、主会话备选链与每名专家的模型指派是否可用。',
     doctorRun: '运行自检',
     doctorRerun: '再次自检',
     doctorRunning: '自检中…',
@@ -1472,6 +1485,9 @@
     doctorFaceLlm: '模型服务',
     doctorFaceMcp: '外部服务异常',
     doctorMcpCount: '{n} 个',
+    doctorChainName: '主会话备选链',
+    doctorChainNone: '已启用，尚未发生接管',
+    doctorChainLast: '上次接管 {from} → {provider}/{model}（{code}）',
     doctorPrimaryLabel: '主指派',
     doctorFallbackLabel: '备选 {n}',
     doctorJoin: '：',
@@ -1591,7 +1607,7 @@
     visionShortNote: 'The current model does not accept images',
     // Ticket 04 (upstream-parity): the one-shot self-check row.
     doctorLabel: 'Run self-check',
-    doctorDescription: 'Check the delegation channel and every specialist model assignment.',
+    doctorDescription: 'Check the delegation channel, the main-session fallback chain and every specialist model assignment.',
     doctorRun: 'Run self-check',
     doctorRerun: 'Run again',
     doctorRunning: 'Checking…',
@@ -1601,6 +1617,9 @@
     doctorFaceLlm: 'Model service',
     doctorFaceMcp: 'External-service failures',
     doctorMcpCount: '{n}',
+    doctorChainName: 'Main-session fallback chain',
+    doctorChainNone: 'enabled, no reroute yet',
+    doctorChainLast: 'last reroute {from} → {provider}/{model} ({code})',
     doctorPrimaryLabel: 'Primary',
     doctorFallbackLabel: 'Fallback {n}',
     doctorJoin: ': ',
@@ -3315,6 +3334,25 @@
                 jsx.jsx('span', { className: CSS_PREFIX + '-doctorname', children: t('doctorFaceMcp') }, 'name'),
                 jsx.jsx('span', { children: t('doctorMcpCount', { n: mcpFailures }) }, 'state'),
               ] }, 'face-mcp'));
+              // Ticket 02/04: the main-session fallback chain record. An
+              // informational line, not a verdict — the dot stays muted
+              // whether or not a reroute has happened, because a reroute
+              // records a past failure, not a present one.
+              if (result.mainChain) {
+                var mcLast = result.mainChain.last;
+                var mcText;
+                if (mcLast && mcLast.to && typeof mcLast.to.provider === 'string' && mcLast.to.provider !== '') {
+                  var mcFrom = mcLast.from && mcLast.from.provider ? mcLast.from.provider + '/' + mcLast.from.model : '?';
+                  mcText = t('doctorChainLast', { from: mcFrom, provider: mcLast.to.provider, model: mcLast.to.model, code: mcLast.code || '' });
+                } else {
+                  mcText = t('doctorChainNone');
+                }
+                lines.push(jsx.jsxs('p', { className: CSS_PREFIX + '-doctorline', children: [
+                  jsx.jsx('span', { className: CSS_PREFIX + '-dot is-muted', 'aria-hidden': 'true' }, 'dot'),
+                  jsx.jsx('span', { className: CSS_PREFIX + '-doctorname', children: t('doctorChainName') }, 'name'),
+                  jsx.jsx('span', { children: mcText }, 'state'),
+                ] }, 'main-chain'));
+              }
               var specs = Array.isArray(result.specialists) ? result.specialists : [];
               var byCode = {};
               for (var sp = 0; sp < specs.length; sp++) {
@@ -4446,6 +4484,7 @@
           factoryScheme: factoryScheme,
           defaultConfig: defaultConfig,
           normalizeConfig: normalizeConfig,
+          normalizeMainFallbacks: normalizeMainFallbacks,
           activeSchemeOf: activeSchemeOf,
           validateSchemeName: validateSchemeName,
           nextSchemeId: nextSchemeId,

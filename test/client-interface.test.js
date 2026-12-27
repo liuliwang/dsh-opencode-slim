@@ -911,6 +911,62 @@ test('ticket 04: a finished doctor joins the host verdicts with the stored chain
   await view.unmount();
 });
 
+// ── ticket 02: the main-session fallback chain record line ──────────────────
+
+function mainChainPage(mainChain) {
+  const page = doctorPage({ phase: 'done', result: faceResult(true, true) });
+  page.doctor.result.mainChain = mainChain;
+  return page;
+}
+
+test('ticket 02: the doctor prints the main-chain record line (empty, then a reroute)', async () => {
+  // No mainChain at all: hosts predating the chain keep the old line set.
+  // (The description mentions the chain too, so assert on the line's name
+  // span, not the whole container text.)
+  const chainLine = (container) => [...container.querySelectorAll('[class*="-doctorname"]')]
+    .find((el) => el.textContent === zhDict.doctorChainName);
+  const { view: absent } = await mountSection(doctorPage({ phase: 'done', result: faceResult(true, true) }), zhDict, { runDoctor: () => {} });
+  assert.equal(chainLine(absent.container), undefined, 'no chain field → no line');
+  await absent.unmount();
+
+  // Wired but untouched: the informational line shows 未接管, dot muted.
+  const { view: empty } = await mountSection(mainChainPage({ persistent: false, last: null }), zhDict, { runDoctor: () => {} });
+  let text = empty.container.textContent;
+  assert.ok(text.includes(zhDict.doctorChainName), 'the chain line prints');
+  assert.ok(text.includes(zhDict.doctorChainNone), 'an empty record reads as not-yet-rerouted');
+  await empty.unmount();
+
+  // A reroute record renders from → to with the failure code.
+  const record = {
+    at: '2026-12-27T08:00:00.000Z',
+    from: { provider: 'deepseek', model: 'deepseek-chat', effort: 'default' },
+    to: { provider: 'anthropic', model: 'claude', effort: 'high' },
+    code: 'PROVIDER_ERROR',
+    message: 'boom',
+  };
+  const { view: filled } = await mountSection(mainChainPage({ persistent: true, last: record }), zhDict, { runDoctor: () => {} });
+  text = filled.container.textContent;
+  assert.ok(
+    text.includes('上次接管 deepseek/deepseek-chat → anthropic/claude（PROVIDER_ERROR）'),
+    'the reroute line carries from → to and the failure code',
+  );
+  await filled.unmount();
+});
+
+test('ticket 02: the main-chain line localizes (en)', async () => {
+  const page = doctorPage({ phase: 'done', result: faceResult(true, true) });
+  page.doctor.result.mainChain = {
+    persistent: false,
+    last: null,
+  };
+  const enPage = { ...pageOf(T.defaultConfig(), enDict, connectedServices()), doctor: page.doctor };
+  const { view } = await mountSection(enPage, enDict, { runDoctor: () => {} });
+  const text = view.container.textContent;
+  assert.ok(text.includes(enDict.doctorChainName), 'the en chain line prints');
+  assert.ok(text.includes(enDict.doctorChainNone), 'the en empty read prints');
+  await view.unmount();
+});
+
 test('ticket 04: a face-unavailable error renders the honest copy and a retryable button', async () => {
   const { view } = await mountSection(doctorPage({ phase: 'error', reason: 'face' }), zhDict, { runDoctor: () => {} });
   assert.ok(view.container.textContent.includes(zhDict.doctorFaceError));
