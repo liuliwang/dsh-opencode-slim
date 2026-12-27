@@ -16,6 +16,7 @@
 // 域名必须匹配 UNIT_NAME_RE（^[a-z][a-z0-9_]*$）。
 
 import { z } from 'zod';
+import { normalizeRoute } from './fallback-chain.js';
 
 /** Shape-clamped route: {provider, model, effort}, strings only. */
 const RouteShape = z.object({
@@ -52,15 +53,6 @@ export function fallbackDomainSpec() {
       schema: LastEnvelope,
       initial: { last: null },
     },
-  };
-}
-
-/** Shape-clamped copy of a route (never trusts the input). */
-function clampRoute(route) {
-  return {
-    provider: typeof route?.provider === 'string' ? route.provider : '',
-    model: typeof route?.model === 'string' ? route.model : '',
-    effort: typeof route?.effort === 'string' && route.effort !== '' ? route.effort : 'default',
   };
 }
 
@@ -157,11 +149,11 @@ export function createFallbackStore(options = {}) {
    * @returns the clamped record that was stored.
    */
   function record(entry) {
-    const failure = entry?.failure ?? entry;
+    const failure = entry?.failure;
     const next = {
       at: typeof entry?.at === 'string' ? entry.at : new Date().toISOString(),
-      from: clampRoute(entry?.from),
-      to: clampRoute(entry?.to),
+      from: normalizeRoute(entry?.from),
+      to: normalizeRoute(entry?.to),
       code: typeof failure?.code === 'string' ? failure.code : '',
       message: typeof failure?.message === 'string' ? failure.message : '',
     };

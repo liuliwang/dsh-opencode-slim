@@ -219,3 +219,35 @@ test('apply degrades silently without a storageDomain facility', async () => {
   };
   plugin.apply(ctx, plugin.Config(undefined));
 });
+
+test('a 0.2.2-shaped host loads apply with storageDomain declared (rule 3)', async () => {
+  // CODING_STANDARDS rule 3 / ADR 0006: a static inject entry the old host
+  // does not provide must not block loading. The 0.2.2 inject resolver is
+  // lenient — a declared name without a service resolves to a plain
+  // undefined property read (the inject-guard throw is 0.3.0 behavior) — so
+  // pin the whole load path on that shape: apply runs to completion, the
+  // inject calls stay unchanged, and with no facility nothing registers (no
+  // mount disposer, no wire effect): the plugin stays fully inert.
+  const calls = { inject: [], disposers: [] };
+  const known = { settings: { configure() {} }, mcpManager: undefined, tools: undefined };
+  const ctx = {
+    logger: { warn() {} },
+    inject(names, callback) {
+      calls.inject.push([...names]);
+      // 0.2.2 resolver shape: only known services resolve; the rest come
+      // through as plain undefined property reads. The child context itself
+      // still carries the standard lifecycle methods.
+      const resolved = { effect() {} };
+      for (const name of names) resolved[name] = known[name];
+      return callback(resolved);
+    },
+    effect(fn) { calls.disposers.push(fn); },
+  };
+  assert.doesNotThrow(() => plugin.apply(ctx, plugin.Config(undefined)));
+  assert.deepEqual(
+    calls.inject,
+    [['settings'], ['mcpManager', 'tools']],
+    'the storageDomain declaration adds no inject call (service probes are plain ctx reads)',
+  );
+  assert.equal(calls.disposers.length, 0, 'no facility, no mount — memory-only and fully inert');
+});

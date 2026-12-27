@@ -29,7 +29,7 @@ import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
 import { AGENT_IDS, FACTORY_SCHEME_ID, MAX_FALLBACKS, factoryScheme, activeSchemeOf, isModelRef, normalizeConfig } from './config.js';
 import { rootOf } from './root-context.js';
 import { describeService, doctorRouteVerdict, liveConfigSnapshot, wireDelegation } from './delegation.js';
-import { wireFallbackChain } from './fallback-chain.js';
+import { normalizeRoute, wireFallbackChain } from './fallback-chain.js';
 import { createFallbackStore } from './fallback-store.js';
 
 const AssignmentSchema = z.object({
@@ -470,22 +470,8 @@ export class OpencodeSlimToolsService extends TypertRemoteService {
                 record && typeof record === 'object'
                   ? {
                       at: typeof record.at === 'string' ? record.at : '',
-                      from:
-                        record.from && typeof record.from === 'object'
-                          ? {
-                              provider: typeof record.from.provider === 'string' ? record.from.provider : '',
-                              model: typeof record.from.model === 'string' ? record.from.model : '',
-                              effort: typeof record.from.effort === 'string' ? record.from.effort : 'default',
-                            }
-                          : { provider: '', model: '', effort: 'default' },
-                      to:
-                        record.to && typeof record.to === 'object'
-                          ? {
-                              provider: typeof record.to.provider === 'string' ? record.to.provider : '',
-                              model: typeof record.to.model === 'string' ? record.to.model : '',
-                              effort: typeof record.to.effort === 'string' ? record.to.effort : 'default',
-                            }
-                          : { provider: '', model: '', effort: 'default' },
+                      from: normalizeRoute(record.from),
+                      to: normalizeRoute(record.to),
                       code: typeof record.code === 'string' ? record.code : '',
                       message: typeof record.message === 'string' ? record.message : '',
                     }
@@ -640,8 +626,10 @@ export function apply(ctx, config) {
       // service name throws ("cannot get property without inject") instead of
       // returning undefined, which would kill this whole effect.
       const service = new OpencodeSlimToolsService(child, 'opencodeSlim', child.mcpManager, child.tools, ctx.llm ?? null, config, ctx.subagents ?? null, delegation, fallbackStore);
-      // Read at effect time, not construction time: the wire probe has long
-      // settled by the time the inject child builds the service face.
+      // The verdict is computed once at apply time by the wire probe above;
+      // the constructor defaults to false (an unknown host must not
+      // advertise a working chain), so stamp the computed value onto the
+      // instance before the face ever serves a snapshot.
       service.chainSupported = chainSupported;
       return () => service.stop();
     }, 'opencode-slim external-tools face');

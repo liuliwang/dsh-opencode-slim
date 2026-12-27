@@ -115,7 +115,7 @@ export function decideNextRoute(state) {
 /** The route object of the leg that just failed (key-tracked by the round). */
 function failedRouteOf(state, callConfig) {
   if (state.currentKey === state.primaryKey) {
-  return normalizeRoute({ provider: callConfig?.provider, model: callConfig?.model, effort: callConfig?.reasoningEffort });
+    return normalizeRoute({ provider: callConfig?.provider, model: callConfig?.model, effort: callConfig?.reasoningEffort });
   }
   for (const route of state.chain) {
     if (routeKeyOf(route) === state.currentKey) return normalizeRoute(route);
@@ -318,22 +318,22 @@ export async function wireFallbackChain(ctx, config, capability = null, store = 
           const failure = payload?.reason?.failure;
           recordTrailHop(state, failedRoute, failure);
           const decision = decideNextRoute(state);
-        if (decision.kind === 'reroute') {
-          // Ticket 02: one record per successful reroute. The store clamps
-          // and timestamps itself; persistence is fire-and-forget (the
-          // memory mirror is already updated by the time record returns).
-          if (store !== null) {
-            try {
-              store.record({ from: failedRoute, to: decision.route, failure });
-            } catch (recordError) {
-              warn('fallback record failed', recordError);
+          if (decision.kind === 'reroute') {
+            // Ticket 02: one record per successful reroute. The store clamps
+            // and timestamps itself; persistence is fire-and-forget (the
+            // memory mirror is already updated by the time record returns).
+            if (store !== null) {
+              try {
+                store.record({ from: failedRoute, to: decision.route, failure });
+              } catch (recordError) {
+                warn('fallback record failed', recordError);
+              }
             }
-          }
-          appendEvent(agent, 'llm/chain-fallback', {
-            turn: payload?.turn,
-            step: payload?.step,
-            from: failedRoute,
-            to: normalizeRoute(decision.route),
+            appendEvent(agent, 'llm/chain-fallback', {
+              turn: payload?.turn,
+              step: payload?.step,
+              from: failedRoute,
+              to: normalizeRoute(decision.route),
               reason: failureSummaryOf(failure),
             });
             return {
