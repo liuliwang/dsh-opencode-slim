@@ -64,7 +64,7 @@ export function fallbackDomainSpec() {
  * @param {() => Promise<object>} [options.loadDomainModule] - resolves the
  *   `@deepseek-ai/dsh-storage-domain` module (tests inject a stub so the
  *   real host package is not needed).
-   * @returns the store: { persistent, read, record, attach, close }.
+ * @returns the store: { persistent, read, record, attach, close }.
  */
 export function createFallbackStore(options = {}) {
   const loadDomainModule = typeof options.loadDomainModule === 'function'

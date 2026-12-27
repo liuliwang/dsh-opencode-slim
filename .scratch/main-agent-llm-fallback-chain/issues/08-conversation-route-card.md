@@ -39,3 +39,8 @@
 - client.js：page builder 的 conversationRoute 解析块删；词条 `mainChainConversationUnknown` 删、`mainChainConversationHint` 改「跟随主会话，在宿主模型设置中调整」。
 - 测试：票 08 三个观察测试删（fake host 的 llm.stream 重入镜像保留——那是生产重入语义本身，注释去 ticket 08 提法）；typert/external-tools 夹具同步；门禁 473/473 绿。
 - 部署：9 个运行时文件再同步 desktop profile，SHA256 校验一致。
+
+## 实机反馈跟进（2026-12-27，review 时补记）
+
+- 标题精简 + ？弹层（ecfc4e1）：标题「主智能体设置orchestrator」挤排，改「主智能体 orchestrator」（新词条 `mainAgentName`/`mainChainHelpLabel`；aria-label 前缀仍用 mainChainCaption）；mainChainGuide 从标题旁长句改经 HelpPopover ？ 触发（参照智能体优先行），？ 钮 toggle 开合。main-chain-ui 补弹层开合断言；client-interface 按钮清单补 ？ 触发钮（第三个「主智能体」）。
+- helppop 宽度修复（59ae464）：`-helppop` 绝对定位无显式宽度，shrink-to-fit 塌到 24px 宿主按钮宽度，中文一字一行竖排（智能体优先行的弹层同受此 CSS 支配，一并修复）；`width:min(420px,90vw)` 配合既有 max-width。

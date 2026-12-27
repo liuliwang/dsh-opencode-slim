@@ -18,3 +18,8 @@
   - `npm run check` 473/473 绿。
 - [x] 实机部署
   - client.js 部署到 desktop profile 副本（pnpm 硬链接安装：先删目录项再拷新文件），重启桌面端生效。
+
+## 实机反馈跟进（2026-12-27，review 时补记）
+
+- 备选链块套灰壳（c53b7f8）：用户要求主链卡备选链块与专家卡灰面板同款——内层重套 `-fbpanel`（locked 同 `is-locked`），conv 两格留在裸卡上；标题行加 `-acode` orchestrator。
+- 长简介改 ？ 弹层（ecfc4e1）：上文「-aduty 职责句带原生 title tooltip」的头部模式已被替代——标题行改「主智能体 orchestrator」（`-aduty` span 移除），mainChainGuide 经 HelpPopover ？ 触发显示（参照智能体优先行）。本节为准。
