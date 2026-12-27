@@ -804,27 +804,11 @@ export function isAlwaysQueryService(serviceId) {
  * Accepts anything; never throws. Also carries the host's chain-support probe
  * (ticket 05): undefined keeps it true so an older payload degrades to
  * "supported" instead of locking the panel on absent data.
- *
- * Ticket 08: also carries the main session's last observed conversation
- * route as `conversation` — shape-clamped { provider, model, effort, at }
- * strings or null (null keeps null so an older payload or a fresh start
- * renders the honest unknown state).
  */
-function normalizeConversationRoute(raw) {
-  if (!isPlainObject(raw)) return null;
-  const provider = typeof raw.provider === 'string' ? raw.provider : '';
-  const model = typeof raw.model === 'string' ? raw.model : '';
-  const effort = typeof raw.effort === 'string' && raw.effort !== '' ? raw.effort : 'default';
-  const at = typeof raw.at === 'string' ? raw.at : '';
-  if (provider === '' || model === '') return null;
-  return { provider, model, effort, at };
-}
-
 export function normalizeServiceSnapshot(raw) {
-  const out = { connected: [], failures: [], chainSupported: true, conversation: null };
+  const out = { connected: [], failures: [], chainSupported: true };
   if (!isPlainObject(raw)) return out;
   out.chainSupported = raw.chainSupported === false ? false : true;
-  out.conversation = normalizeConversationRoute(raw.conversation);
   if (Array.isArray(raw.connected)) {
     for (const entry of raw.connected) {
       if (!isPlainObject(entry) || typeof entry.id !== 'string' || entry.id === '') continue;

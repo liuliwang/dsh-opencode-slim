@@ -64,8 +64,7 @@ export function fallbackDomainSpec() {
  * @param {() => Promise<object>} [options.loadDomainModule] - resolves the
  *   `@deepseek-ai/dsh-storage-domain` module (tests inject a stub so the
  *   real host package is not needed).
-   * @returns the store: { persistent, read, record, noteConversationRoute,
-   *   readConversationRoute, attach, close }.
+   * @returns the store: { persistent, read, record, attach, close }.
  */
 export function createFallbackStore(options = {}) {
   const loadDomainModule = typeof options.loadDomainModule === 'function'
@@ -75,12 +74,6 @@ export function createFallbackStore(options = {}) {
   // The in-memory mirror; the single source of truth while detached, a cache
   // synced from the durable value while attached.
   let last = null;
-  // Ticket 08: the main session's last observed conversation route. Memory
-  // only — the domain schema (version 1) stays untouched, because a version
-  // bump and migration would cost more than the observation is worth: after
-  // a restart the next completed main-session turn re-observes and re-stamps
-  // it, so nothing needs to survive the process.
-  let conversationRoute = null;
   // The open domain handle; null = memory-only (never attached, attach
   // failed, or closed).
   let domain = null;
@@ -173,29 +166,6 @@ export function createFallbackStore(options = {}) {
     return next;
   }
 
-  /**
-   * Ticket 08: note the route a completed main-session turn actually used.
-   * Clamps and timestamps, replacing the previous observation (memory only).
-   * @param {object} route - { provider, model, effort }; never trusted.
-   * @returns the clamped observation that was stored.
-   */
-  function noteConversationRoute(route) {
-    conversationRoute = {
-      ...normalizeRoute(route),
-      at: new Date().toISOString(),
-    };
-    return conversationRoute;
-  }
-
-  /**
-   * The last observed conversation route, or null before the first completed
-   * main-session turn (and after every restart until the next one).
-   * @returns {{ provider: string, model: string, effort: string, at: string } | null}
-   */
-  function readConversationRoute() {
-    return conversationRoute;
-  }
-
   return {
     /** Whether the durable layer is currently live. */
     get persistent() {
@@ -203,8 +173,6 @@ export function createFallbackStore(options = {}) {
     },
     read,
     record,
-    noteConversationRoute,
-    readConversationRoute,
     attach,
     close,
   };

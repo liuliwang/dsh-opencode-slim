@@ -26,3 +26,16 @@
   - model-effort-ui / fallback-settings-ui 的索引式查询因长 aria-label 改名自动恢复，无需改动。
 - [x] 实机部署
   - 全部运行时文件（client/config/index/typert/fallback-chain/fallback-store/root-context/specialists/delegation.js）同步到 desktop profile 副本（Remove-Item 断硬链接 + Copy-Item），SHA256 逐一校验一致；重启桌面端生效。
+
+## 实机反馈简化（2026-12-27，用户：「主模型能否直接显示跟随主会话？」）
+
+实时读主会话「当前配置」在插件侧做不到（拿不到宿主配置，只能观察完成轮次），固定文案是唯一可行且语义最直白的表达。两格 currentLabel 改为复用既有词条 `followMain`（「跟随主会话」/Follows the main session），观察数据面整体拆除——数据面只服务当前需求，无消费者的 capture 管线不留：
+
+- fallback-chain.js：`captureConversationRoute`、`observed` Map（声明/盖章/清理）、非错误分支的 capture 调用全删；`hooks` 参数整体删除（唯一消费者是 capture），签名回到 `wireFallbackChain(ctx, config, capability, store)`；store 保留（ticket 02 重派记录仍在用）。
+- fallback-store.js：`conversationRoute` 内存槽与 `noteConversationRoute`/`readConversationRoute` 删。
+- index.js：`notifyCapture`/`_captureNotify`/`chainCaptureNotify` 挂接链与 snapshotOf 的 `conversation` 字段删。
+- typert.js：zod schema 与两处 JSON schema 的 `conversation` 删（required 恢复三项）；sourceLocation 随 index.js 行号（snapshot 281 / watch 532）重新校准。
+- config.js：`normalizeConversationRoute` 与快照 `conversation` 字段删。
+- client.js：page builder 的 conversationRoute 解析块删；词条 `mainChainConversationUnknown` 删、`mainChainConversationHint` 改「跟随主会话，在宿主模型设置中调整」。
+- 测试：票 08 三个观察测试删（fake host 的 llm.stream 重入镜像保留——那是生产重入语义本身，注释去 ticket 08 提法）；typert/external-tools 夹具同步；门禁 473/473 绿。
+- 部署：9 个运行时文件再同步 desktop profile，SHA256 校验一致。

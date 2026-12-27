@@ -1483,8 +1483,7 @@
     mainChainEmptyEntry: '未选择',
     mainChainLockedNote: '总开关关闭，链不生效',
     mainChainUnsupportedNote: '当前宿主版本不支持，链保持关闭',
-    mainChainConversationUnknown: '暂未观察到，发起一轮对话后显示',
-    mainChainConversationHint: '主模型与推理强度跟随对话中实际使用的设置，此处只读。',
+    mainChainConversationHint: '主模型与推理强度跟随主会话，在宿主模型设置中调整。',
     toolsColumn: '外部工具',
     followMain: '跟随主会话',
     follow: '跟随',
@@ -1627,8 +1626,7 @@
     mainChainEmptyEntry: 'Not set',
     mainChainLockedNote: 'Off with the master switch',
     mainChainUnsupportedNote: 'This host version does not support the chain',
-    mainChainConversationUnknown: 'Not observed yet — shows after one completed turn',
-    mainChainConversationHint: 'The main model and effort follow what the conversation uses; read-only here.',
+    mainChainConversationHint: 'The main model and effort follow the main session; adjust them in the host model settings.',
     toolsColumn: 'External tools',
     followMain: 'Follow main session',
     follow: 'Follow',
@@ -2082,35 +2080,11 @@
     // Ticket 05: the host's chain-support probe decides whether the panel is
     // usable at all; a not-ready services store keeps true (unknown ≠ broken).
     var chainSupported = servicesReady ? services.value.chainSupported !== false : true;
-    // Ticket 08: the main session's last observed conversation route — the
-    // model and effort the conversation actually used, rendered read-only.
-    // Labels go through the catalog like every other model name; an unknown
-    // model degrades to `provider · model`, an unobserved route to null.
-    var conversationRoute = null;
-    if (servicesReady && isPlainObject(services.value.conversation)) {
-      var cEntry = services.value.conversation;
-      if (typeof cEntry.provider === 'string' && cEntry.provider !== ''
-        && typeof cEntry.model === 'string' && cEntry.model !== '') {
-        var cKnown = view !== null ? findCatalogModel(view, cEntry.provider, cEntry.model) : null;
-        var cEffortTiers = view !== null
-          ? effortTiers(view, { provider: cEntry.provider, model: cEntry.model }).tiers
-          : [];
-        var cEffortLabel = cEntry.effort === 'default' ? copy.defaultEffort : String(cEntry.effort);
-        for (var cfk = 0; cfk < cEffortTiers.length; cfk++) {
-          if (cEffortTiers[cfk].id === cEntry.effort) cEffortLabel = cEffortTiers[cfk].name;
-        }
-        conversationRoute = {
-          modelLabel: cKnown !== null ? cKnown.name : cEntry.provider + ' · ' + cEntry.model,
-          effortLabel: cEffortLabel,
-        };
-      }
-    }
     var mainChain = {
       enabled: normalized.enabled === true,
       supported: chainSupported,
       full: normalized.mainFallbacks.length >= MAX_FALLBACKS,
       entries: mainChainEntries,
-      conversation: conversationRoute,
     };
     // Scheme list for the dropdown: factory scheme first (even if the stored
     // order was scrambled), then user schemes in creation order. `name` keeps
@@ -3270,7 +3244,7 @@
               jsx.jsx(Dropdown, {
                 entries: [],
                 currentKey: null,
-                currentLabel: conversation !== null ? conversation.modelLabel : t('mainChainConversationUnknown'),
+                currentLabel: t('followMain'),
                 label: t('mainChainCaption') + ' · ' + t('modelColumn'),
                 menuLabel: t('mainChainCaption') + ' · ' + t('modelColumn'),
                 idPrefix: NS + '-mainconv-model-',
@@ -3283,7 +3257,7 @@
               jsx.jsx(Dropdown, {
                 entries: [],
                 currentKey: null,
-                currentLabel: conversation !== null ? conversation.effortLabel : t('mainChainConversationUnknown'),
+                currentLabel: t('followMain'),
                 label: t('mainChainCaption') + ' · ' + t('effortColumn'),
                 menuLabel: t('mainChainCaption') + ' · ' + t('effortColumn'),
                 idPrefix: NS + '-mainconv-effort-',

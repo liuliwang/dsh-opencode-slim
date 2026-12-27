@@ -92,7 +92,7 @@ test('normalizeServiceSnapshot: accepts anything, drops malformed entries, keeps
   for (const raw of [undefined, null, 42, 'x', [], { connected: 42, failures: null }]) {
     // Ticket 05: the chain-support probe rides the view; absent/undefined
     // degrades to true (older payloads never lock the panel on missing data).
-    same(normalizeServiceSnapshot(raw), { connected: [], failures: [], chainSupported: true, conversation: null }, String(raw));
+    same(normalizeServiceSnapshot(raw), { connected: [], failures: [], chainSupported: true }, String(raw));
   }
   const view = normalizeServiceSnapshot({
     connected: [
