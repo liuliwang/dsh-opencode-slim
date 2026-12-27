@@ -1,6 +1,6 @@
 # Spec：主会话备用链
 
-Status: ready-for-agent
+Status: done（2026-12-27 全部票据实施完毕，门禁全绿）
 
 决策记录：ADR 0013（`docs/adr/0013-main-agent-llm-fallback-chain.md`）；术语：GLOSSARY「主会话备用链」。2026-12-27 /grill-with-docs 敲定，16 问全部采纳推荐项，测试 seam 经用户确认；同日机制核查修订为重试驱动换道 + 哨兵错误（用户确认）。
 
@@ -68,4 +68,3 @@ Status: ready-for-agent
 ## Further Notes
 
 - 决策依据与宿主事实锚点（含核查日期）见 ADR 0013 依据节；宿主升级后按仓库纪律重新核查接口事实。
-- spec 定稿后把 GLOSSARY「主会话备用链」词条收敛为定义 + 指向本 spec 的指针（行为细节归 spec，符合词条表头家规）。

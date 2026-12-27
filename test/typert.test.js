@@ -98,16 +98,18 @@ test('result codec round-trips a real snapshot and rejects malformed payloads', 
   const value = create().parse({
     connected: [{ id: 'sequential-thinking', tools: [{ name: 'mcp__sequential-thinking__sequentialthinking', readOnly: null }] }],
     failures: [{ id: 'github', message: 'connect failed' }],
+    chainSupported: true,
   });
   assert.equal(value.connected[0].id, 'sequential-thinking');
   assert.equal(value.failures[0].message, 'connect failed');
 
   // Ticket 13-A: an empty tool list is a legal no-detail entry
   // (manager-connected, registry detail unreadable), not a malformed payload.
-  const noDetail = create().parse({ connected: [{ id: 'ghost', tools: [] }], failures: [] });
+  const noDetail = create().parse({ connected: [{ id: 'ghost', tools: [] }], failures: [], chainSupported: false });
   assert.deepEqual(noDetail.connected, [{ id: 'ghost', tools: [] }]);
 
   assert.throws(() => create().parse({ connected: [{ id: 'x' }] }));
+  assert.throws(() => create().parse({ connected: [], failures: [] }), 'chainSupported is required (ticket 05)');
 });
 
 test('direct invocation adapters dispatch onto the service implementation', async () => {
@@ -144,6 +146,7 @@ test('direct invocation adapters dispatch onto the service implementation', asyn
       },
     ],
     failures: [{ id: 'broken-server', message: 'boom' }],
+    chainSupported: false,
   });
 });
 
@@ -168,6 +171,7 @@ test('ticket 13-A: a manager-connected server with no registry detail arrives as
   assert.deepEqual(result, {
     connected: [{ id: 'ghost-registry', tools: [] }],
     failures: [{ id: 'broken-server', message: 'auth' }],
+    chainSupported: false,
   }, 'connected-without-detail counts as connected; non-terminal states stay absent');
 });
 
@@ -197,6 +201,7 @@ test('dual-host enumeration: tools.getAll (0.3.x) drives the snapshot; a throwin
       { id: 'sequential-thinking', tools: [{ name: 'mcp__sequential-thinking__sequentialthinking', readOnly: null }] },
     ],
     failures: [],
+    chainSupported: false,
   }, 'the 0.3.x getAll enumeration feeds the snapshot like definitions() did');
 
   // 0.3.x `getAll()` THROWS while the scope has no selected root
@@ -215,6 +220,7 @@ test('dual-host enumeration: tools.getAll (0.3.x) drives the snapshot; a throwin
   assert.deepEqual(degraded, {
     connected: [{ id: 'sequential-thinking', tools: [] }],
     failures: [],
+    chainSupported: false,
   }, 'a throwing getAll degrades to the 13-A fallback');
 });
 
@@ -525,7 +531,7 @@ test('doctor carries the mainChain record view: null without a store, shaped wit
 
   // Memory-only store with no reroute yet: persistent false, last null.
   const emptyView = await makeService(createFallbackStore()).doctor();
-  assert.deepEqual(emptyView.mainChain, { persistent: false, last: null });
+  assert.deepEqual(emptyView.mainChain, { persistent: false, entries: [], last: null });
 
   // After a reroute record: the clamped record surfaces verbatim.
   const store = createFallbackStore();
@@ -563,5 +569,60 @@ test('the doctor result schema declares mainChain beside the specialists', async
   const source = await readFile(join(here, '..', 'typert.js'), 'utf8');
   assert.ok(source.includes('mainChain'), 'typert.js lost the mainChain schema field');
   const jsonSchemaText = source.slice(source.indexOf("jsonSchema: {", source.indexOf("'opencodeSlim/doctor'")));
-  assert.ok(jsonSchemaText.includes("required: ['persistent', 'last']"), 'the mainChain jsonSchema object shape drifted');
+  assert.ok(jsonSchemaText.includes("required: ['persistent', 'entries', 'last']"), 'the mainChain jsonSchema object shape drifted');
+});
+
+// ── ticket 05: the chain-support probe rides the snapshot view ──────────────
+
+test('the snapshot view carries the chain-support probe verdict', async () => {
+  const { OpencodeSlimToolsService } = await import('../index.js');
+  const ctx = new Context();
+  const service = new OpencodeSlimToolsService(ctx, 'opencodeSlim', { list: () => [] }, { definitions: () => [] });
+  // Default: unknown host → off (an unknown host must not advertise a chain).
+  assert.equal(service.snapshot().chainSupported, false);
+  // The wire probe writes the verdict right after construction (index.js).
+  service.chainSupported = true;
+  assert.equal(service.snapshot().chainSupported, true);
+});
+
+// ── ticket 04: the chain entries availability verdicts ──────────────────────
+
+test('doctor grades mainChain entries with the specialist-chain verdict', async () => {
+  const { OpencodeSlimToolsService } = await import('../index.js');
+  const { createFallbackStore } = await import('../fallback-store.js');
+  const base = { list: () => [] };
+  const makeService = (llm, config) => new OpencodeSlimToolsService(
+    new Context(), 'opencodeSlim', base, { definitions: () => [] }, llm, config, { getProvider: () => ({}) }, null, createFallbackStore(),
+  );
+
+  // No live config: no chain entries are declared, so the list is empty.
+  const bareView = await makeService(null, null).doctor();
+  assert.deepEqual(bareView.mainChain.entries, [], 'no config → no entry verdicts');
+
+  // llm missing: a configured entry fails with the llm-missing reason; an
+  // unset entry is skipped by the walker, so its verdict says unset.
+  const config = volatileConfig({
+    mainFallbacks: [
+      { provider: 'anthropic', model: 'claude', effort: 'high' },
+      { provider: '', model: '', effort: 'default' },
+    ],
+    schemes: [{ id: 'default', specialists: {} }],
+  });
+  const view = await makeService(null, config).doctor();
+  assert.equal(view.mainChain.entries.length, 2);
+  assert.equal(view.mainChain.entries[0].ok, false);
+  assert.ok(view.mainChain.entries[0].reason.includes('llm 服务缺失'));
+  assert.deepEqual(view.mainChain.entries[1], { ok: true, unset: true });
+
+  // The verdict walks the same resolveCallConfig the reroute uses — the
+  // effort rides along as reasoningEffort, with no inherit placeholder.
+  const seen = [];
+  const llm = {
+    resolveCallConfig: (callConfig) => {
+      seen.push(callConfig);
+      return { provider: callConfig.provider, model: callConfig.model, apiKey: 'k', baseUrl: 'u' };
+    },
+  };
+  await makeService(llm, config).doctor();
+  assert.deepEqual(seen[0], { provider: 'anthropic', model: 'claude', reasoningEffort: 'high' }, 'the effort rides into the preflight');
 });

@@ -510,7 +510,8 @@ test('zh page renders every row of ticket 02 in order with live switches', async
   assert.deepEqual(
     schemeButtons.map((el) => el.getAttribute('aria-label') ?? el.textContent).map((s) => s.slice(0, 4)),
     ['智能体团', '新建', '重命名', '删除', '智能体团', '子智能体', '运行自检', // the second 智能体团 is the ticket 22 help trigger; 子智能体 is the strategy dropdown; 运行自检 is the ticket 04 doctor row
-    ...['侦察', '顾问', '设计', '修复', '观察'].flatMap(() => ['模型', '推理强度', '外部工具', '添加备选'])],
+    ...['侦察', '顾问', '设计', '修复', '观察'].flatMap(() => ['模型', '推理强度', '外部工具', '添加备选']),
+    '添加备用'], // ticket 03: the main-session chain's add sits after the specialist cards
   );
 
   // Switches: master first, then 专家委派优先, then the five specialists in the
@@ -929,10 +930,13 @@ test('ticket 02: the doctor prints the main-chain record line (empty, then a rer
   assert.equal(chainLine(absent.container), undefined, 'no chain field → no line');
   await absent.unmount();
 
-  // Wired but untouched: the informational line shows 未接管, dot muted.
-  const { view: empty } = await mountSection(mainChainPage({ persistent: false, last: null }), zhDict, { runDoctor: () => {} });
+  // Wired but untouched: the availability line grades entries (none here),
+  // and the record line shows 未接管 with its own muted dot.
+  const { view: empty } = await mountSection(mainChainPage({ persistent: false, entries: [], last: null }), zhDict, { runDoctor: () => {} });
   let text = empty.container.textContent;
   assert.ok(text.includes(zhDict.doctorChainName), 'the chain line prints');
+  assert.ok(text.includes(zhDict.doctorChainEmpty), 'an empty entry list reads as 未配置条目');
+  assert.ok(text.includes(zhDict.doctorChainRecordName), 'the record line prints beside the availability line');
   assert.ok(text.includes(zhDict.doctorChainNone), 'an empty record reads as not-yet-rerouted');
   await empty.unmount();
 
@@ -944,7 +948,7 @@ test('ticket 02: the doctor prints the main-chain record line (empty, then a rer
     code: 'PROVIDER_ERROR',
     message: 'boom',
   };
-  const { view: filled } = await mountSection(mainChainPage({ persistent: true, last: record }), zhDict, { runDoctor: () => {} });
+  const { view: filled } = await mountSection(mainChainPage({ persistent: true, entries: [{ ok: true }], last: record }), zhDict, { runDoctor: () => {} });
   text = filled.container.textContent;
   assert.ok(
     text.includes('上次接管 deepseek/deepseek-chat → anthropic/claude（PROVIDER_ERROR）'),
@@ -957,6 +961,7 @@ test('ticket 02: the main-chain line localizes (en)', async () => {
   const page = doctorPage({ phase: 'done', result: faceResult(true, true) });
   page.doctor.result.mainChain = {
     persistent: false,
+    entries: [],
     last: null,
   };
   const enPage = { ...pageOf(T.defaultConfig(), enDict, connectedServices()), doctor: page.doctor };
@@ -965,6 +970,32 @@ test('ticket 02: the main-chain line localizes (en)', async () => {
   assert.ok(text.includes(enDict.doctorChainName), 'the en chain line prints');
   assert.ok(text.includes(enDict.doctorChainNone), 'the en empty read prints');
   await view.unmount();
+});
+
+test('ticket 04: the chain availability line grades entries with dot states', async () => {
+  // One broken, one fine, one unset: the line shows all three verdicts and
+  // the dot goes red because at least one entry failed.
+  const entries = [
+    { ok: false, reason: 'llm 服务缺失' },
+    { ok: true },
+    { ok: true, unset: true },
+  ];
+  const { view } = await mountSection(mainChainPage({ persistent: true, entries, last: null }), zhDict, { runDoctor: () => {} });
+  const text = view.container.textContent;
+  assert.ok(text.includes(zhDict.doctorBad + '（llm 服务缺失）'), 'a failed verdict names its reason');
+  assert.ok(text.includes(zhDict.doctorOk), 'a passing verdict shows 通过');
+  assert.ok(text.includes(zhDict.doctorChainUnset), 'an unset entry reads as not configured');
+  const chainLine = [...view.container.querySelectorAll('[class*="-doctorline"]')]
+    .find((el) => el.textContent.includes(zhDict.doctorChainName));
+  assert.ok(chainLine.querySelector('[class*="is-bad"]'), 'a failed entry turns the chain dot bad');
+  await view.unmount();
+
+  // All-unset entries stay muted: nothing configured is not a failure.
+  const muted = await mountSection(mainChainPage({ persistent: true, entries: [{ ok: true, unset: true }], last: null }), zhDict, { runDoctor: () => {} });
+  const mutedLine = [...muted.view.container.querySelectorAll('[class*="-doctorline"]')]
+    .find((el) => el.textContent.includes(zhDict.doctorChainName));
+  assert.ok(mutedLine.querySelector('[class*="is-muted"]'), 'an all-unset chain keeps the dot muted');
+  await muted.view.unmount();
 });
 
 test('ticket 04: a face-unavailable error renders the honest copy and a retryable button', async () => {

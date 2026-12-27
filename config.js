@@ -801,11 +801,14 @@ export function isAlwaysQueryService(serviceId) {
  * Harden the raw host snapshot into the canonical view: `connected[]` entries
  * carry `{ id, tools: [{ name, readOnly }] }`, `failures[]` carries
  * `{ id, message }`. Accepts bare tool-name strings for older snapshots.
- * Accepts anything; never throws.
+ * Accepts anything; never throws. Also carries the host's chain-support probe
+ * (ticket 05): undefined keeps it true so an older payload degrades to
+ * "supported" instead of locking the panel on absent data.
  */
 export function normalizeServiceSnapshot(raw) {
-  const out = { connected: [], failures: [] };
+  const out = { connected: [], failures: [], chainSupported: true };
   if (!isPlainObject(raw)) return out;
+  out.chainSupported = raw.chainSupported === false ? false : true;
   if (Array.isArray(raw.connected)) {
     for (const entry of raw.connected) {
       if (!isPlainObject(entry) || typeof entry.id !== 'string' || entry.id === '') continue;

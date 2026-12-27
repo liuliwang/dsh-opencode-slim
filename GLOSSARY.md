@@ -22,7 +22,7 @@
 | 多智能体方案（简称「方案」） | scheme | 一套起过名字、保存下来的「每个智能体用什么」的搭配。设置页标签 2026-12-12 起为「智能体团队名称」 |
 | 跟随主会话 | inherit | 模型选项：主会话用哪个模型，这个智能体就用哪个 |
 | 备选模型 | fallback model | 指派的模型在启动前不可用时改用的备用模型；默认「跟随主会话」。运行期失败重派等行为细节见 spec D 节 |
-| 主会话备用链 | main-session fallback chain | 主会话对话回合（agent-loop 请求）的模型调用失败时按序改用的备用路由列表，每项含模型与推理强度；默认空 = 功能关闭；静默回退、不粘住（每轮从会话当前模型走起）、用户取消不触发回退；设置页独立分区，智能体团队名称（方案）不携带 |
+| 主会话备用链 | main-session fallback chain | 主会话对话回合（agent-loop 请求）的模型调用失败时按序改用的备用路由列表，每项含模型与推理强度；默认空 = 功能关闭。机制、顺序与耗尽语义、诊断行为见 spec `.scratch/main-agent-llm-fallback-chain/spec.md` 与 `docs/adr/0013` |
 | 推理强度 | reasoning effort | 模型的档位，如 low / medium / high；「默认」= 供应商默认 |
 | 外部工具 | external tools | 在 DSH 里连接的 MCP 服务提供的工具 |
 | 查询类工具 | query-only tool | 只读取、不改动任何数据的工具（按工具名判定，见「只读白名单」） |

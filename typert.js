@@ -29,6 +29,9 @@ const _snapshotResult$schema = () =>
     failures: z
       .array(z.object({ id: z.string(), message: z.string() }))
       .describe('Servers in a terminal or blocked state, for diagnostics.'),
+    chainSupported: z
+      .boolean()
+      .describe('Ticket 05: whether the host exposed the interception contract; false locks the settings chain panel with an honest unsupported note.'),
   }));
 
 let _visionProviders$schema$value;
@@ -112,6 +115,15 @@ const _doctorResult$schema = () =>
     mainChain: z
       .object({
         persistent: z.boolean().describe('Whether the fallback record store has a live storage-domain handle.'),
+        entries: z
+          .array(
+            z.object({
+              ok: z.boolean().describe('Whether the entry route preflighted successfully.'),
+              reason: z.string().optional().describe('Why the verdict failed, when ok is false.'),
+              unset: z.boolean().optional().describe('True for an entry with no model configured; the walker skips it.'),
+            }),
+          )
+          .describe('Ticket 04: per-entry availability verdicts, the same doctorRouteVerdict as the specialist chains.'),
         last: z
           .object({
             at: z.string(),
@@ -218,6 +230,19 @@ const $remote = createTypertRemoteInfo(
                 type: ['object', 'null'],
                 properties: {
                   persistent: { type: 'boolean' },
+                  entries: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      properties: {
+                        ok: { type: 'boolean' },
+                        reason: { type: 'string' },
+                        unset: { type: 'boolean' },
+                      },
+                      required: ['ok'],
+                      additionalProperties: true,
+                    },
+                  },
                   last: {
                     type: ['object', 'null'],
                     properties: {
@@ -241,7 +266,7 @@ const $remote = createTypertRemoteInfo(
                     additionalProperties: true,
                   },
                 },
-                required: ['persistent', 'last'],
+                required: ['persistent', 'entries', 'last'],
                 additionalProperties: true,
               },
             },
@@ -249,7 +274,7 @@ const $remote = createTypertRemoteInfo(
             additionalProperties: true,
           },
         },
-        sourceLocation: { file: 'index.js', line: 296, column: 3 },
+        sourceLocation: { file: 'index.js', line: 306, column: 3 },
       },
       'opencodeSlim/snapshot': {
         service: 'opencodeSlim',
@@ -283,12 +308,13 @@ const $remote = createTypertRemoteInfo(
                   additionalProperties: true,
                 },
               },
+              chainSupported: { type: 'boolean' },
             },
-            required: ['connected', 'failures'],
+            required: ['connected', 'failures', 'chainSupported'],
             additionalProperties: true,
           },
         },
-        sourceLocation: { file: 'index.js', line: 271, column: 3 },
+        sourceLocation: { file: 'index.js', line: 281, column: 3 },
       },
       'opencodeSlim/vision': {
         service: 'opencodeSlim',
@@ -350,7 +376,7 @@ const $remote = createTypertRemoteInfo(
             additionalProperties: true,
           },
         },
-        sourceLocation: { file: 'index.js', line: 432, column: 3 },
+        sourceLocation: { file: 'index.js', line: 510, column: 3 },
       },
       'opencodeSlim/watch': {
         service: 'opencodeSlim',
@@ -388,13 +414,14 @@ const $remote = createTypertRemoteInfo(
                     additionalProperties: true,
                   },
                 },
+                chainSupported: { type: 'boolean' },
               },
-              required: ['connected', 'failures'],
+              required: ['connected', 'failures', 'chainSupported'],
               additionalProperties: true,
             },
           },
         },
-        sourceLocation: { file: 'index.js', line: 465, column: 3 },
+        sourceLocation: { file: 'index.js', line: 543, column: 3 },
       },
     },
   },

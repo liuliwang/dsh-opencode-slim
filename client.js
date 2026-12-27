@@ -704,6 +704,42 @@
       if (action.index >= rmAssignment.fallbacks.length) return null;
       return withoutFallbackEntry(next, action.agent, action.index);
     }
+    // Main-session fallback chain (ADR 0013, ticket 03): a top-level ordered
+    // route list, independent of schemes. Entries are always concrete routes
+    // — the two-stage per-entry lock still applies (an entry's effort stays
+    // locked while that entry's model is unset). No group lock: the chain has
+    // no 跟随主会话 state; the master switch only greys the panel in the UI.
+    if (action.type === 'addMainFallback') {
+      if (next.mainFallbacks.length >= MAX_FALLBACKS) return null;
+      next.mainFallbacks.push({ provider: '', model: '', effort: 'default' });
+      return next;
+    }
+    if (action.type === 'removeMainFallback') {
+      if (!Number.isInteger(action.index) || action.index < 0) return null;
+      if (action.index >= next.mainFallbacks.length) return null;
+      next.mainFallbacks.splice(action.index, 1);
+      return next;
+    }
+    if (action.type === 'selectMainFallbackModel') {
+      if (!Number.isInteger(action.index) || action.index < 0) return null;
+      if (action.index >= next.mainFallbacks.length) return null;
+      // Ticket 05 precedent: a list entry is always a concrete route.
+      if (!isModelRef(action.model)) return null;
+      var mainEntry = next.mainFallbacks[action.index];
+      mainEntry.provider = action.model.provider;
+      mainEntry.model = action.model.model;
+      return next;
+    }
+    if (action.type === 'selectMainFallbackEffort') {
+      if (!Number.isInteger(action.index) || action.index < 0) return null;
+      if (action.index >= next.mainFallbacks.length) return null;
+      if (typeof action.effort !== 'string' || action.effort === '') return null;
+      var mainEffortEntry = next.mainFallbacks[action.index];
+      // Two-stage lock: no effort write while the entry model is unset.
+      if (!isConcreteFallback(mainEffortEntry)) return null;
+      mainEffortEntry.effort = action.effort;
+      return next;
+    }
     if (action.type === 'selectExternalTools') {
       // Only the read-only agents (侦察/顾问/观察) may narrow their tool set;
       // designer/fixer keep the fixed 全部 policy and are not writable.
@@ -1132,8 +1168,12 @@
    * Accepts anything; never throws.
    */
   function normalizeServiceSnapshot(raw) {
-    var out = { connected: [], failures: [] };
+    var out = { connected: [], failures: [], chainSupported: true };
     if (!isPlainObject(raw)) return out;
+    // Ticket 05: the host's chain-support probe rides along (undefined keeps
+    // the value true so an older payload degrades to "supported" instead of
+    // locking the panel on absent data).
+    out.chainSupported = raw.chainSupported === false ? false : true;
     if (Array.isArray(raw.connected)) {
       for (var c = 0; c < raw.connected.length; c++) {
         var entry = raw.connected[c];
@@ -1412,6 +1452,12 @@
     fallbackEmptyGuide: '主模型不可用时按顺序改用备选。',
     fallbackModelColumn: '备选模型',
     fallbackEffortColumn: '备选强度',
+    mainChainCaption: '主会话备选链',
+    mainChainGuide: '主会话对话回合的模型调用失败时按顺序改用；列表为空即保持现状。',
+    mainChainAdd: '添加备用路由',
+    mainChainEmptyEntry: '未选择',
+    mainChainLockedNote: '总开关关闭，链不生效',
+    mainChainUnsupportedNote: '当前宿主版本不支持，链保持关闭',
     toolsColumn: '外部工具',
     followMain: '跟随主会话',
     follow: '跟随',
@@ -1488,6 +1534,9 @@
     doctorChainName: '主会话备选链',
     doctorChainNone: '已启用，尚未发生接管',
     doctorChainLast: '上次接管 {from} → {provider}/{model}（{code}）',
+    doctorChainRecordName: '主会话链记录',
+    doctorChainUnset: '未配置',
+    doctorChainEmpty: '未配置条目',
     doctorPrimaryLabel: '主指派',
     doctorFallbackLabel: '备选 {n}',
     doctorJoin: '：',
@@ -1545,6 +1594,12 @@
     fallbackEmptyGuide: 'Used in order when the primary model is unavailable.',
     fallbackModelColumn: 'Fallback model',
     fallbackEffortColumn: 'Fallback effort',
+    mainChainCaption: 'Main-session fallback chain',
+    mainChainGuide: 'Used in order when a main-session turn fails; an empty list keeps today\'s behavior.',
+    mainChainAdd: 'Add fallback route',
+    mainChainEmptyEntry: 'Not set',
+    mainChainLockedNote: 'Off with the master switch',
+    mainChainUnsupportedNote: 'This host version does not support the chain',
     toolsColumn: 'External tools',
     followMain: 'Follow main session',
     follow: 'Follow',
@@ -1620,6 +1675,9 @@
     doctorChainName: 'Main-session fallback chain',
     doctorChainNone: 'enabled, no reroute yet',
     doctorChainLast: 'last reroute {from} → {provider}/{model} ({code})',
+    doctorChainRecordName: 'Main-chain record',
+    doctorChainUnset: 'not set',
+    doctorChainEmpty: 'no entries',
     doctorPrimaryLabel: 'Primary',
     doctorFallbackLabel: 'Fallback {n}',
     doctorJoin: ': ',
@@ -1935,6 +1993,72 @@
         externalValue: a.externalTools,
       });
     }
+    // Main-session fallback chain (ADR 0013, ticket 03): a top-level ordered
+    // route list. Entries reuse the model dropdown MINUS the follow-main
+    // option — a chain entry is always a concrete route — and the per-entry
+    // two-stage effort lock matches the specialist chains. No group lock:
+    // the master switch only greys the panel.
+    var mainChainRouteEntries = view !== null ? modelEntries.slice(1) : null;
+    var mainChainEntries = [];
+    for (var mfb = 0; mfb < normalized.mainFallbacks.length; mfb++) {
+      var mEntry = normalized.mainFallbacks[mfb];
+      var mConcrete = mEntry.provider !== '' && mEntry.model !== '';
+      var mModelKey = mConcrete ? mEntry.provider + '/' + mEntry.model : null;
+      var mModelLabel;
+      if (mConcrete) {
+        var mKnown = view !== null ? findCatalogModel(view, mEntry.provider, mEntry.model) : null;
+        mModelLabel = mKnown !== null ? mKnown.name : mEntry.provider + ' · ' + mEntry.model;
+      } else {
+        mModelLabel = copy.mainChainEmptyEntry;
+      }
+      var mEffortLocked = !mConcrete;
+      var mEffortTiers = !mEffortLocked && view !== null
+        ? effortTiers(view, { provider: mEntry.provider, model: mEntry.model }).tiers
+        : [];
+      var mEffortEntries = null;
+      if (!mEffortLocked) {
+        mEffortEntries = [{ kind: 'option', key: 'default', value: 'default', label: copy.defaultEffort, tag: null }];
+        for (var mfe = 0; mfe < mEffortTiers.length; mfe++) {
+          mEffortEntries.push({
+            kind: 'option',
+            key: mEffortTiers[mfe].id,
+            value: mEffortTiers[mfe].id,
+            label: mEffortTiers[mfe].name,
+            tag: null,
+          });
+        }
+      }
+      var mEffortLabel;
+      if (mEffortLocked) {
+        mEffortLabel = copy.defaultEffort;
+      } else if (mEntry.effort === 'default') {
+        mEffortLabel = copy.defaultEffort;
+      } else {
+        mEffortLabel = mEntry.effort;
+        for (var mfk = 0; mfk < mEffortTiers.length; mfk++) {
+          if (mEffortTiers[mfk].id === mEntry.effort) mEffortLabel = mEffortTiers[mfk].name;
+        }
+      }
+      mainChainEntries.push({
+        index: mfb,
+        modelKey: mModelKey,
+        modelLabel: mModelLabel,
+        modelEntries: mainChainRouteEntries,
+        effortLocked: mEffortLocked,
+        effortKey: mEntry.effort,
+        effortLabel: mEffortLabel,
+        effortEntries: mEffortEntries,
+      });
+    }
+    // Ticket 05: the host's chain-support probe decides whether the panel is
+    // usable at all; a not-ready services store keeps true (unknown ≠ broken).
+    var chainSupported = servicesReady ? services.value.chainSupported !== false : true;
+    var mainChain = {
+      enabled: normalized.enabled === true,
+      supported: chainSupported,
+      full: normalized.mainFallbacks.length >= MAX_FALLBACKS,
+      entries: mainChainEntries,
+    };
     // Scheme list for the dropdown: factory scheme first (even if the stored
     // order was scrambled), then user schemes in creation order. `name` keeps
     // the raw stored name (rename prefill); `label` is the display string
@@ -1967,6 +2091,7 @@
       // The shared model dropdown entries, also exposed at the page level so
       // tests (and any future surface) can read the list without walking rows.
       modelEntries: modelEntries,
+      mainChain: mainChain,
       agents: agents,
       externalPolicies: normalized.externalToolPolicies,
       // Ticket 12: true while the face is healthy but no service is
@@ -2981,6 +3106,113 @@
         }
       }
 
+      // Main-session fallback chain (ADR 0013, ticket 03): the top-level
+      // ordered route panel under the specialist cards. Same controls as the
+      // specialist fallback chains (model + effort dropdown per row, × remove,
+      // cap note) but no group lock — the chain has no 跟随主会话 state, so
+      // the master switch is the only thing that greys it, and every entry is
+      // a concrete route (its dropdown list drops the follow-main option).
+      function MainChainPanel(props) {
+        var t = props.t;
+        var mainChain = props.mainChain;
+        if (!mainChain) return null;
+        // Ticket 05: a host without the interception contract locks the panel
+        // too — the chain would silently never fire, so the honest state is
+        // unusable-plus-explained, not editable-plus-dead.
+        var locked = props.masterEnabled === false || mainChain.supported === false;
+        var emptyText = props.catalogStatus === 'error'
+          ? (props.catalogErrorReason === 'timeout'
+            ? t('catalogErrorTimeout')
+            : props.catalogErrorReason === 'face'
+              ? t('catalogErrorFace')
+              : t('catalogError'))
+          : t('catalogLoading');
+        var emptyRetry = props.catalogStatus === 'error'
+          && typeof props.onRetryCatalog === 'function';
+        var rows = [];
+        for (var mci = 0; mci < mainChain.entries.length; mci++) {
+          // A fresh scope per row: a bare var capture would point every row's
+          // handlers at the last entry of the loop.
+          (function (entry) {
+            var entryNo = entry.index + 1;
+            rows.push(jsx.jsxs('div', { className: CSS_PREFIX + '-fbentry', children: [
+              jsx.jsx('span', { className: CSS_PREFIX + '-fbno', children: String(entryNo) }, 'no'),
+              jsx.jsx(Dropdown, {
+                entries: entry.modelEntries !== null && entry.modelEntries !== undefined ? entry.modelEntries : [],
+                currentKey: entry.modelKey,
+                currentLabel: entry.modelLabel,
+                label: t('fallbackModelColumn'),
+                menuLabel: t('mainChainCaption') + ' · ' + t('fallbackModelColumn') + ' ' + entryNo,
+                idPrefix: NS + '-mainfb-model-option-' + entryNo + '-',
+                emptyText: emptyText,
+                emptyRetry: emptyRetry,
+                retryLabel: t('catalogRetry'),
+                onRetry: emptyRetry ? props.onRetryCatalog : undefined,
+                disabled: locked,
+                bad: false,
+                onPick: typeof props.onSelectModel === 'function'
+                  ? function (value) { props.onSelectModel(entry.index, value); }
+                  : undefined,
+              }, 'model'),
+              jsx.jsx(Dropdown, {
+                entries: entry.effortEntries !== null && entry.effortEntries !== undefined ? entry.effortEntries : [],
+                currentKey: entry.effortKey,
+                currentLabel: entry.effortLabel,
+                label: t('fallbackEffortColumn'),
+                menuLabel: t('mainChainCaption') + ' · ' + t('fallbackEffortColumn') + ' ' + entryNo,
+                idPrefix: NS + '-mainfb-effort-option-' + entryNo + '-',
+                emptyText: emptyText,
+                emptyRetry: emptyRetry,
+                retryLabel: t('catalogRetry'),
+                onRetry: emptyRetry ? props.onRetryCatalog : undefined,
+                disabled: locked || entry.effortLocked === true,
+                bad: false,
+                onPick: typeof props.onSelectEffort === 'function'
+                  ? function (value) { props.onSelectEffort(entry.index, value); }
+                  : undefined,
+              }, 'effort'),
+              jsx.jsx('button', {
+                type: 'button',
+                className: CSS_PREFIX + '-fbremove',
+                disabled: locked,
+                'aria-label': t('mainChainCaption') + ' · ' + t('fallbackRemove') + ' ' + entryNo,
+                onClick: typeof props.onRemove === 'function'
+                  ? function () { props.onRemove(entry.index); }
+                  : undefined,
+                children: jsx.jsx('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true',
+                  children: jsx.jsx('path', { d: 'M6 6l12 12M18 6L6 18' }, 'x') }, 'x'),
+              }, 'remove'),
+            ] }, 'mainfb-' + entryNo));
+          })(mainChain.entries[mci]);
+        }
+        var notes = [];
+        if (mainChain.full === true) notes.push(t('fallbackCapNote'));
+        if (mainChain.supported === false) notes.push(t('mainChainUnsupportedNote'));
+        if (locked === true) notes.push(t('mainChainLockedNote'));
+        // The guide sentence doubles as the empty state: an empty list IS the
+        // 今天's behavior, so the same line explains both.
+        return jsx.jsxs('div', { className: CSS_PREFIX + '-fbpanel' + (locked ? ' is-locked' : ''), children: [
+          jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('mainChainCaption') }, 'cap'),
+          jsx.jsx('p', { className: CSS_PREFIX + '-fbnote', children: t('mainChainGuide') }, 'guide'),
+          rows.length > 0
+            ? jsx.jsx('div', { className: CSS_PREFIX + '-fbrows', children: rows }, 'rows')
+            : null,
+          notes.length > 0
+            ? jsx.jsx('div', { className: CSS_PREFIX + '-fbnotes', children: notes.map(function (note, ni) {
+                return jsx.jsx('p', { className: CSS_PREFIX + '-fbnote', children: note }, 'n' + ni);
+              }) }, 'notes')
+            : null,
+          jsx.jsx('button', {
+            type: 'button',
+            className: CSS_PREFIX + '-fbadd',
+            disabled: locked || mainChain.full === true,
+            'aria-label': t('mainChainAdd'),
+            onClick: typeof props.onAdd === 'function' ? props.onAdd : undefined,
+            children: t('mainChainAdd'),
+          }, 'add'),
+        ] }, 'mainfb');
+      }
+
       function DelegationSection(props) {
         var t = props.t;
         var usePageMissing = typeof props.usePage !== 'function';
@@ -3334,24 +3566,56 @@
                 jsx.jsx('span', { className: CSS_PREFIX + '-doctorname', children: t('doctorFaceMcp') }, 'name'),
                 jsx.jsx('span', { children: t('doctorMcpCount', { n: mcpFailures }) }, 'state'),
               ] }, 'face-mcp'));
-              // Ticket 02/04: the main-session fallback chain record. An
-              // informational line, not a verdict — the dot stays muted
-              // whether or not a reroute has happened, because a reroute
-              // records a past failure, not a present one.
+              // Ticket 02/04: the main-session fallback chain. Two lines —
+              // the availability line grades every configured entry with the
+              // same doctorRouteVerdict the specialist chains use (an unset
+              // entry is muted, not bad), and the record line stays
+              // informational: a reroute records a past failure, not a
+              // present one, so its dot never turns red.
               if (result.mainChain) {
+                var mcEntries = Array.isArray(result.mainChain.entries) ? result.mainChain.entries : [];
+                var mcParts = [];
+                var mcOverall = 'ok';
+                for (var mci = 0; mci < mcEntries.length; mci++) {
+                  var mcEntry = mcEntries[mci];
+                  if (mcEntry && mcEntry.unset === true) {
+                    mcParts.push({ state: 'muted', text: t('doctorChainUnset') });
+                  } else if (mcEntry && mcEntry.ok === true) {
+                    mcParts.push({ state: 'ok', text: t('doctorOk') });
+                  } else {
+                    mcParts.push({ state: 'bad', text: t('doctorBad') + '（' + ((mcEntry && mcEntry.reason) || '') + '）' });
+                  }
+                }
+                for (var mcp = 0; mcp < mcParts.length; mcp++) {
+                  if (mcParts[mcp].state === 'bad') mcOverall = 'bad';
+                  else if (mcParts[mcp].state === 'muted' && mcOverall === 'ok') mcOverall = 'muted';
+                }
+                var mcState = '';
+                for (var mcs = 0; mcs < mcParts.length; mcs++) {
+                  mcState += (mcs > 0 ? ' · ' : '') + mcParts[mcs].text;
+                }
+                if (mcParts.length === 0) {
+                  mcOverall = 'muted';
+                  mcState = t('doctorChainEmpty');
+                }
+                lines.push(jsx.jsxs('p', { className: CSS_PREFIX + '-doctorline', children: [
+                  jsx.jsx('span', { className: CSS_PREFIX + '-dot' + (mcOverall === 'ok' ? '' : mcOverall === 'bad' ? ' is-bad' : ' is-muted'), 'aria-hidden': 'true' }, 'dot'),
+                  jsx.jsx('span', { className: CSS_PREFIX + '-doctorname', children: t('doctorChainName') }, 'name'),
+                  jsx.jsx('span', { children: mcState }, 'state'),
+                ] }, 'main-chain'));
                 var mcLast = result.mainChain.last;
-                var mcText;
+                var mcRecord;
                 if (mcLast && mcLast.to && typeof mcLast.to.provider === 'string' && mcLast.to.provider !== '') {
                   var mcFrom = mcLast.from && mcLast.from.provider ? mcLast.from.provider + '/' + mcLast.from.model : '?';
-                  mcText = t('doctorChainLast', { from: mcFrom, provider: mcLast.to.provider, model: mcLast.to.model, code: mcLast.code || '' });
+                  mcRecord = t('doctorChainLast', { from: mcFrom, provider: mcLast.to.provider, model: mcLast.to.model, code: mcLast.code || '' });
                 } else {
-                  mcText = t('doctorChainNone');
+                  mcRecord = t('doctorChainNone');
                 }
                 lines.push(jsx.jsxs('p', { className: CSS_PREFIX + '-doctorline', children: [
                   jsx.jsx('span', { className: CSS_PREFIX + '-dot is-muted', 'aria-hidden': 'true' }, 'dot'),
-                  jsx.jsx('span', { className: CSS_PREFIX + '-doctorname', children: t('doctorChainName') }, 'name'),
-                  jsx.jsx('span', { children: mcText }, 'state'),
-                ] }, 'main-chain'));
+                  jsx.jsx('span', { className: CSS_PREFIX + '-doctorname', children: t('doctorChainRecordName') }, 'name'),
+                  jsx.jsx('span', { children: mcRecord }, 'state'),
+                ] }, 'main-chain-record'));
               }
               var specs = Array.isArray(result.specialists) ? result.specialists : [];
               var byCode = {};
@@ -3473,6 +3737,22 @@
             }, 'agent-' + agent.agent));
           })(page.agents[i]);
         }
+
+        // Ticket 03: the main-session fallback chain sits under the specialist
+        // cards, after them in reading order (the chain only fires when the
+        // session itself failed, so specialists keep their lead).
+        children.push(jsx.jsx(MainChainPanel, {
+          mainChain: page.mainChain,
+          masterEnabled: page.masterEnabled,
+          catalogStatus: page.catalogStatus,
+          catalogErrorReason: page.catalogErrorReason,
+          onRetryCatalog: typeof props.actions.retryCatalog === 'function' ? props.actions.retryCatalog : undefined,
+          t: t,
+          onSelectModel: props.actions.selectMainFallbackModel,
+          onSelectEffort: props.actions.selectMainFallbackEffort,
+          onAdd: props.actions.addMainFallback,
+          onRemove: props.actions.removeMainFallback,
+        }, 'main-chain'));
 
         // spec H 2026-12-12: the footnote is gone — 跟随主会话 is
         // self-explained by the locked state, the fallback by the red alert,
@@ -3705,6 +3985,8 @@
               observerVisionHint: t('observerVisionHint'),
               followMainVisionHint: t('followMainVisionHint'),
               followMainVisionOffHint: t('followMainVisionOffHint'),
+              // Ticket 03: the main-chain entry placeholder label.
+              mainChainEmptyEntry: t('mainChainEmptyEntry'),
             };
           }
 
@@ -4208,6 +4490,18 @@
             },
             removeFallback: function (agent, index) {
               perform({ type: 'removeFallback', agent: agent, index: index });
+            },
+            addMainFallback: function () {
+              perform({ type: 'addMainFallback' });
+            },
+            removeMainFallback: function (index) {
+              perform({ type: 'removeMainFallback', index: index });
+            },
+            selectMainFallbackModel: function (index, model) {
+              perform({ type: 'selectMainFallbackModel', index: index, model: model });
+            },
+            selectMainFallbackEffort: function (index, effort) {
+              perform({ type: 'selectMainFallbackEffort', index: index, effort: effort });
             },
             selectExternalTools: function (agent, value) {
               perform({ type: 'selectExternalTools', agent: agent, value: value });

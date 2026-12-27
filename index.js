@@ -253,6 +253,13 @@ export class OpencodeSlimToolsService extends TypertRemoteService {
     /** Soft dependency: the main-session fallback record store (ticket 02). */
     this.fallbackStore = fallbackStore;
     /**
+     * Ticket 05: whether the host exposed the interception contract. The
+     * plugin's wire probe writes the verdict onto the instance right after
+     * construction (see the inject effect); until then the honest default is
+     * off — an unknown host must not advertise a working chain.
+     */
+    this.chainSupported = false;
+    /**
      * Capture probe (issue 25 diagnosis): exactly what this face saw at
      * construction, so the doctor can tell "captured null" apart from
      * "captured live but the provider is gone now".
@@ -276,7 +283,10 @@ export class OpencodeSlimToolsService extends TypertRemoteService {
   }
 
   snapshotOf() {
-    return buildServiceSnapshot(this.mcpManager, this.tools);
+    // Ticket 05: the chain-support probe rides every snapshot/watch payload
+    // so the settings page can lock the panel with an honest explanation.
+    const view = buildServiceSnapshot(this.mcpManager, this.tools);
+    return { ...view, chainSupported: this.chainSupported === true };
   }
 
   /**
@@ -423,12 +433,39 @@ export class OpencodeSlimToolsService extends TypertRemoteService {
     // 每一步降级安全——缺 store、读抛错都只是 null/空记录，不影响其余视图。
     // null 只表达「链未接线」；接了 store 但还没发生过接管是 persistent:false
     // + last:null，客户端据此显示「尚未发生接管」而不是整行隐藏。
+    // 票 04：entries 是逐条目可用性判定，与专家链条目同款 doctorRouteVerdict；
+    // 未配置条目（空 provider/model）由换道器跳过，因此报 unset 而不是假装可用。
     try {
+      const chainEntries = Array.isArray(normalized?.mainFallbacks) ? normalized.mainFallbacks : [];
+      const chainVerdicts = [];
+      for (const chainEntry of chainEntries) {
+        try {
+          if (!isModelRef(chainEntry) || chainEntry.provider === '' || chainEntry.model === '') {
+            chainVerdicts.push({ ok: true, unset: true });
+            continue;
+          }
+          chainVerdicts.push(
+            await doctorRouteVerdict(
+              this.llm,
+              {
+                provider: chainEntry.provider,
+                model: chainEntry.model,
+                ...(chainEntry.effort && chainEntry.effort !== 'default' ? { reasoningEffort: chainEntry.effort } : {}),
+              },
+            ),
+          );
+        } catch {
+          // per-item degrade: a broken verdict names itself instead of
+          // failing the whole chain line
+          chainVerdicts.push({ ok: false, reason: 'verdict failed' });
+        }
+      }
       const record = this.fallbackStore && typeof this.fallbackStore.read === 'function' ? this.fallbackStore.read() : null;
       view.mainChain = !this.fallbackStore
         ? null
         : {
               persistent: this.fallbackStore?.persistent === true,
+              entries: chainVerdicts,
               last:
                 record && typeof record === 'object'
                   ? {
@@ -583,7 +620,11 @@ export function apply(ctx, config) {
     // degrade: the memory mirror keeps serving the doctor view
     ctx.logger?.warn('fallback chain: storage domain facility probe failed', error);
   }
-  wireFallbackChain(ctx, config, null, fallbackStore);
+  const chainWire = wireFallbackChain(ctx, config, null, fallbackStore);
+  // Ticket 05: the probe verdict rides the snapshot view so the settings
+  // page can lock the chain panel with an honest 「当前宿主版本不支持」
+  // instead of leaving the rows editable against a chain that never fires.
+  const chainSupported = chainWire?.supported === true;
 
   // External-tools face (ticket 05): soft dependency on the MCP manager and
   // the tool registry — without either the face stays absent and the client
@@ -599,6 +640,9 @@ export function apply(ctx, config) {
       // service name throws ("cannot get property without inject") instead of
       // returning undefined, which would kill this whole effect.
       const service = new OpencodeSlimToolsService(child, 'opencodeSlim', child.mcpManager, child.tools, ctx.llm ?? null, config, ctx.subagents ?? null, delegation, fallbackStore);
+      // Read at effect time, not construction time: the wire probe has long
+      // settled by the time the inject child builds the service face.
+      service.chainSupported = chainSupported;
       return () => service.stop();
     }, 'opencode-slim external-tools face');
   });

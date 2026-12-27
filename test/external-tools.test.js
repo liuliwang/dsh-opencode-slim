@@ -90,7 +90,9 @@ test('hasQueryTools: at least one query-class tool decides usability', () => {
 
 test('normalizeServiceSnapshot: accepts anything, drops malformed entries, keeps order', () => {
   for (const raw of [undefined, null, 42, 'x', [], { connected: 42, failures: null }]) {
-    same(normalizeServiceSnapshot(raw), { connected: [], failures: [] }, String(raw));
+    // Ticket 05: the chain-support probe rides the view; absent/undefined
+    // degrades to true (older payloads never lock the panel on missing data).
+    same(normalizeServiceSnapshot(raw), { connected: [], failures: [], chainSupported: true }, String(raw));
   }
   const view = normalizeServiceSnapshot({
     connected: [
@@ -109,6 +111,7 @@ test('normalizeServiceSnapshot: accepts anything, drops malformed entries, keeps
       { id: 'fetch', tools: [{ name: 'mcp__fetch__fetch_url', readOnly: null }, { name: 'ok_tool', readOnly: null }] },
     ],
     failures: [{ id: 'broken', message: '' }, { id: 'b2', message: '' }],
+    chainSupported: true,
   });
 });
 
