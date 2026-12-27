@@ -274,7 +274,7 @@ const $remote = createTypertRemoteInfo(
             additionalProperties: true,
           },
         },
-        sourceLocation: { file: 'index.js', line: 334, column: 3 },
+        sourceLocation: { file: 'index.js', line: 309, column: 3 },
       },
       'opencodeSlim/snapshot': {
         service: 'opencodeSlim',

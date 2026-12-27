@@ -511,7 +511,7 @@ test('zh page renders every row of ticket 02 in order with live switches', async
     schemeButtons.map((el) => el.getAttribute('aria-label') ?? el.textContent).map((s) => s.slice(0, 4)),
     ['智能体团', '新建', '重命名', '删除', '智能体团', '子智能体', '运行自检', // the second 智能体团 is the ticket 22 help trigger; 子智能体 is the strategy dropdown; 运行自检 is the ticket 04 doctor row
     '主智能体', '主智能体', // the read-only route triggers carry the card name so the specialist column triggers keep their exact-name queries
-    '添加备用', // ticket 07: the chain card leads the card area, ahead of the specialists
+    '添加备选', // ticket 07: the chain card leads the card area; ticket 08 feedback: the add reuses the specialist wording 添加备选
     ...['侦察', '顾问', '设计', '修复', '观察'].flatMap(() => ['模型', '推理强度', '外部工具', '添加备选']),
     ],
   );
@@ -553,8 +553,9 @@ test('zh page renders every row of ticket 02 in order with live switches', async
   assert.ok(!text.includes('备选强度'), 'the old fallback effort column caption is gone');
   assert.ok(text.includes('外部工具'), 'tools column caption');
   // Ticket 05: 5 agent model cells + 5 chain-lock notes (one per chain panel)
-  // say 跟随主会话; the footnote is gone.
-  assert.ok((text.match(/跟随主会话/g) ?? []).length === 10, 'every agent shows the inherited model');
+  // say 跟随主会话; ticket 08 feedback adds the two read-only route cells and
+  // the conversation hint on the chain card (all pinned to 跟随主会话).
+  assert.ok((text.match(/跟随主会话/g) ?? []).length === 13, 'every agent shows the inherited model');
   // 5 agent cells + 1 master-description mention (关掉后全部停用…).
   assert.ok((text.match(/全部/g) ?? []).length === 6, 'every agent shows the all-tools default');
 
@@ -764,8 +765,9 @@ test('master off: every other control greys out but every setting stays visible'
   const text = view.container.textContent;
   // Ticket 05: 5 model triggers + 5 chain-lock notes under the chain panels
   // (the panels replace the old 备选模型/备选强度 sub row), plus the master
-  // description (关掉后全部停用); the footnote is gone.
-  assert.ok((text.match(/跟随主会话/g) ?? []).length === 10);
+  // description (关掉后全部停用); ticket 08 feedback adds the two read-only
+  // route cells and the conversation hint; the footnote is gone.
+  assert.ok((text.match(/跟随主会话/g) ?? []).length === 13);
   assert.ok((text.match(/全部/g) ?? []).length === 6);
   for (const el of switches.slice(1)) {
     assert.ok(el.closest('[class*="-muted"]') !== null, 'the row is visually muted');

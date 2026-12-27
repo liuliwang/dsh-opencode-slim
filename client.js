@@ -1168,37 +1168,17 @@
   }
 
   /**
-   * Ticket 08: shape-clamp the conversation-route observation into
-   * { provider, model, effort, at } strings or null. Accepts anything;
-   * never throws. A concrete-but-empty route stays null: the capture guard
-   * never stores one, so null is the honest "not observed" state.
-   */
-  function normalizeConversationRoute(raw) {
-    if (!isPlainObject(raw)) return null;
-    var provider = typeof raw.provider === 'string' ? raw.provider : '';
-    var model = typeof raw.model === 'string' ? raw.model : '';
-    var effort = typeof raw.effort === 'string' && raw.effort !== '' ? raw.effort : 'default';
-    var at = typeof raw.at === 'string' ? raw.at : '';
-    if (provider === '' || model === '') return null;
-    return { provider: provider, model: model, effort: effort, at: at };
-  }
-
-  /**
    * Harden the raw host snapshot into the canonical view. Drops malformed
    * entries, keeps snapshot order, keeps only non-empty string tool names.
    * Accepts anything; never throws.
    */
   function normalizeServiceSnapshot(raw) {
-    var out = { connected: [], failures: [], chainSupported: true, conversation: null };
+    var out = { connected: [], failures: [], chainSupported: true };
     if (!isPlainObject(raw)) return out;
     // Ticket 05: the host's chain-support probe rides along (undefined keeps
     // the value true so an older payload degrades to "supported" instead of
     // locking the panel on absent data).
     out.chainSupported = raw.chainSupported === false ? false : true;
-    // Ticket 08: the main session's last observed conversation route. null
-    // keeps null so an older payload (or a fresh start) renders the honest
-    // unknown state; a present entry is shape-clamped, never trusted.
-    out.conversation = normalizeConversationRoute(raw.conversation);
     if (Array.isArray(raw.connected)) {
       for (var c = 0; c < raw.connected.length; c++) {
         var entry = raw.connected[c];
@@ -1479,7 +1459,6 @@
     fallbackEffortColumn: '备选强度',
     mainChainCaption: '主智能体设置',
     mainChainGuide: '主会话对话回合的模型调用失败时按顺序改用；列表为空即保持现状。',
-    mainChainAdd: '添加备用路由',
     mainChainEmptyEntry: '未选择',
     mainChainLockedNote: '总开关关闭，链不生效',
     mainChainUnsupportedNote: '当前宿主版本不支持，链保持关闭',
@@ -1622,7 +1601,6 @@
     fallbackEffortColumn: 'Fallback effort',
     mainChainCaption: 'Main agent settings',
     mainChainGuide: 'Used in order when a main-session turn fails; an empty list keeps today\'s behavior.',
-    mainChainAdd: 'Add fallback route',
     mainChainEmptyEntry: 'Not set',
     mainChainLockedNote: 'Off with the master switch',
     mainChainUnsupportedNote: 'This host version does not support the chain',
@@ -3147,12 +3125,9 @@
         // too — the chain would silently never fire, so the honest state is
         // unusable-plus-explained, not editable-plus-dead.
         var locked = props.masterEnabled === false || mainChain.supported === false;
-        // Ticket 08: the observed conversation route rides the same layout as
-        // the specialist grid — read-only dropdown triggers (a disabled
-        // trigger opens no menu), labels resolved from the catalog. An
-        // unobserved route (fresh start, no completed turn yet) renders the
-        // honest unknown label instead of an empty trigger.
-        var conversation = mainChain.conversation;
+        // Ticket 08: the conversation route rides the same layout as the
+        // specialist grid — read-only dropdown triggers (a disabled trigger
+        // opens no menu) pinned to the fixed 跟随主会话 label.
         var emptyText = props.catalogStatus === 'error'
           ? (props.catalogErrorReason === 'timeout'
             ? t('catalogErrorTimeout')
@@ -3269,6 +3244,7 @@
           jsx.jsx('div', { className: CSS_PREFIX + '-fbnotes', children:
             jsx.jsx('p', { className: CSS_PREFIX + '-fbnote', children: t('mainChainConversationHint') }, 'conv-hint'),
           }, 'conv-notes'),
+          jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('fallbackChainColumn') }, 'chain-cap'),
           rows.length > 0
             ? jsx.jsx('div', { className: CSS_PREFIX + '-fbrows', children: rows }, 'rows')
             : null,
@@ -3281,9 +3257,9 @@
             type: 'button',
             className: CSS_PREFIX + '-fbadd',
             disabled: locked || mainChain.full === true,
-            'aria-label': t('mainChainAdd'),
+            'aria-label': t('fallbackAdd'),
             onClick: typeof props.onAdd === 'function' ? props.onAdd : undefined,
-            children: t('mainChainAdd'),
+            children: t('fallbackAdd'),
           }, 'add'),
         ] }, 'mainfb');
       }

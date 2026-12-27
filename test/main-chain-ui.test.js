@@ -228,7 +228,8 @@ test('the chain card leads the card area with caption, guide and add control (ti
     'the chain card comes before every specialist card',
   );
   const add = mainAdd(view);
-  assert.equal(add.textContent.trim(), zhDict.mainChainAdd);
+  assert.equal(add.textContent.trim(), zhDict.fallbackAdd);
+  assert.equal(panel.textContent.includes(zhDict.fallbackChainColumn), true, 'the chain caption labels the rows');
   assert.equal(add.disabled, false, 'an empty chain is legal today, so the add stays open');
   await click(add);
   assert.deepEqual(calls, [['addMainFallback']], 'the add drives its own action');
@@ -297,7 +298,7 @@ test('the en face localizes the panel', async () => {
   const panel = mainPanel(view);
   assert.equal(panel.textContent.includes(enDict.mainChainCaption), true);
   assert.equal(panel.textContent.includes(enDict.mainChainGuide), true);
-  assert.equal(mainAdd(view).textContent.trim(), enDict.mainChainAdd);
+  assert.equal(mainAdd(view).textContent.trim(), enDict.fallbackAdd);
   await view.unmount();
 });
 

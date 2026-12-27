@@ -112,7 +112,6 @@ test('normalizeServiceSnapshot: accepts anything, drops malformed entries, keeps
     ],
     failures: [{ id: 'broken', message: '' }, { id: 'b2', message: '' }],
     chainSupported: true,
-    conversation: null,
   });
 });
 
