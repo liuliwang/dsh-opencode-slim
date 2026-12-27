@@ -205,3 +205,12 @@ Probing recipe (reusable): instrument the gate → `plugin_manager set_plugin` t
 - Probing liveness on the live host: `ctx.inject(['llm', 'subagents'], (child) => child.llm.constructor?.name)` in a runtime fork (R7b/R9 rules apply to that child exactly as everywhere else). The `wireDelegation` probe (`delegation.js` describeService/describeSpawnFace) is the plugin's own standing version of this.
 
 **Corollary for triage:** when a face reports a host service missing, check the *capture at construction time* (what the apply-time fiber saw) against *now* — a stale first-cycle capture, not a missing bundle, was the issue-25 shape. The `capture`/`wire`/`rootLive`/`fiber` probe quadruple in the doctor result exists precisely to distinguish those layers without re-deriving this section.
+
+## R11. Absent services on a static inject list: 0.2.2 resolves leniently (plain undefined property read); the strict rejection is 0.3.0 behavior (probed during the fallback-chain PR review, 2026-12-27)
+
+**The question:** how can a plugin declare a NEW static inject entry (`storageDomain`, PR #18) and still load on a 0.2.2 host that has never heard of it? R7b's guard throw would seem to forbid it — but the guard has a version boundary:
+
+- **0.2.2** (pinned by `test/host-half.test.js` "a 0.2.2-shaped host loads apply with storageDomain declared (rule 3)"): the inject resolver only resolves names the host actually provides; a declared-but-absent name comes through as a plain `undefined` property read on the resolved object. `ctx.storageDomain` is `undefined`, the soft-dependency probe degrades, apply completes. This leniency is what keeps rule 3's "static inject list stays old-host-loadable" honest.
+- **0.3.0** (rule 3 / R7b, live-probed 2026-12-13): undeclared reads throw `cannot get property … without inject`. The exact behavior for a static-list entry absent from a 0.3.0 host is NOT pinned by a test in this repo — re-verify per the AGENTS.md version-anchor discipline before relying on it.
+
+**Fake-host shape for 0.2.2-style direct-load tests** (first draft got this wrong): the object handed to an inject callback is the child context, not just the service bag — it carries the context API (`effect`, …) BESIDE the resolved service properties (R9's "+ context API"). A lenient 0.2.2 fake therefore builds `{ effect() {} }` first and adds the declared names on top, absent ones left `undefined`; a guard-faithful 0.3.0 fake throws on undeclared reads instead (`test/helpers/plugin-ctx.js`).

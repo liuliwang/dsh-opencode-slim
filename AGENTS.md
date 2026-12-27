@@ -36,6 +36,8 @@ DSH 宿主源码在安装目录 `app.asar` 内（提取：`node scripts/asar-ext
 
 动子代理激活/重派等宿主接口逻辑前，先读 `docs/host-subagent-activation.md`（已核实的类型形状、settle 顺序与 signal 语义；版本锚点在文件头，宿主升级后须重新核实）。
 
+写 inject 解析器的 fake 或静态注入列表的兼容装载逻辑前，读 `docs/research/dsh-buildfree-plugin.md` 的 R7b/R9/R11（声明域守卫、inject child 闭域、缺席服务在 0.2.2 宽容解析、0.3.0 拒绝）。
+
 ### Workspace quirks
 
 本仓库在网盘同步目录内：写文件偶发 EIO（`ReplaceFileW` Win32 32/1175），等待数秒后原样重试即可；这不是沙箱拒绝，不要改写路径或权限。
