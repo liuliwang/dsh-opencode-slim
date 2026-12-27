@@ -1,5 +1,6 @@
 // Main-session fallback chain UI (ticket 03, ADR 0013): the top-level ordered
-// route list under the specialist cards. A chain entry is always a concrete
+// route list, rendered as the leading card above the specialist cards since
+// ticket 07 (ticket 03 had it last). A chain entry is always a concrete
 // route — its dropdown list drops the 「跟随主会话」 option — the per-entry
 // two-stage effort lock matches the specialist chains, there is no group lock
 // (the master switch only greys the panel), and the list is scheme-independent
@@ -107,11 +108,10 @@ async function mountSection(page, dict) {
   return { view, calls };
 }
 
-// The main-chain panel is the last -fbpanel on the page (after the five
-// specialist cards).
+// The chain card carries its own -mainchain class (since ticket 07 it is a
+// -card, so the agent fallback panels' -fbpanel selector no longer reaches it).
 function mainPanel(view) {
-  const panels = view.container.querySelectorAll('[class*="-fbpanel"]');
-  return panels[panels.length - 1];
+  return view.container.querySelector('[class*="-mainchain"]');
 }
 
 function mainAdd(view) {
@@ -212,14 +212,37 @@ test('the master switch is reflected on the view, not stored per chain', () => {
 
 // ── rendering layer ──────────────────────────────────────────────────────────
 
-test('the panel renders caption, guide and add control under the specialist cards', async () => {
+test('the chain card leads the card area with caption, guide and add control (ticket 07)', async () => {
   const page = pageOf(T.defaultConfig(), zhDict, readyCatalog());
   const { view, calls } = await mountSection(page, zhDict);
   const panel = mainPanel(view);
-  assert.equal(panel.textContent.includes(zhDict.mainChainCaption), true);
-  assert.equal(panel.textContent.includes(zhDict.mainChainGuide), true);
+  assert.equal(panel.className.includes('-card'), true, 'the chain renders as a full card');
+  // 2026-12-27: the title is 主智能体 + code; the long guide rides a ? popover.
+  assert.equal(panel.querySelector('[class*="-aname"]').textContent.includes(zhDict.mainAgentName), true);
+  const helpBtn = getByRole(panel, 'button', { name: zhDict.mainChainHelpLabel });
+  assert.equal(getAllByRole(panel, 'dialog').length, 0, 'the guide stays hidden until the ? is clicked');
+  await click(helpBtn);
+  const dialog = getByRole(panel, 'dialog');
+  assert.equal(dialog.textContent, zhDict.mainChainGuide);
+  await click(helpBtn);
+  assert.equal(getAllByRole(panel, 'dialog').length, 0, 'the trigger toggles the popover closed');
+  // 2026-12-27: the main agent shows its code like the specialist rows do,
+  // and the chain block sits in the same grey -fbpanel shell.
+  assert.equal(panel.querySelector('[class*="-acode"]').textContent, 'orchestrator');
+  const shell = panel.querySelector('[class*="-fbpanel"]');
+  assert.ok(shell, 'the chain block lives in the grey fbpanel shell');
+  assert.equal(shell.textContent.includes(zhDict.fallbackChainColumn), true, 'the caption is inside the shell');
+  const agentCard = [...view.container.querySelectorAll('[class*="-card"]')]
+    .find((el) => !el.className.includes('-mainchain'));
+  assert.ok(agentCard, 'a specialist card exists');
+  assert.equal(
+    (panel.compareDocumentPosition(agentCard) & 4) !== 0, // 4 = Node.DOCUMENT_POSITION_FOLLOWING
+    true,
+    'the chain card comes before every specialist card',
+  );
   const add = mainAdd(view);
-  assert.equal(add.textContent.trim(), zhDict.mainChainAdd);
+  assert.equal(add.textContent.trim(), zhDict.fallbackAdd);
+  assert.equal(panel.textContent.includes(zhDict.fallbackChainColumn), true, 'the chain caption labels the rows');
   assert.equal(add.disabled, false, 'an empty chain is legal today, so the add stays open');
   await click(add);
   assert.deepEqual(calls, [['addMainFallback']], 'the add drives its own action');
@@ -286,9 +309,10 @@ test('the en face localizes the panel', async () => {
   assert.equal(page.mainChain.entries[0].modelLabel, enDict.mainChainEmptyEntry);
   const { view } = await mountSection(page, enDict);
   const panel = mainPanel(view);
-  assert.equal(panel.textContent.includes(enDict.mainChainCaption), true);
-  assert.equal(panel.textContent.includes(enDict.mainChainGuide), true);
-  assert.equal(mainAdd(view).textContent.trim(), enDict.mainChainAdd);
+  assert.equal(panel.querySelector('[class*="-aname"]').textContent.includes(enDict.mainAgentName), true);
+  await click(getByRole(panel, 'button', { name: enDict.mainChainHelpLabel }));
+  assert.equal(getByRole(panel, 'dialog').textContent, enDict.mainChainGuide);
+  assert.equal(mainAdd(view).textContent.trim(), enDict.fallbackAdd);
   await view.unmount();
 });
 

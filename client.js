@@ -163,7 +163,7 @@
       '.' + CSS_PREFIX + '-helpbtn{flex:none;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border-radius:50%;border:none;background:transparent;color:var(--dsw-alias-label-secondary,inherit);font-size:14px;line-height:1;cursor:pointer}',
       '.' + CSS_PREFIX + '-helpbtn:hover{color:var(--dsw-alias-label-primary,inherit)}',
       '.' + CSS_PREFIX + '-helpbtn:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}',
-      '.' + CSS_PREFIX + '-helppop{position:absolute;top:calc(100% + 6px);left:0;z-index:30;max-width:420px;padding:12px 14px;border-radius:10px;border:1px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-primary,inherit);font-size:12px;line-height:19px;box-shadow:var(--dsw-alias-shadow-overlay,0 8px 24px rgba(0,0,0,.16));text-align:left;white-space:normal}',
+      '.' + CSS_PREFIX + '-helppop{position:absolute;top:calc(100% + 6px);left:0;z-index:30;width:min(420px,90vw);max-width:420px;padding:12px 14px;border-radius:10px;border:1px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-primary,inherit);font-size:12px;line-height:19px;box-shadow:var(--dsw-alias-shadow-overlay,0 8px 24px rgba(0,0,0,.16));text-align:left;white-space:normal}',
       '.' + CSS_PREFIX + '-helpcode{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;padding:1px 5px;border-radius:5px;background:var(--dsw-alias-bg-embed,rgba(127,127,127,.14))}',
       '.' + CSS_PREFIX + '-pacts{position:relative;display:flex;align-items:center;gap:8px;flex:none}',
       '.' + CSS_PREFIX + '-sechead{margin:0 2px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:20px;font-weight:400}',
@@ -179,6 +179,8 @@
       '.' + CSS_PREFIX + '-aduty{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}',
       '.' + CSS_PREFIX + '-chip{flex:none;border:1px solid var(--dsw-alias-border-l3);border-radius:4px;padding:2px 6px;color:var(--dsw-alias-label-caption);font-size:12px;line-height:1;white-space:nowrap}',
       '.' + CSS_PREFIX + '-agrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 12px}',
+      // Ticket 08: the conversation-route row is a two-column read-only grid.
+      '.' + CSS_PREFIX + '-agrid.is-two{grid-template-columns:repeat(2,minmax(0,1fr))}',
       '.' + CSS_PREFIX + '-asub{display:block;margin-top:10px}',
       '.' + CSS_PREFIX + '-agrid .' + CSS_PREFIX + '-cell{min-width:0;max-width:none}',
       '.' + CSS_PREFIX + '-muted .' + CSS_PREFIX + '-agrid,.' + CSS_PREFIX + '-muted .' + CSS_PREFIX + '-asub{opacity:.4}',
@@ -204,6 +206,9 @@
       // a dashed add bar; the remove control is a 22px × ghost icon.
       '.' + CSS_PREFIX + '-fbpanel{display:flex;flex-direction:column;gap:8px;background:var(--dsw-alias-bg-embed,rgba(127,127,127,.14));border:1px solid var(--dsw-alias-border-l3);border-radius:8px;padding:10px 12px}',
       '.' + CSS_PREFIX + '-fbpanel.is-locked{opacity:.4}',
+      // ticket 07 (2026-12-27): the top-level chain card roots on -mainchain,
+      // not -fbpanel, so it needs its own locked rule.
+      '.' + CSS_PREFIX + '-mainchain.is-locked{opacity:.4}',
       '.' + CSS_PREFIX + '-fbrows{display:flex;flex-direction:column;gap:8px}',
       '.' + CSS_PREFIX + '-fbentry{display:flex;align-items:center;gap:8px;min-width:0}',
       '.' + CSS_PREFIX + '-fbno{flex:none;width:16px;height:16px;border-radius:50%;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-size:10px;line-height:16px;font-weight:500;text-align:center}',
@@ -860,6 +865,15 @@
     if (action.type === 'setExternalPolicy') {
       return [{ op: 'set', path: ['externalToolPolicies'], value: next.externalToolPolicies }];
     }
+    // Main-chain actions (ticket 03) touch the top-level mainFallbacks list;
+    // they must NOT fall through to the schemes branch below — an op that
+    // only re-sets the unchanged schemes list lets the optimistic render live
+    // until the authoritative fold-back wipes the row (observed live:
+    // 添加备选 appears then vanishes).
+    if (action.type === 'addMainFallback' || action.type === 'removeMainFallback'
+      || action.type === 'selectMainFallbackModel' || action.type === 'selectMainFallbackEffort') {
+      return [{ op: 'set', path: ['mainFallbacks'], value: next.mainFallbacks }];
+    }
     // toggleSpecialist, renameScheme, selectModel, selectEffort,
     // selectFallbackModel, selectFallbackEffort, addFallback, removeFallback
     // and selectExternalTools only touch the schemes subtree.
@@ -1452,12 +1466,14 @@
     fallbackEmptyGuide: '主模型不可用时按顺序改用备选。',
     fallbackModelColumn: '备选模型',
     fallbackEffortColumn: '备选强度',
-    mainChainCaption: '主会话备选链',
+    mainChainCaption: '主智能体设置',
+    mainAgentName: '主智能体',
+    mainChainHelpLabel: '主智能体设置说明',
     mainChainGuide: '主会话对话回合的模型调用失败时按顺序改用；列表为空即保持现状。',
-    mainChainAdd: '添加备用路由',
     mainChainEmptyEntry: '未选择',
     mainChainLockedNote: '总开关关闭，链不生效',
     mainChainUnsupportedNote: '当前宿主版本不支持，链保持关闭',
+    mainChainConversationHint: '主模型与推理强度跟随主会话，在宿主模型设置中调整。',
     toolsColumn: '外部工具',
     followMain: '跟随主会话',
     follow: '跟随',
@@ -1594,12 +1610,14 @@
     fallbackEmptyGuide: 'Used in order when the primary model is unavailable.',
     fallbackModelColumn: 'Fallback model',
     fallbackEffortColumn: 'Fallback effort',
-    mainChainCaption: 'Main-session fallback chain',
+    mainChainCaption: 'Main agent settings',
+    mainAgentName: 'Main agent',
+    mainChainHelpLabel: 'Main agent settings help',
     mainChainGuide: 'Used in order when a main-session turn fails; an empty list keeps today\'s behavior.',
-    mainChainAdd: 'Add fallback route',
     mainChainEmptyEntry: 'Not set',
     mainChainLockedNote: 'Off with the master switch',
     mainChainUnsupportedNote: 'This host version does not support the chain',
+    mainChainConversationHint: 'The main model and effort follow the main session; adjust them in the host model settings.',
     toolsColumn: 'External tools',
     followMain: 'Follow main session',
     follow: 'Follow',
@@ -3120,6 +3138,9 @@
         // too — the chain would silently never fire, so the honest state is
         // unusable-plus-explained, not editable-plus-dead.
         var locked = props.masterEnabled === false || mainChain.supported === false;
+        // Ticket 08: the conversation route rides the same layout as the
+        // specialist grid — read-only dropdown triggers (a disabled trigger
+        // opens no menu) pinned to the fixed 跟随主会话 label.
         var emptyText = props.catalogStatus === 'error'
           ? (props.catalogErrorReason === 'timeout'
             ? t('catalogErrorTimeout')
@@ -3190,26 +3211,79 @@
         if (mainChain.supported === false) notes.push(t('mainChainUnsupportedNote'));
         if (locked === true) notes.push(t('mainChainLockedNote'));
         // The guide sentence doubles as the empty state: an empty list IS the
-        // 今天's behavior, so the same line explains both.
-        return jsx.jsxs('div', { className: CSS_PREFIX + '-fbpanel' + (locked ? ' is-locked' : ''), children: [
-          jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('mainChainCaption') }, 'cap'),
-          jsx.jsx('p', { className: CSS_PREFIX + '-fbnote', children: t('mainChainGuide') }, 'guide'),
-          rows.length > 0
-            ? jsx.jsx('div', { className: CSS_PREFIX + '-fbrows', children: rows }, 'rows')
-            : null,
-          notes.length > 0
-            ? jsx.jsx('div', { className: CSS_PREFIX + '-fbnotes', children: notes.map(function (note, ni) {
-                return jsx.jsx('p', { className: CSS_PREFIX + '-fbnote', children: note }, 'n' + ni);
-              }) }, 'notes')
-            : null,
-          jsx.jsx('button', {
-            type: 'button',
-            className: CSS_PREFIX + '-fbadd',
-            disabled: locked || mainChain.full === true,
-            'aria-label': t('mainChainAdd'),
-            onClick: typeof props.onAdd === 'function' ? props.onAdd : undefined,
-            children: t('mainChainAdd'),
-          }, 'add'),
+        // plain current behavior, so the same line explains both. 2026-12-27
+        // (ticket 07): the panel renders as a full -card like the specialist
+        // rows — header row (name + guide-as-duty, native tooltip) over the
+        // route rows; the -mainchain class keeps test queries unambiguous.
+        return jsx.jsxs('div', {
+          className: CSS_PREFIX + '-card ' + CSS_PREFIX + '-mainchain' + (locked ? ' is-locked' : ''),
+          children: [
+          jsx.jsxs('div', { className: CSS_PREFIX + '-arow', children: [
+            // Live request 2026-12-27: the main agent carries its code like
+            // the specialist rows do (侦察 explorer → 主智能体 orchestrator).
+            jsx.jsxs('span', { className: CSS_PREFIX + '-aname', children: [
+              t('mainAgentName'),
+              ' ',
+              jsx.jsx('span', { className: CSS_PREFIX + '-acode', children: 'orchestrator' }, 'code'),
+            ] }, 'name'),
+            // Live request 2026-12-27: the long guide rides a ? popover like
+            // the specialists-first row instead of crowding the title.
+            jsx.jsx(HelpPopover, { label: t('mainChainHelpLabel'), text: t('mainChainGuide') }, 'duty'),
+          ] }, 'arow'),
+          jsx.jsxs('div', { className: CSS_PREFIX + '-agrid is-two', children: [
+            jsx.jsxs('div', { className: CSS_PREFIX + '-cell', children: [
+              jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('modelColumn') }, 'cap'),
+              jsx.jsx(Dropdown, {
+                entries: [],
+                currentKey: null,
+                currentLabel: t('followMain'),
+                label: t('mainChainCaption') + ' · ' + t('modelColumn'),
+                menuLabel: t('mainChainCaption') + ' · ' + t('modelColumn'),
+                idPrefix: NS + '-mainconv-model-',
+                disabled: true,
+                bad: false,
+              }, 'dropdown'),
+            ] }, 'conv-model'),
+            jsx.jsxs('div', { className: CSS_PREFIX + '-cell', children: [
+              jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('effortColumn') }, 'cap'),
+              jsx.jsx(Dropdown, {
+                entries: [],
+                currentKey: null,
+                currentLabel: t('followMain'),
+                label: t('mainChainCaption') + ' · ' + t('effortColumn'),
+                menuLabel: t('mainChainCaption') + ' · ' + t('effortColumn'),
+                idPrefix: NS + '-mainconv-effort-',
+                disabled: true,
+                bad: false,
+              }, 'dropdown'),
+            ] }, 'conv-effort'),
+          ] }, 'conv-grid'),
+          jsx.jsx('div', { className: CSS_PREFIX + '-fbnotes', children:
+            jsx.jsx('p', { className: CSS_PREFIX + '-fbnote', children: t('mainChainConversationHint') }, 'conv-hint'),
+          }, 'conv-notes'),
+          // Live request 2026-12-27: the chain block sits in the same grey
+          // -fbpanel shell the specialist cards use — the conversation cells
+          // above it stay on the bare card, the grey frame starts at the
+          // 备选模型链 caption.
+          jsx.jsxs('div', { className: CSS_PREFIX + '-fbpanel' + (locked ? ' is-locked' : ''), children: [
+            jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('fallbackChainColumn') }, 'chain-cap'),
+            rows.length > 0
+              ? jsx.jsx('div', { className: CSS_PREFIX + '-fbrows', children: rows }, 'rows')
+              : null,
+            notes.length > 0
+              ? jsx.jsx('div', { className: CSS_PREFIX + '-fbnotes', children: notes.map(function (note, ni) {
+                  return jsx.jsx('p', { className: CSS_PREFIX + '-fbnote', children: note }, 'n' + ni);
+                }) }, 'notes')
+              : null,
+            jsx.jsx('button', {
+              type: 'button',
+              className: CSS_PREFIX + '-fbadd',
+              disabled: locked || mainChain.full === true,
+              'aria-label': t('fallbackAdd'),
+              onClick: typeof props.onAdd === 'function' ? props.onAdd : undefined,
+              children: t('fallbackAdd'),
+            }, 'add'),
+          ] }, 'fbpanel'),
         ] }, 'mainfb');
       }
 
@@ -3693,6 +3767,22 @@
           })(),
         ] }, 'pagecard'));
 
+        // 2026-12-27 (ticket 07): the main-session chain card leads the card
+        // area at the user's request — the main session's own control comes
+        // first, ahead of the specialist section (ticket 03 had it last).
+        children.push(jsx.jsx(MainChainPanel, {
+          mainChain: page.mainChain,
+          masterEnabled: page.masterEnabled,
+          catalogStatus: page.catalogStatus,
+          catalogErrorReason: page.catalogErrorReason,
+          onRetryCatalog: typeof props.actions.retryCatalog === 'function' ? props.actions.retryCatalog : undefined,
+          t: t,
+          onSelectModel: props.actions.selectMainFallbackModel,
+          onSelectEffort: props.actions.selectMainFallbackEffort,
+          onAdd: props.actions.addMainFallback,
+          onRemove: props.actions.removeMainFallback,
+        }, 'main-chain'));
+
         // Ticket 12: generic "how to connect" guidance while nothing is
         // connected. Section-level (above the rows) because it explains the
         // shared 服务下拉 state, and never mentions a specific integrator.
@@ -3737,22 +3827,6 @@
             }, 'agent-' + agent.agent));
           })(page.agents[i]);
         }
-
-        // Ticket 03: the main-session fallback chain sits under the specialist
-        // cards, after them in reading order (the chain only fires when the
-        // session itself failed, so specialists keep their lead).
-        children.push(jsx.jsx(MainChainPanel, {
-          mainChain: page.mainChain,
-          masterEnabled: page.masterEnabled,
-          catalogStatus: page.catalogStatus,
-          catalogErrorReason: page.catalogErrorReason,
-          onRetryCatalog: typeof props.actions.retryCatalog === 'function' ? props.actions.retryCatalog : undefined,
-          t: t,
-          onSelectModel: props.actions.selectMainFallbackModel,
-          onSelectEffort: props.actions.selectMainFallbackEffort,
-          onAdd: props.actions.addMainFallback,
-          onRemove: props.actions.removeMainFallback,
-        }, 'main-chain'));
 
         // spec H 2026-12-12: the footnote is gone — 跟随主会话 is
         // self-explained by the locked state, the fallback by the red alert,

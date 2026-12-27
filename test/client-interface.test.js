@@ -510,8 +510,10 @@ test('zh page renders every row of ticket 02 in order with live switches', async
   assert.deepEqual(
     schemeButtons.map((el) => el.getAttribute('aria-label') ?? el.textContent).map((s) => s.slice(0, 4)),
     ['智能体团', '新建', '重命名', '删除', '智能体团', '子智能体', '运行自检', // the second 智能体团 is the ticket 22 help trigger; 子智能体 is the strategy dropdown; 运行自检 is the ticket 04 doctor row
+    '主智能体', '主智能体', '主智能体', // the read-only route triggers carry the card name so the specialist column triggers keep their exact-name queries; the third is the 2026-12-27 ? help trigger (mainChainHelpLabel)
+    '添加备选', // ticket 07: the chain card leads the card area; ticket 08 feedback: the add reuses the specialist wording 添加备选
     ...['侦察', '顾问', '设计', '修复', '观察'].flatMap(() => ['模型', '推理强度', '外部工具', '添加备选']),
-    '添加备用'], // ticket 03: the main-session chain's add sits after the specialist cards
+    ],
   );
 
   // Switches: master first, then 专家委派优先, then the five specialists in the
@@ -551,8 +553,9 @@ test('zh page renders every row of ticket 02 in order with live switches', async
   assert.ok(!text.includes('备选强度'), 'the old fallback effort column caption is gone');
   assert.ok(text.includes('外部工具'), 'tools column caption');
   // Ticket 05: 5 agent model cells + 5 chain-lock notes (one per chain panel)
-  // say 跟随主会话; the footnote is gone.
-  assert.ok((text.match(/跟随主会话/g) ?? []).length === 10, 'every agent shows the inherited model');
+  // say 跟随主会话; ticket 08 feedback adds the two read-only route cells and
+  // the conversation hint on the chain card (all pinned to 跟随主会话).
+  assert.ok((text.match(/跟随主会话/g) ?? []).length === 13, 'every agent shows the inherited model');
   // 5 agent cells + 1 master-description mention (关掉后全部停用…).
   assert.ok((text.match(/全部/g) ?? []).length === 6, 'every agent shows the all-tools default');
 
@@ -597,11 +600,13 @@ test('ticket 21: one page card carries the scheme/master/preference rows, then t
   assert.equal(doctorResult.children.length, 0, 'no verdict lines before the first run');
 
   // The specialist heading introduces the per-agent cards; the page card and
-  // the agent cards stay separate (-pagecard is not matched by -card).
+  // the agent cards stay separate (-pagecard is not matched by -card) and the
+  // chain card (-mainchain, ticket 07) is filtered out.
   const heads = [...root.querySelectorAll('[class*="-sechead"]')];
   assert.equal(heads.length, 1, 'exactly one section heading');
   assert.equal(heads[0].textContent, zhDict.agentsSectionHead);
-  const cards = [...root.querySelectorAll('[class*="-card"]')];
+  const cards = [...root.querySelectorAll('[class*="-card"]')]
+    .filter((el) => !el.className.includes('-mainchain'));
   assert.equal(cards.length, 5, 'five specialist cards');
   await view.unmount();
 });
@@ -609,7 +614,8 @@ test('ticket 21: one page card carries the scheme/master/preference rows, then t
 test('ticket 21: every specialist card is a name row over a 3-cell grid and a fallback-chain panel', async () => {
   const { view } = await mountSection(pageOf(T.defaultConfig(), zhDict, connectedServices()), zhDict);
   const root = view.container;
-  const cards = [...root.querySelectorAll('[class*="-card"]')];
+  const cards = [...root.querySelectorAll('[class*="-card"]')]
+    .filter((el) => !el.className.includes('-mainchain'));
   assert.equal(cards.length, 5);
   cards.forEach((card, i) => {
     const agent = T.AGENT_IDS[i];
@@ -649,7 +655,8 @@ test('ticket 21: every specialist card is a name row over a 3-cell grid and a fa
 
 test('ticket 29: the duty line carries the full duty text as its native tooltip title', async () => {
   const { view } = await mountSection(pageOf(T.defaultConfig(), zhDict, connectedServices()), zhDict);
-  const cards = [...view.container.querySelectorAll('[class*="-card"]')];
+  const cards = [...view.container.querySelectorAll('[class*="-card"]')]
+    .filter((el) => !el.className.includes('-mainchain'));
   assert.equal(cards.length, 5);
   cards.forEach((card, i) => {
     const agent = T.AGENT_IDS[i];
@@ -758,8 +765,9 @@ test('master off: every other control greys out but every setting stays visible'
   const text = view.container.textContent;
   // Ticket 05: 5 model triggers + 5 chain-lock notes under the chain panels
   // (the panels replace the old 备选模型/备选强度 sub row), plus the master
-  // description (关掉后全部停用); the footnote is gone.
-  assert.ok((text.match(/跟随主会话/g) ?? []).length === 10);
+  // description (关掉后全部停用); ticket 08 feedback adds the two read-only
+  // route cells and the conversation hint; the footnote is gone.
+  assert.ok((text.match(/跟随主会话/g) ?? []).length === 13);
   assert.ok((text.match(/全部/g) ?? []).length === 6);
   for (const el of switches.slice(1)) {
     assert.ok(el.closest('[class*="-muted"]') !== null, 'the row is visually muted');
@@ -1345,6 +1353,35 @@ test('apply derives the page from the form and fences writes with the revision',
   same(last.ops, [{ op: 'set', path: ['schemes'], value: last.ops[0].value }]);
   assert.equal(last.ops[0].value[0].specialists.fixer.enabled, false);
   assert.ok(store.getSnapshot().reloadNotice !== true, 'own writes never claim an external reload');
+
+  // Main-chain writes (ticket 03 regression, live-reported): the four main
+  // actions must carry mainFallbacks. Falling through to the schemes branch
+  // produced a no-op write whose authoritative fold-back wiped the optimistic
+  // row (添加备选 先出现后消失).
+  face().actions.addMainFallback();
+  await tick();
+  const addOps = form.calls.mutate.at(-1);
+  same(addOps.ops, [{ op: 'set', path: ['mainFallbacks'], value: addOps.ops[0].value }]);
+  assert.equal(addOps.ops[0].value.length, 1);
+  assert.equal(addOps.ops[0].value[0].provider, '');
+
+  face().actions.selectMainFallbackModel(0, { provider: 'p', model: 'm' });
+  await tick();
+  const routeOps = form.calls.mutate.at(-1);
+  same(routeOps.ops, [{ op: 'set', path: ['mainFallbacks'], value: routeOps.ops[0].value }]);
+  assert.equal(routeOps.ops[0].value[0].model, 'm');
+
+  face().actions.selectMainFallbackEffort(0, 'high');
+  await tick();
+  const effOps = form.calls.mutate.at(-1);
+  same(effOps.ops, [{ op: 'set', path: ['mainFallbacks'], value: effOps.ops[0].value }]);
+  assert.equal(effOps.ops[0].value[0].effort, 'high');
+
+  face().actions.removeMainFallback(0);
+  await tick();
+  const rmOps = form.calls.mutate.at(-1);
+  same(rmOps.ops, [{ op: 'set', path: ['mainFallbacks'], value: rmOps.ops[0].value }]);
+  assert.equal(rmOps.ops[0].value.length, 0);
 
   disposer();
 });

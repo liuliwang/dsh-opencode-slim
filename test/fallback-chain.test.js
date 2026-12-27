@@ -39,13 +39,17 @@ function fakeHost() {
   const reroutes = [];
   const warnings = [];
   const disposers = [];
+  const sink = (options) => {
+    reroutes.push(options);
+    return { __stream: options };
+  };
   const ctx = {
     logger: { warn: (message) => warnings.push(message) },
     llm: {
-      stream: (options) => {
-        reroutes.push(options);
-        return { __stream: options };
-      },
+      // The production llm.stream re-enters the llm/stream waterfall (the
+      // reroute clone re-dispatch passes the listeners again), so the fake
+      // mirrors that: dispatch, then the sink as next().
+      stream: (options) => dispatch('llm/stream', options, () => sink(options)),
     },
     on(event, handler, options) {
       if (!listeners.has(event)) listeners.set(event, []);

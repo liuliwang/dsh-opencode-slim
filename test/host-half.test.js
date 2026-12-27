@@ -192,7 +192,13 @@ test('apply mounts the fallback store on a storageDomain facility, fire-and-forg
     storageDomain: facility,
     logger: { warn() {} },
     inject(names, callback) { return callback({ settings: { configure() {} }, effect(fn) { /* face effect: never invoked by the fake */ } }); },
-    effect(fn) { disposers.push(fn); },
+    // Real cordis effect semantics (fiber.ts: the body executes now, the
+    // returned function is the disposer): run the body and collect only a
+    // function return — a body that closes in place registers nothing.
+    effect(fn) {
+      const dispose = fn();
+      if (typeof dispose === 'function') disposers.push(dispose);
+    },
     // wireFallbackChain capability probes read these; a fake-host null keeps
     // the chain itself unwired (its own tests cover the wired paths).
     llm: null,
@@ -250,4 +256,71 @@ test('a 0.2.2-shaped host loads apply with storageDomain declared (rule 3)', asy
     'the storageDomain declaration adds no inject call (service probes are plain ctx reads)',
   );
   assert.equal(calls.disposers.length, 0, 'no facility, no mount — memory-only and fully inert');
+});
+
+// ── issue: 主会话备用链设置卡死锁 — the async wire verdict must reach the face ─
+
+test('apply settles the chain verdict onto the face once the wire probe resolves', async () => {
+  // wireFallbackChain is async in production (the interception helpers are a
+  // lazy host import). Reading `supported` off the returned promise at
+  // declaration time is always undefined, which stamped a permanent false
+  // onto every face: the settings card froze at 「当前宿主版本不支持」 even
+  // on hosts that expose the interception contract. The settled verdict must
+  // land on the constructed face.
+  const provided = [];
+  const wired = [];
+  const child = {
+    effect(fn) { return fn(); },
+    settings: { configure() {} },
+    mcpManager: { status: () => ({ servers: [] }) },
+    tools: { definitions: () => [] },
+    reflect: { provide(name, instance) { provided.push({ name, instance }); } },
+  };
+  const ctx = {
+    logger: { warn() {} },
+    inject(names, callback) { return callback(child); },
+    // Real cordis effect semantics: the body runs now; the returned function
+    // is the disposer.
+    effect(fn) { const dispose = fn(); return typeof dispose === 'function' ? dispose : undefined; },
+    on(name) { wired.push(name); return () => {}; },
+    // No storageDomain: the verdict must not depend on the record store
+    // (records degrade to memory-only).
+  };
+  plugin.apply(ctx, plugin.Config(undefined));
+  const face = provided.map((entry) => entry.instance).find((instance) => instance && 'chainSupported' in instance);
+  assert.ok(face, 'the external-tools face is constructed and provided');
+  assert.equal(face.chainSupported, false, 'apply stays synchronous: the honest default until the probe settles');
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(face.chainSupported, true, 'the settled wire verdict reaches the face (the settings card unlocks)');
+  // apply also wires the delegation trunk's own listeners (agent/created,
+  // loader/volatile-update, subagent/provider-added) — assert containment of
+  // the chain's three, not the whole list.
+  for (const name of ['llm/stream', 'agent/request-finish', 'session/event']) {
+    assert.ok(wired.includes(name), `the chain listener "${name}" is wired on a capable host`);
+  }
+});
+
+test('apply settles a negative chain verdict honestly (host without the interception contract)', async () => {
+  // Without ctx.on the wire gives up before probing (fallback-chain.js
+  // returns {supported:false}); the face must stay false after the settle.
+  const provided = [];
+  const child = {
+    effect(fn) { return fn(); },
+    settings: { configure() {} },
+    mcpManager: { status: () => ({ servers: [] }) },
+    tools: { definitions: () => [] },
+    reflect: { provide(name, instance) { provided.push({ name, instance }); } },
+  };
+  const ctx = {
+    logger: { warn() {} },
+    inject(names, callback) { return callback(child); },
+    effect(fn) { const dispose = fn(); return typeof dispose === 'function' ? dispose : undefined; },
+  };
+  plugin.apply(ctx, plugin.Config(undefined));
+  const face = provided.map((entry) => entry.instance).find((instance) => instance && 'chainSupported' in instance);
+  assert.ok(face);
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(face.chainSupported, false, 'an incapable host stays honestly unsupported after the settle');
 });

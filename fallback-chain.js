@@ -194,7 +194,6 @@ export async function wireFallbackChain(ctx, config, capability = null, store = 
     // our own sentinel back into request-finish cannot start a new round in
     // the same step (ping-pong guard). Cleared on turn boundaries.
     const exhaustedAt = new Map();
-
     /** Live chain snapshot under the master switch, or null when off. */
     const chainOf = () => {
       try {
@@ -234,9 +233,9 @@ export async function wireFallbackChain(ctx, config, capability = null, store = 
         let state;
         try {
           if (typeof options?.sessionId !== 'string') return next();
+          if (!isLoop(options)) return next();
           state = rounds.get(options.sessionId);
           if (state === undefined) return next();
-          if (!isLoop(options)) return next();
         } catch (error) {
           warn('stream listener guard failed', error);
           return next();
