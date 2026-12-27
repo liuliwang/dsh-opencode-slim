@@ -510,8 +510,9 @@ test('zh page renders every row of ticket 02 in order with live switches', async
   assert.deepEqual(
     schemeButtons.map((el) => el.getAttribute('aria-label') ?? el.textContent).map((s) => s.slice(0, 4)),
     ['智能体团', '新建', '重命名', '删除', '智能体团', '子智能体', '运行自检', // the second 智能体团 is the ticket 22 help trigger; 子智能体 is the strategy dropdown; 运行自检 is the ticket 04 doctor row
+    '添加备用', // ticket 07: the chain card leads the card area, ahead of the specialists
     ...['侦察', '顾问', '设计', '修复', '观察'].flatMap(() => ['模型', '推理强度', '外部工具', '添加备选']),
-    '添加备用'], // ticket 03: the main-session chain's add sits after the specialist cards
+    ],
   );
 
   // Switches: master first, then 专家委派优先, then the five specialists in the
@@ -597,11 +598,13 @@ test('ticket 21: one page card carries the scheme/master/preference rows, then t
   assert.equal(doctorResult.children.length, 0, 'no verdict lines before the first run');
 
   // The specialist heading introduces the per-agent cards; the page card and
-  // the agent cards stay separate (-pagecard is not matched by -card).
+  // the agent cards stay separate (-pagecard is not matched by -card) and the
+  // chain card (-mainchain, ticket 07) is filtered out.
   const heads = [...root.querySelectorAll('[class*="-sechead"]')];
   assert.equal(heads.length, 1, 'exactly one section heading');
   assert.equal(heads[0].textContent, zhDict.agentsSectionHead);
-  const cards = [...root.querySelectorAll('[class*="-card"]')];
+  const cards = [...root.querySelectorAll('[class*="-card"]')]
+    .filter((el) => !el.className.includes('-mainchain'));
   assert.equal(cards.length, 5, 'five specialist cards');
   await view.unmount();
 });
@@ -609,7 +612,8 @@ test('ticket 21: one page card carries the scheme/master/preference rows, then t
 test('ticket 21: every specialist card is a name row over a 3-cell grid and a fallback-chain panel', async () => {
   const { view } = await mountSection(pageOf(T.defaultConfig(), zhDict, connectedServices()), zhDict);
   const root = view.container;
-  const cards = [...root.querySelectorAll('[class*="-card"]')];
+  const cards = [...root.querySelectorAll('[class*="-card"]')]
+    .filter((el) => !el.className.includes('-mainchain'));
   assert.equal(cards.length, 5);
   cards.forEach((card, i) => {
     const agent = T.AGENT_IDS[i];
@@ -649,7 +653,8 @@ test('ticket 21: every specialist card is a name row over a 3-cell grid and a fa
 
 test('ticket 29: the duty line carries the full duty text as its native tooltip title', async () => {
   const { view } = await mountSection(pageOf(T.defaultConfig(), zhDict, connectedServices()), zhDict);
-  const cards = [...view.container.querySelectorAll('[class*="-card"]')];
+  const cards = [...view.container.querySelectorAll('[class*="-card"]')]
+    .filter((el) => !el.className.includes('-mainchain'));
   assert.equal(cards.length, 5);
   cards.forEach((card, i) => {
     const agent = T.AGENT_IDS[i];

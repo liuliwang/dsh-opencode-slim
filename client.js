@@ -204,6 +204,9 @@
       // a dashed add bar; the remove control is a 22px × ghost icon.
       '.' + CSS_PREFIX + '-fbpanel{display:flex;flex-direction:column;gap:8px;background:var(--dsw-alias-bg-embed,rgba(127,127,127,.14));border:1px solid var(--dsw-alias-border-l3);border-radius:8px;padding:10px 12px}',
       '.' + CSS_PREFIX + '-fbpanel.is-locked{opacity:.4}',
+      // ticket 07 (2026-12-27): the top-level chain card roots on -mainchain,
+      // not -fbpanel, so it needs its own locked rule.
+      '.' + CSS_PREFIX + '-mainchain.is-locked{opacity:.4}',
       '.' + CSS_PREFIX + '-fbrows{display:flex;flex-direction:column;gap:8px}',
       '.' + CSS_PREFIX + '-fbentry{display:flex;align-items:center;gap:8px;min-width:0}',
       '.' + CSS_PREFIX + '-fbno{flex:none;width:16px;height:16px;border-radius:50%;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-size:10px;line-height:16px;font-weight:500;text-align:center}',
@@ -3190,10 +3193,21 @@
         if (mainChain.supported === false) notes.push(t('mainChainUnsupportedNote'));
         if (locked === true) notes.push(t('mainChainLockedNote'));
         // The guide sentence doubles as the empty state: an empty list IS the
-        // 今天's behavior, so the same line explains both.
-        return jsx.jsxs('div', { className: CSS_PREFIX + '-fbpanel' + (locked ? ' is-locked' : ''), children: [
-          jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('mainChainCaption') }, 'cap'),
-          jsx.jsx('p', { className: CSS_PREFIX + '-fbnote', children: t('mainChainGuide') }, 'guide'),
+        // plain current behavior, so the same line explains both. 2026-12-27
+        // (ticket 07): the panel renders as a full -card like the specialist
+        // rows — header row (name + guide-as-duty, native tooltip) over the
+        // route rows; the -mainchain class keeps test queries unambiguous.
+        return jsx.jsxs('div', {
+          className: CSS_PREFIX + '-card ' + CSS_PREFIX + '-mainchain' + (locked ? ' is-locked' : ''),
+          children: [
+          jsx.jsxs('div', { className: CSS_PREFIX + '-arow', children: [
+            jsx.jsx('span', { className: CSS_PREFIX + '-aname', children: t('mainChainCaption') }, 'name'),
+            jsx.jsx('span', {
+              className: CSS_PREFIX + '-aduty',
+              title: t('mainChainGuide'),
+              children: t('mainChainGuide'),
+            }, 'duty'),
+          ] }, 'arow'),
           rows.length > 0
             ? jsx.jsx('div', { className: CSS_PREFIX + '-fbrows', children: rows }, 'rows')
             : null,
@@ -3693,6 +3707,22 @@
           })(),
         ] }, 'pagecard'));
 
+        // 2026-12-27 (ticket 07): the main-session chain card leads the card
+        // area at the user's request — the main session's own control comes
+        // first, ahead of the specialist section (ticket 03 had it last).
+        children.push(jsx.jsx(MainChainPanel, {
+          mainChain: page.mainChain,
+          masterEnabled: page.masterEnabled,
+          catalogStatus: page.catalogStatus,
+          catalogErrorReason: page.catalogErrorReason,
+          onRetryCatalog: typeof props.actions.retryCatalog === 'function' ? props.actions.retryCatalog : undefined,
+          t: t,
+          onSelectModel: props.actions.selectMainFallbackModel,
+          onSelectEffort: props.actions.selectMainFallbackEffort,
+          onAdd: props.actions.addMainFallback,
+          onRemove: props.actions.removeMainFallback,
+        }, 'main-chain'));
+
         // Ticket 12: generic "how to connect" guidance while nothing is
         // connected. Section-level (above the rows) because it explains the
         // shared 服务下拉 state, and never mentions a specific integrator.
@@ -3737,22 +3767,6 @@
             }, 'agent-' + agent.agent));
           })(page.agents[i]);
         }
-
-        // Ticket 03: the main-session fallback chain sits under the specialist
-        // cards, after them in reading order (the chain only fires when the
-        // session itself failed, so specialists keep their lead).
-        children.push(jsx.jsx(MainChainPanel, {
-          mainChain: page.mainChain,
-          masterEnabled: page.masterEnabled,
-          catalogStatus: page.catalogStatus,
-          catalogErrorReason: page.catalogErrorReason,
-          onRetryCatalog: typeof props.actions.retryCatalog === 'function' ? props.actions.retryCatalog : undefined,
-          t: t,
-          onSelectModel: props.actions.selectMainFallbackModel,
-          onSelectEffort: props.actions.selectMainFallbackEffort,
-          onAdd: props.actions.addMainFallback,
-          onRemove: props.actions.removeMainFallback,
-        }, 'main-chain'));
 
         // spec H 2026-12-12: the footnote is gone — 跟随主会话 is
         // self-explained by the locked state, the fallback by the red alert,

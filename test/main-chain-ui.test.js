@@ -1,5 +1,6 @@
 // Main-session fallback chain UI (ticket 03, ADR 0013): the top-level ordered
-// route list under the specialist cards. A chain entry is always a concrete
+// route list, rendered as the leading card above the specialist cards since
+// ticket 07 (ticket 03 had it last). A chain entry is always a concrete
 // route — its dropdown list drops the 「跟随主会话」 option — the per-entry
 // two-stage effort lock matches the specialist chains, there is no group lock
 // (the master switch only greys the panel), and the list is scheme-independent
@@ -107,11 +108,10 @@ async function mountSection(page, dict) {
   return { view, calls };
 }
 
-// The main-chain panel is the last -fbpanel on the page (after the five
-// specialist cards).
+// The chain card carries its own -mainchain class (since ticket 07 it is a
+// -card, so the agent fallback panels' -fbpanel selector no longer reaches it).
 function mainPanel(view) {
-  const panels = view.container.querySelectorAll('[class*="-fbpanel"]');
-  return panels[panels.length - 1];
+  return view.container.querySelector('[class*="-mainchain"]');
 }
 
 function mainAdd(view) {
@@ -212,12 +212,21 @@ test('the master switch is reflected on the view, not stored per chain', () => {
 
 // ── rendering layer ──────────────────────────────────────────────────────────
 
-test('the panel renders caption, guide and add control under the specialist cards', async () => {
+test('the chain card leads the card area with caption, guide and add control (ticket 07)', async () => {
   const page = pageOf(T.defaultConfig(), zhDict, readyCatalog());
   const { view, calls } = await mountSection(page, zhDict);
   const panel = mainPanel(view);
+  assert.equal(panel.className.includes('-card'), true, 'the chain renders as a full card');
   assert.equal(panel.textContent.includes(zhDict.mainChainCaption), true);
   assert.equal(panel.textContent.includes(zhDict.mainChainGuide), true);
+  const agentCard = [...view.container.querySelectorAll('[class*="-card"]')]
+    .find((el) => !el.className.includes('-mainchain'));
+  assert.ok(agentCard, 'a specialist card exists');
+  assert.equal(
+    (panel.compareDocumentPosition(agentCard) & 4) !== 0, // 4 = Node.DOCUMENT_POSITION_FOLLOWING
+    true,
+    'the chain card comes before every specialist card',
+  );
   const add = mainAdd(view);
   assert.equal(add.textContent.trim(), zhDict.mainChainAdd);
   assert.equal(add.disabled, false, 'an empty chain is legal today, so the add stays open');
