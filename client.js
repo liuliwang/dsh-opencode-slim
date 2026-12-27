@@ -3215,7 +3215,13 @@
           className: CSS_PREFIX + '-card ' + CSS_PREFIX + '-mainchain' + (locked ? ' is-locked' : ''),
           children: [
           jsx.jsxs('div', { className: CSS_PREFIX + '-arow', children: [
-            jsx.jsx('span', { className: CSS_PREFIX + '-aname', children: t('mainChainCaption') }, 'name'),
+            // Live request 2026-12-27: the main agent carries its code like
+            // the specialist rows do (侦察 explorer → 主智能体设置 orchestrator).
+            jsx.jsxs('span', { className: CSS_PREFIX + '-aname', children: [
+              t('mainChainCaption'),
+              ' ',
+              jsx.jsx('span', { className: CSS_PREFIX + '-acode', children: 'orchestrator' }, 'code'),
+            ] }, 'name'),
             jsx.jsx('span', {
               className: CSS_PREFIX + '-aduty',
               title: t('mainChainGuide'),
@@ -3253,23 +3259,29 @@
           jsx.jsx('div', { className: CSS_PREFIX + '-fbnotes', children:
             jsx.jsx('p', { className: CSS_PREFIX + '-fbnote', children: t('mainChainConversationHint') }, 'conv-hint'),
           }, 'conv-notes'),
-          jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('fallbackChainColumn') }, 'chain-cap'),
-          rows.length > 0
-            ? jsx.jsx('div', { className: CSS_PREFIX + '-fbrows', children: rows }, 'rows')
-            : null,
-          notes.length > 0
-            ? jsx.jsx('div', { className: CSS_PREFIX + '-fbnotes', children: notes.map(function (note, ni) {
-                return jsx.jsx('p', { className: CSS_PREFIX + '-fbnote', children: note }, 'n' + ni);
-              }) }, 'notes')
-            : null,
-          jsx.jsx('button', {
-            type: 'button',
-            className: CSS_PREFIX + '-fbadd',
-            disabled: locked || mainChain.full === true,
-            'aria-label': t('fallbackAdd'),
-            onClick: typeof props.onAdd === 'function' ? props.onAdd : undefined,
-            children: t('fallbackAdd'),
-          }, 'add'),
+          // Live request 2026-12-27: the chain block sits in the same grey
+          // -fbpanel shell the specialist cards use — the conversation cells
+          // above it stay on the bare card, the grey frame starts at the
+          // 备选模型链 caption.
+          jsx.jsxs('div', { className: CSS_PREFIX + '-fbpanel' + (locked ? ' is-locked' : ''), children: [
+            jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('fallbackChainColumn') }, 'chain-cap'),
+            rows.length > 0
+              ? jsx.jsx('div', { className: CSS_PREFIX + '-fbrows', children: rows }, 'rows')
+              : null,
+            notes.length > 0
+              ? jsx.jsx('div', { className: CSS_PREFIX + '-fbnotes', children: notes.map(function (note, ni) {
+                  return jsx.jsx('p', { className: CSS_PREFIX + '-fbnote', children: note }, 'n' + ni);
+                }) }, 'notes')
+              : null,
+            jsx.jsx('button', {
+              type: 'button',
+              className: CSS_PREFIX + '-fbadd',
+              disabled: locked || mainChain.full === true,
+              'aria-label': t('fallbackAdd'),
+              onClick: typeof props.onAdd === 'function' ? props.onAdd : undefined,
+              children: t('fallbackAdd'),
+            }, 'add'),
+          ] }, 'fbpanel'),
         ] }, 'mainfb');
       }
 

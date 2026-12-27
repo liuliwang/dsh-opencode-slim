@@ -130,7 +130,11 @@ function effortTrigger(view, agent, dict = zhDict) {
 
 // The chain panel of one agent card, in row order.
 function fallbackPanel(view, agent) {
-  return view.container.querySelectorAll('[class*="-fbpanel"]')[agentIndex(agent)];
+  // Excludes the main-chain card's own -fbpanel (2026-12-27) so a global
+  // order keeps meaning; stays dictionary-free for en-face mounts.
+  const panels = [...view.container.querySelectorAll('[class*="-fbpanel"]')]
+    .filter((el) => el.closest('[class*="-mainchain"]') === null);
+  return panels[agentIndex(agent)];
 }
 
 // One entry's dropdown trigger inside the panel (entryNo is 1-based).
@@ -200,9 +204,9 @@ test('the chain panel sits after tools; a fresh row shows an empty locked panel'
 
 test('every agent row has a chain panel; a disabled agent greys the whole panel out', async () => {
   const { view } = await mountSection(pageOf(T.defaultConfig(), zhDict, readyCatalog()), zhDict);
-  // Ticket 07: the main-session chain is a -card now — -fbpanel counts the
-  // five agent panels only.
-  assert.equal(view.container.querySelectorAll('[class*="-fbpanel"]').length, 5);
+  // Ticket 07: the main-session chain is a -card now; 2026-12-27 it also
+  // carries the grey -fbpanel shell, so the page counts six panels.
+  assert.equal(view.container.querySelectorAll('[class*="-fbpanel"]').length, 6);
   assert.equal(getAllByRole(view.container, 'button', { name: zhDict.fallbackModelColumn }).length, 0);
   await view.unmount();
 
@@ -364,8 +368,9 @@ test('bilingual: English labels, notes, and hint follow the en dictionary', asyn
   const row = page.agents.find((entry) => entry.agent === 'explorer');
   assert.equal(row.fallbackChain[0].modelLabel, 'Claude');
   const { view } = await mountSection(page, enDict);
-  // One panel per agent; the main-session chain is a -card (ticket 07).
-  assert.equal(view.container.querySelectorAll('[class*="-fbpanel"]').length, 5);
+  // One panel per agent; the main-session chain carries its own shell too
+  // (ticket 07 card + 2026-12-27 grey panel) — six on the page.
+  assert.equal(view.container.querySelectorAll('[class*="-fbpanel"]').length, 6);
   assert.equal(getAllByRole(view.container, 'button', { name: enDict.fallbackModelColumn }).length, 1);
   assert.equal(labelOf(fallbackAdd(view, 'explorer')), enDict.fallbackAdd);
   const panel = fallbackPanel(view, 'explorer');

@@ -219,6 +219,12 @@ test('the chain card leads the card area with caption, guide and add control (ti
   assert.equal(panel.className.includes('-card'), true, 'the chain renders as a full card');
   assert.equal(panel.textContent.includes(zhDict.mainChainCaption), true);
   assert.equal(panel.textContent.includes(zhDict.mainChainGuide), true);
+  // 2026-12-27: the main agent shows its code like the specialist rows do,
+  // and the chain block sits in the same grey -fbpanel shell.
+  assert.equal(panel.querySelector('[class*="-acode"]').textContent, 'orchestrator');
+  const shell = panel.querySelector('[class*="-fbpanel"]');
+  assert.ok(shell, 'the chain block lives in the grey fbpanel shell');
+  assert.equal(shell.textContent.includes(zhDict.fallbackChainColumn), true, 'the caption is inside the shell');
   const agentCard = [...view.container.querySelectorAll('[class*="-card"]')]
     .find((el) => !el.className.includes('-mainchain'));
   assert.ok(agentCard, 'a specialist card exists');
