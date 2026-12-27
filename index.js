@@ -594,13 +594,16 @@ export function apply(ctx, config) {
       // it returns nothing), the chain and the doctor read the memory mirror
       // meanwhile, and the durable layer lands whenever the dynamic import
       // resolves. Unload closes the handle; an already-closed medium must
-      // never reject teardown.
+      // never reject teardown. Cordis effect semantics: the body runs now and
+      // its returned function becomes the disposer — the body must return the
+      // close disposer; closing in the body would run at apply time and
+      // register no teardown, leaking the handle at unload.
       fallbackStore.attach(facility).then((attached) => {
         if (!attached) ctx.logger?.warn('fallback chain: storage domain unavailable, records stay in-memory only');
       }, (error) => {
         ctx.logger?.warn('fallback chain: storage domain mount failed', error);
       });
-      ctx.effect(() => { fallbackStore.close(); });
+      ctx.effect(() => () => { fallbackStore.close(); });
     }
   } catch (error) {
     // degrade: the memory mirror keeps serving the doctor view
@@ -610,7 +613,22 @@ export function apply(ctx, config) {
   // Ticket 05: the probe verdict rides the snapshot view so the settings
   // page can lock the chain panel with an honest 「当前宿主版本不支持」
   // instead of leaving the rows editable against a chain that never fires.
-  const chainSupported = chainWire?.supported === true;
+  //
+  // The wire is async — production resolves the interception helpers with a
+  // lazy host import — so the verdict only exists once that promise settles:
+  // reading `supported` off the promise object itself is always undefined,
+  // which stamped a permanent false onto every face and froze the settings
+  // card on every capable host. apply() must stay synchronous (shipped
+  // convention), so the verdict lives in a settled-later holder: the face
+  // adopts whatever verdict is current at construction, and the continuation
+  // re-stamps the live service once the probe lands — both construction
+  // orders end on the same flag.
+  let chainSupported = false;
+  let chainService = null;
+  chainWire.then((wire) => {
+    chainSupported = wire?.supported === true;
+    if (chainService !== null) chainService.chainSupported = chainSupported;
+  }, () => {});
 
   // External-tools face (ticket 05): soft dependency on the MCP manager and
   // the tool registry — without either the face stays absent and the client
@@ -626,12 +644,17 @@ export function apply(ctx, config) {
       // service name throws ("cannot get property without inject") instead of
       // returning undefined, which would kill this whole effect.
       const service = new OpencodeSlimToolsService(child, 'opencodeSlim', child.mcpManager, child.tools, ctx.llm ?? null, config, ctx.subagents ?? null, delegation, fallbackStore);
-      // The verdict is computed once at apply time by the wire probe above;
-      // the constructor defaults to false (an unknown host must not
-      // advertise a working chain), so stamp the computed value onto the
-      // instance before the face ever serves a snapshot.
+      // The constructor defaults to false (an unknown host must not
+      // advertise a working chain). The wire probe settles asynchronously
+      // (lazy host import), so hand the instance to the settle holder above
+      // and adopt the current verdict — a host whose services resolve after
+      // the probe still lands on the right flag.
+      chainService = service;
       service.chainSupported = chainSupported;
-      return () => service.stop();
+      return () => {
+        chainService = null;
+        service.stop();
+      };
     }, 'opencode-slim external-tools face');
   });
 }
