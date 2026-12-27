@@ -217,8 +217,15 @@ test('the chain card leads the card area with caption, guide and add control (ti
   const { view, calls } = await mountSection(page, zhDict);
   const panel = mainPanel(view);
   assert.equal(panel.className.includes('-card'), true, 'the chain renders as a full card');
-  assert.equal(panel.textContent.includes(zhDict.mainChainCaption), true);
-  assert.equal(panel.textContent.includes(zhDict.mainChainGuide), true);
+  // 2026-12-27: the title is 主智能体 + code; the long guide rides a ? popover.
+  assert.equal(panel.querySelector('[class*="-aname"]').textContent.includes(zhDict.mainAgentName), true);
+  const helpBtn = getByRole(panel, 'button', { name: zhDict.mainChainHelpLabel });
+  assert.equal(getAllByRole(panel, 'dialog').length, 0, 'the guide stays hidden until the ? is clicked');
+  await click(helpBtn);
+  const dialog = getByRole(panel, 'dialog');
+  assert.equal(dialog.textContent, zhDict.mainChainGuide);
+  await click(helpBtn);
+  assert.equal(getAllByRole(panel, 'dialog').length, 0, 'the trigger toggles the popover closed');
   // 2026-12-27: the main agent shows its code like the specialist rows do,
   // and the chain block sits in the same grey -fbpanel shell.
   assert.equal(panel.querySelector('[class*="-acode"]').textContent, 'orchestrator');
@@ -302,8 +309,9 @@ test('the en face localizes the panel', async () => {
   assert.equal(page.mainChain.entries[0].modelLabel, enDict.mainChainEmptyEntry);
   const { view } = await mountSection(page, enDict);
   const panel = mainPanel(view);
-  assert.equal(panel.textContent.includes(enDict.mainChainCaption), true);
-  assert.equal(panel.textContent.includes(enDict.mainChainGuide), true);
+  assert.equal(panel.querySelector('[class*="-aname"]').textContent.includes(enDict.mainAgentName), true);
+  await click(getByRole(panel, 'button', { name: enDict.mainChainHelpLabel }));
+  assert.equal(getByRole(panel, 'dialog').textContent, enDict.mainChainGuide);
   assert.equal(mainAdd(view).textContent.trim(), enDict.fallbackAdd);
   await view.unmount();
 });

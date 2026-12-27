@@ -1467,6 +1467,8 @@
     fallbackModelColumn: '备选模型',
     fallbackEffortColumn: '备选强度',
     mainChainCaption: '主智能体设置',
+    mainAgentName: '主智能体',
+    mainChainHelpLabel: '主智能体设置说明',
     mainChainGuide: '主会话对话回合的模型调用失败时按顺序改用；列表为空即保持现状。',
     mainChainEmptyEntry: '未选择',
     mainChainLockedNote: '总开关关闭，链不生效',
@@ -1609,6 +1611,8 @@
     fallbackModelColumn: 'Fallback model',
     fallbackEffortColumn: 'Fallback effort',
     mainChainCaption: 'Main agent settings',
+    mainAgentName: 'Main agent',
+    mainChainHelpLabel: 'Main agent settings help',
     mainChainGuide: 'Used in order when a main-session turn fails; an empty list keeps today\'s behavior.',
     mainChainEmptyEntry: 'Not set',
     mainChainLockedNote: 'Off with the master switch',
@@ -3216,17 +3220,15 @@
           children: [
           jsx.jsxs('div', { className: CSS_PREFIX + '-arow', children: [
             // Live request 2026-12-27: the main agent carries its code like
-            // the specialist rows do (侦察 explorer → 主智能体设置 orchestrator).
+            // the specialist rows do (侦察 explorer → 主智能体 orchestrator).
             jsx.jsxs('span', { className: CSS_PREFIX + '-aname', children: [
-              t('mainChainCaption'),
+              t('mainAgentName'),
               ' ',
               jsx.jsx('span', { className: CSS_PREFIX + '-acode', children: 'orchestrator' }, 'code'),
             ] }, 'name'),
-            jsx.jsx('span', {
-              className: CSS_PREFIX + '-aduty',
-              title: t('mainChainGuide'),
-              children: t('mainChainGuide'),
-            }, 'duty'),
+            // Live request 2026-12-27: the long guide rides a ? popover like
+            // the specialists-first row instead of crowding the title.
+            jsx.jsx(HelpPopover, { label: t('mainChainHelpLabel'), text: t('mainChainGuide') }, 'duty'),
           ] }, 'arow'),
           jsx.jsxs('div', { className: CSS_PREFIX + '-agrid is-two', children: [
             jsx.jsxs('div', { className: CSS_PREFIX + '-cell', children: [
