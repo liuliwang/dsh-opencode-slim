@@ -1354,6 +1354,35 @@ test('apply derives the page from the form and fences writes with the revision',
   assert.equal(last.ops[0].value[0].specialists.fixer.enabled, false);
   assert.ok(store.getSnapshot().reloadNotice !== true, 'own writes never claim an external reload');
 
+  // Main-chain writes (ticket 03 regression, live-reported): the four main
+  // actions must carry mainFallbacks. Falling through to the schemes branch
+  // produced a no-op write whose authoritative fold-back wiped the optimistic
+  // row (添加备选 先出现后消失).
+  face().actions.addMainFallback();
+  await tick();
+  const addOps = form.calls.mutate.at(-1);
+  same(addOps.ops, [{ op: 'set', path: ['mainFallbacks'], value: addOps.ops[0].value }]);
+  assert.equal(addOps.ops[0].value.length, 1);
+  assert.equal(addOps.ops[0].value[0].provider, '');
+
+  face().actions.selectMainFallbackModel(0, { provider: 'p', model: 'm' });
+  await tick();
+  const routeOps = form.calls.mutate.at(-1);
+  same(routeOps.ops, [{ op: 'set', path: ['mainFallbacks'], value: routeOps.ops[0].value }]);
+  assert.equal(routeOps.ops[0].value[0].model, 'm');
+
+  face().actions.selectMainFallbackEffort(0, 'high');
+  await tick();
+  const effOps = form.calls.mutate.at(-1);
+  same(effOps.ops, [{ op: 'set', path: ['mainFallbacks'], value: effOps.ops[0].value }]);
+  assert.equal(effOps.ops[0].value[0].effort, 'high');
+
+  face().actions.removeMainFallback(0);
+  await tick();
+  const rmOps = form.calls.mutate.at(-1);
+  same(rmOps.ops, [{ op: 'set', path: ['mainFallbacks'], value: rmOps.ops[0].value }]);
+  assert.equal(rmOps.ops[0].value.length, 0);
+
   disposer();
 });
 

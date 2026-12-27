@@ -865,6 +865,15 @@
     if (action.type === 'setExternalPolicy') {
       return [{ op: 'set', path: ['externalToolPolicies'], value: next.externalToolPolicies }];
     }
+    // Main-chain actions (ticket 03) touch the top-level mainFallbacks list;
+    // they must NOT fall through to the schemes branch below — an op that
+    // only re-sets the unchanged schemes list lets the optimistic render live
+    // until the authoritative fold-back wipes the row (observed live:
+    // 添加备选 appears then vanishes).
+    if (action.type === 'addMainFallback' || action.type === 'removeMainFallback'
+      || action.type === 'selectMainFallbackModel' || action.type === 'selectMainFallbackEffort') {
+      return [{ op: 'set', path: ['mainFallbacks'], value: next.mainFallbacks }];
+    }
     // toggleSpecialist, renameScheme, selectModel, selectEffort,
     // selectFallbackModel, selectFallbackEffort, addFallback, removeFallback
     // and selectExternalTools only touch the schemes subtree.
