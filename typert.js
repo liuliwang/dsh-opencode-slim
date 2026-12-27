@@ -32,6 +32,10 @@ const _snapshotResult$schema = () =>
     chainSupported: z
       .boolean()
       .describe('Ticket 05: whether the host exposed the interception contract; false locks the settings chain panel with an honest unsupported note.'),
+    conversation: z
+      .object({ provider: z.string(), model: z.string(), effort: z.string(), at: z.string() })
+      .nullable()
+      .describe('Ticket 08: the main session\'s last observed conversation route — the model and effort a completed main-session turn actually used; null until the first completed turn and after every restart.'),
   }));
 
 let _visionProviders$schema$value;
@@ -274,7 +278,7 @@ const $remote = createTypertRemoteInfo(
             additionalProperties: true,
           },
         },
-        sourceLocation: { file: 'index.js', line: 306, column: 3 },
+        sourceLocation: { file: 'index.js', line: 334, column: 3 },
       },
       'opencodeSlim/snapshot': {
         service: 'opencodeSlim',
@@ -309,12 +313,23 @@ const $remote = createTypertRemoteInfo(
                 },
               },
               chainSupported: { type: 'boolean' },
+              conversation: {
+                type: ['object', 'null'],
+                properties: {
+                  provider: { type: 'string' },
+                  model: { type: 'string' },
+                  effort: { type: 'string' },
+                  at: { type: 'string' },
+                },
+                required: ['provider', 'model', 'effort', 'at'],
+                additionalProperties: false,
+              },
             },
-            required: ['connected', 'failures', 'chainSupported'],
+            required: ['connected', 'failures', 'chainSupported', 'conversation'],
             additionalProperties: true,
           },
         },
-        sourceLocation: { file: 'index.js', line: 281, column: 3 },
+        sourceLocation: { file: 'index.js', line: 302, column: 3 },
       },
       'opencodeSlim/vision': {
         service: 'opencodeSlim',
@@ -376,7 +391,7 @@ const $remote = createTypertRemoteInfo(
             additionalProperties: true,
           },
         },
-        sourceLocation: { file: 'index.js', line: 510, column: 3 },
+        sourceLocation: { file: 'index.js', line: 524, column: 3 },
       },
       'opencodeSlim/watch': {
         service: 'opencodeSlim',
@@ -415,13 +430,24 @@ const $remote = createTypertRemoteInfo(
                   },
                 },
                 chainSupported: { type: 'boolean' },
+                conversation: {
+                  type: ['object', 'null'],
+                  properties: {
+                    provider: { type: 'string' },
+                    model: { type: 'string' },
+                    effort: { type: 'string' },
+                    at: { type: 'string' },
+                  },
+                  required: ['provider', 'model', 'effort', 'at'],
+                  additionalProperties: false,
+                },
               },
-              required: ['connected', 'failures', 'chainSupported'],
+              required: ['connected', 'failures', 'chainSupported', 'conversation'],
               additionalProperties: true,
             },
           },
         },
-        sourceLocation: { file: 'index.js', line: 543, column: 3 },
+        sourceLocation: { file: 'index.js', line: 557, column: 3 },
       },
     },
   },

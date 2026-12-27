@@ -260,6 +260,13 @@ export class OpencodeSlimToolsService extends TypertRemoteService {
      */
     this.chainSupported = false;
     /**
+     * Ticket 08: the watch loop's local notify, registered while a watch
+     * stream is open; conversation captures call it to push a fresh
+     * snapshot. Null between watches — a capture then only updates the
+     * store, and the next snapshot yield picks it up.
+     */
+    this._captureNotify = null;
+    /**
      * Capture probe (issue 25 diagnosis): exactly what this face saw at
      * construction, so the doctor can tell "captured null" apart from
      * "captured live but the provider is gone now".
@@ -278,6 +285,20 @@ export class OpencodeSlimToolsService extends TypertRemoteService {
     this.lifetime.abort();
   }
 
+  /**
+   * Ticket 08: wake every open watch stream after a conversation-route
+   * capture, so the settings card reflects the observation without waiting
+   * for an unrelated mcp/tool event. No open watch — nothing happens; the
+   * capture must never break the finish waterfall either way.
+   */
+  notifyCapture() {
+    try {
+      this._captureNotify?.();
+    } catch {
+      /* degrade: waking the watch is best-effort */
+    }
+  }
+
   snapshot() {
     return this.snapshotOf();
   }
@@ -286,7 +307,14 @@ export class OpencodeSlimToolsService extends TypertRemoteService {
     // Ticket 05: the chain-support probe rides every snapshot/watch payload
     // so the settings page can lock the panel with an honest explanation.
     const view = buildServiceSnapshot(this.mcpManager, this.tools);
-    return { ...view, chainSupported: this.chainSupported === true };
+    // Ticket 08: the main session's last observed conversation route rides
+    // the same payload, read live from the store so every yield carries the
+    // current observation (null before the first completed turn).
+    return {
+      ...view,
+      chainSupported: this.chainSupported === true,
+      conversation: this.fallbackStore?.readConversationRoute?.() ?? null,
+    };
   }
 
   /**
@@ -534,6 +562,10 @@ export class OpencodeSlimToolsService extends TypertRemoteService {
       dirty = true;
       wake.resolve();
     };
+    // Ticket 08: conversation captures wake this stream through the instance
+    // hook (notifyCapture); cleared in finally so a stale capture after
+    // teardown wakes nothing.
+    this._captureNotify = notify;
     // Status changes surface on the manager's own context events, tool
     // registrations on the registry's — both bubble to the root, where
     // listeners survive regardless of which fiber did the emitting.
@@ -555,6 +587,7 @@ export class OpencodeSlimToolsService extends TypertRemoteService {
       }
     } finally {
       ended.removeEventListener('abort', notify);
+      this._captureNotify = null;
       for (const dispose of disposers) dispose();
     }
   }
@@ -609,7 +642,14 @@ export function apply(ctx, config) {
     // degrade: the memory mirror keeps serving the doctor view
     ctx.logger?.warn('fallback chain: storage domain facility probe failed', error);
   }
-  const chainWire = wireFallbackChain(ctx, config, null, fallbackStore);
+  // Ticket 08: the conversation-route capture wake. The hook object is
+  // created before the service exists; the arrow reads the holder at call
+  // time, so the capture path works in both construction orders (same
+  // pattern as the chainSupported holder below).
+  let chainCaptureNotify = null;
+  const chainWire = wireFallbackChain(ctx, config, null, fallbackStore, {
+    onConversationCapture: () => chainCaptureNotify?.(),
+  });
   // Ticket 05: the probe verdict rides the snapshot view so the settings
   // page can lock the chain panel with an honest 「当前宿主版本不支持」
   // instead of leaving the rows editable against a chain that never fires.
@@ -650,9 +690,13 @@ export function apply(ctx, config) {
       // and adopt the current verdict — a host whose services resolve after
       // the probe still lands on the right flag.
       chainService = service;
+      // Ticket 08: register the capture wake so a conversation-route note
+      // pushes a fresh snapshot to every open watch stream.
+      chainCaptureNotify = () => service.notifyCapture();
       service.chainSupported = chainSupported;
       return () => {
         chainService = null;
+        chainCaptureNotify = null;
         service.stop();
       };
     }, 'opencode-slim external-tools face');

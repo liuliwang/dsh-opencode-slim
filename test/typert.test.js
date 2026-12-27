@@ -99,13 +99,14 @@ test('result codec round-trips a real snapshot and rejects malformed payloads', 
     connected: [{ id: 'sequential-thinking', tools: [{ name: 'mcp__sequential-thinking__sequentialthinking', readOnly: null }] }],
     failures: [{ id: 'github', message: 'connect failed' }],
     chainSupported: true,
+    conversation: null,
   });
   assert.equal(value.connected[0].id, 'sequential-thinking');
   assert.equal(value.failures[0].message, 'connect failed');
 
   // Ticket 13-A: an empty tool list is a legal no-detail entry
   // (manager-connected, registry detail unreadable), not a malformed payload.
-  const noDetail = create().parse({ connected: [{ id: 'ghost', tools: [] }], failures: [], chainSupported: false });
+  const noDetail = create().parse({ connected: [{ id: 'ghost', tools: [] }], failures: [], chainSupported: false, conversation: null });
   assert.deepEqual(noDetail.connected, [{ id: 'ghost', tools: [] }]);
 
   assert.throws(() => create().parse({ connected: [{ id: 'x' }] }));
@@ -147,6 +148,7 @@ test('direct invocation adapters dispatch onto the service implementation', asyn
     ],
     failures: [{ id: 'broken-server', message: 'boom' }],
     chainSupported: false,
+    conversation: null,
   });
 });
 
@@ -172,6 +174,7 @@ test('ticket 13-A: a manager-connected server with no registry detail arrives as
     connected: [{ id: 'ghost-registry', tools: [] }],
     failures: [{ id: 'broken-server', message: 'auth' }],
     chainSupported: false,
+    conversation: null,
   }, 'connected-without-detail counts as connected; non-terminal states stay absent');
 });
 
@@ -202,6 +205,7 @@ test('dual-host enumeration: tools.getAll (0.3.x) drives the snapshot; a throwin
     ],
     failures: [],
     chainSupported: false,
+    conversation: null,
   }, 'the 0.3.x getAll enumeration feeds the snapshot like definitions() did');
 
   // 0.3.x `getAll()` THROWS while the scope has no selected root
@@ -221,6 +225,7 @@ test('dual-host enumeration: tools.getAll (0.3.x) drives the snapshot; a throwin
     connected: [{ id: 'sequential-thinking', tools: [] }],
     failures: [],
     chainSupported: false,
+    conversation: null,
   }, 'a throwing getAll degrades to the 13-A fallback');
 });
 

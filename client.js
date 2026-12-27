@@ -179,6 +179,8 @@
       '.' + CSS_PREFIX + '-aduty{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}',
       '.' + CSS_PREFIX + '-chip{flex:none;border:1px solid var(--dsw-alias-border-l3);border-radius:4px;padding:2px 6px;color:var(--dsw-alias-label-caption);font-size:12px;line-height:1;white-space:nowrap}',
       '.' + CSS_PREFIX + '-agrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 12px}',
+      // Ticket 08: the conversation-route row is a two-column read-only grid.
+      '.' + CSS_PREFIX + '-agrid.is-two{grid-template-columns:repeat(2,minmax(0,1fr))}',
       '.' + CSS_PREFIX + '-asub{display:block;margin-top:10px}',
       '.' + CSS_PREFIX + '-agrid .' + CSS_PREFIX + '-cell{min-width:0;max-width:none}',
       '.' + CSS_PREFIX + '-muted .' + CSS_PREFIX + '-agrid,.' + CSS_PREFIX + '-muted .' + CSS_PREFIX + '-asub{opacity:.4}',
@@ -1166,17 +1168,37 @@
   }
 
   /**
+   * Ticket 08: shape-clamp the conversation-route observation into
+   * { provider, model, effort, at } strings or null. Accepts anything;
+   * never throws. A concrete-but-empty route stays null: the capture guard
+   * never stores one, so null is the honest "not observed" state.
+   */
+  function normalizeConversationRoute(raw) {
+    if (!isPlainObject(raw)) return null;
+    var provider = typeof raw.provider === 'string' ? raw.provider : '';
+    var model = typeof raw.model === 'string' ? raw.model : '';
+    var effort = typeof raw.effort === 'string' && raw.effort !== '' ? raw.effort : 'default';
+    var at = typeof raw.at === 'string' ? raw.at : '';
+    if (provider === '' || model === '') return null;
+    return { provider: provider, model: model, effort: effort, at: at };
+  }
+
+  /**
    * Harden the raw host snapshot into the canonical view. Drops malformed
    * entries, keeps snapshot order, keeps only non-empty string tool names.
    * Accepts anything; never throws.
    */
   function normalizeServiceSnapshot(raw) {
-    var out = { connected: [], failures: [], chainSupported: true };
+    var out = { connected: [], failures: [], chainSupported: true, conversation: null };
     if (!isPlainObject(raw)) return out;
     // Ticket 05: the host's chain-support probe rides along (undefined keeps
     // the value true so an older payload degrades to "supported" instead of
     // locking the panel on absent data).
     out.chainSupported = raw.chainSupported === false ? false : true;
+    // Ticket 08: the main session's last observed conversation route. null
+    // keeps null so an older payload (or a fresh start) renders the honest
+    // unknown state; a present entry is shape-clamped, never trusted.
+    out.conversation = normalizeConversationRoute(raw.conversation);
     if (Array.isArray(raw.connected)) {
       for (var c = 0; c < raw.connected.length; c++) {
         var entry = raw.connected[c];
@@ -1455,12 +1477,14 @@
     fallbackEmptyGuide: '主模型不可用时按顺序改用备选。',
     fallbackModelColumn: '备选模型',
     fallbackEffortColumn: '备选强度',
-    mainChainCaption: '主会话备选链',
+    mainChainCaption: '主智能体设置',
     mainChainGuide: '主会话对话回合的模型调用失败时按顺序改用；列表为空即保持现状。',
     mainChainAdd: '添加备用路由',
     mainChainEmptyEntry: '未选择',
     mainChainLockedNote: '总开关关闭，链不生效',
     mainChainUnsupportedNote: '当前宿主版本不支持，链保持关闭',
+    mainChainConversationUnknown: '暂未观察到，发起一轮对话后显示',
+    mainChainConversationHint: '主模型与推理强度跟随对话中实际使用的设置，此处只读。',
     toolsColumn: '外部工具',
     followMain: '跟随主会话',
     follow: '跟随',
@@ -1597,12 +1621,14 @@
     fallbackEmptyGuide: 'Used in order when the primary model is unavailable.',
     fallbackModelColumn: 'Fallback model',
     fallbackEffortColumn: 'Fallback effort',
-    mainChainCaption: 'Main-session fallback chain',
+    mainChainCaption: 'Main agent settings',
     mainChainGuide: 'Used in order when a main-session turn fails; an empty list keeps today\'s behavior.',
     mainChainAdd: 'Add fallback route',
     mainChainEmptyEntry: 'Not set',
     mainChainLockedNote: 'Off with the master switch',
     mainChainUnsupportedNote: 'This host version does not support the chain',
+    mainChainConversationUnknown: 'Not observed yet — shows after one completed turn',
+    mainChainConversationHint: 'The main model and effort follow what the conversation uses; read-only here.',
     toolsColumn: 'External tools',
     followMain: 'Follow main session',
     follow: 'Follow',
@@ -2056,11 +2082,35 @@
     // Ticket 05: the host's chain-support probe decides whether the panel is
     // usable at all; a not-ready services store keeps true (unknown ≠ broken).
     var chainSupported = servicesReady ? services.value.chainSupported !== false : true;
+    // Ticket 08: the main session's last observed conversation route — the
+    // model and effort the conversation actually used, rendered read-only.
+    // Labels go through the catalog like every other model name; an unknown
+    // model degrades to `provider · model`, an unobserved route to null.
+    var conversationRoute = null;
+    if (servicesReady && isPlainObject(services.value.conversation)) {
+      var cEntry = services.value.conversation;
+      if (typeof cEntry.provider === 'string' && cEntry.provider !== ''
+        && typeof cEntry.model === 'string' && cEntry.model !== '') {
+        var cKnown = view !== null ? findCatalogModel(view, cEntry.provider, cEntry.model) : null;
+        var cEffortTiers = view !== null
+          ? effortTiers(view, { provider: cEntry.provider, model: cEntry.model }).tiers
+          : [];
+        var cEffortLabel = cEntry.effort === 'default' ? copy.defaultEffort : String(cEntry.effort);
+        for (var cfk = 0; cfk < cEffortTiers.length; cfk++) {
+          if (cEffortTiers[cfk].id === cEntry.effort) cEffortLabel = cEffortTiers[cfk].name;
+        }
+        conversationRoute = {
+          modelLabel: cKnown !== null ? cKnown.name : cEntry.provider + ' · ' + cEntry.model,
+          effortLabel: cEffortLabel,
+        };
+      }
+    }
     var mainChain = {
       enabled: normalized.enabled === true,
       supported: chainSupported,
       full: normalized.mainFallbacks.length >= MAX_FALLBACKS,
       entries: mainChainEntries,
+      conversation: conversationRoute,
     };
     // Scheme list for the dropdown: factory scheme first (even if the stored
     // order was scrambled), then user schemes in creation order. `name` keeps
@@ -3123,6 +3173,12 @@
         // too — the chain would silently never fire, so the honest state is
         // unusable-plus-explained, not editable-plus-dead.
         var locked = props.masterEnabled === false || mainChain.supported === false;
+        // Ticket 08: the observed conversation route rides the same layout as
+        // the specialist grid — read-only dropdown triggers (a disabled
+        // trigger opens no menu), labels resolved from the catalog. An
+        // unobserved route (fresh start, no completed turn yet) renders the
+        // honest unknown label instead of an empty trigger.
+        var conversation = mainChain.conversation;
         var emptyText = props.catalogStatus === 'error'
           ? (props.catalogErrorReason === 'timeout'
             ? t('catalogErrorTimeout')
@@ -3208,6 +3264,37 @@
               children: t('mainChainGuide'),
             }, 'duty'),
           ] }, 'arow'),
+          jsx.jsxs('div', { className: CSS_PREFIX + '-agrid is-two', children: [
+            jsx.jsxs('div', { className: CSS_PREFIX + '-cell', children: [
+              jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('modelColumn') }, 'cap'),
+              jsx.jsx(Dropdown, {
+                entries: [],
+                currentKey: null,
+                currentLabel: conversation !== null ? conversation.modelLabel : t('mainChainConversationUnknown'),
+                label: t('mainChainCaption') + ' · ' + t('modelColumn'),
+                menuLabel: t('mainChainCaption') + ' · ' + t('modelColumn'),
+                idPrefix: NS + '-mainconv-model-',
+                disabled: true,
+                bad: false,
+              }, 'dropdown'),
+            ] }, 'conv-model'),
+            jsx.jsxs('div', { className: CSS_PREFIX + '-cell', children: [
+              jsx.jsx('p', { className: CSS_PREFIX + '-cellcaption', children: t('effortColumn') }, 'cap'),
+              jsx.jsx(Dropdown, {
+                entries: [],
+                currentKey: null,
+                currentLabel: conversation !== null ? conversation.effortLabel : t('mainChainConversationUnknown'),
+                label: t('mainChainCaption') + ' · ' + t('effortColumn'),
+                menuLabel: t('mainChainCaption') + ' · ' + t('effortColumn'),
+                idPrefix: NS + '-mainconv-effort-',
+                disabled: true,
+                bad: false,
+              }, 'dropdown'),
+            ] }, 'conv-effort'),
+          ] }, 'conv-grid'),
+          jsx.jsx('div', { className: CSS_PREFIX + '-fbnotes', children:
+            jsx.jsx('p', { className: CSS_PREFIX + '-fbnote', children: t('mainChainConversationHint') }, 'conv-hint'),
+          }, 'conv-notes'),
           rows.length > 0
             ? jsx.jsx('div', { className: CSS_PREFIX + '-fbrows', children: rows }, 'rows')
             : null,

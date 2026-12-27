@@ -165,10 +165,12 @@ export function concreteChainOf(snapshot) {
  * loadable and the feature off (ADR 0006 pattern). `store` (ticket 02) is the
  * last-fallback record store — every successful reroute appends one record so
  * the settings page diagnostic line can read it back; null keeps the chain
- * working with no record. Returns { supported: boolean } — false means
- * nothing was wired.
+ * working with no record. `hooks` (ticket 08) is optional:
+ * { onConversationCapture } fires after each captured conversation route so
+ * the settings snapshot can wake its watch streams. Returns
+ * { supported: boolean } — false means nothing was wired.
  */
-export async function wireFallbackChain(ctx, config, capability = null, store = null) {
+export async function wireFallbackChain(ctx, config, capability = null, store = null, hooks = null) {
   try {
     if (typeof ctx?.on !== 'function' || typeof ctx?.effect !== 'function') return { supported: false };
 
@@ -194,6 +196,12 @@ export async function wireFallbackChain(ctx, config, capability = null, store = 
     // our own sentinel back into request-finish cannot start a new round in
     // the same step (ping-pong guard). Cleared on turn boundaries.
     const exhaustedAt = new Map();
+    // Ticket 08: sessionId -> the route key of that session's last LOOP
+    // llm/stream dispatch. A request-finish whose config route matches is a
+    // completed model leg of this session — the only observation a settings
+    // "conversation route" can trust. Non-loop dispatches (session titles,
+    // compaction) never enter the map, so they can never be captured.
+    const observed = new Map();
 
     /** Live chain snapshot under the master switch, or null when off. */
     const chainOf = () => {
@@ -225,6 +233,48 @@ export async function wireFallbackChain(ctx, config, capability = null, store = 
 
     const stepKeyOf = (sessionId, payload) => `${sessionId}\u0000${payload?.turn}\u0000${payload?.step}`;
 
+    /**
+     * Ticket 08: capture the main session's last used conversation route.
+     * Guards, in order — every mismatch degrades to a no-op:
+     *   * a store must exist (nothing to write into);
+     *   * main sessions only (subagent sessions carry a parent header);
+     *   * aborted finishes are skipped (an interrupted turn re-observes on
+     *     the next completed one);
+      *   * the finish config route must match the session's last LOOP
+      *     dispatch (`observed`) — a reroute turn's finish still carries the
+      *     primary identity (the agent never learns about the reroute) while
+      *     `observed` holds the backup leg's key, so the mismatch excludes
+      *     reroute turns; non-loop utility calls never enter `observed`.
+     * A utility loop under the main session that still passes every guard
+     * re-stamps on the next real turn — accepted freshness skew, not a
+     * schema change. The observed entry is consumed either way so the map
+     * never grows with the session.
+     */
+    const captureConversationRoute = (payload, sessionId) => {
+      if (store === null) return;
+      if (payload?.agent?.session?.header?.parentSession !== undefined) return;
+      if (payload?.reason?.kind === 'aborted') return;
+      try {
+        const finishConfig = payload?.config;
+        const leg = observed.get(sessionId);
+        observed.delete(sessionId);
+        const key = routeKeyOf({
+          provider: finishConfig?.provider,
+          model: finishConfig?.model,
+          effort: finishConfig?.reasoningEffort,
+        });
+        if (leg === undefined || leg !== key) return;
+        const route = store.noteConversationRoute({
+          provider: finishConfig?.provider,
+          model: finishConfig?.model,
+          effort: finishConfig?.reasoningEffort,
+        });
+        hooks?.onConversationCapture?.(route);
+      } catch (error) {
+        warn('conversation capture failed', error);
+      }
+    };
+
     ctx.effect(() => {
       // Reroute dispatcher: consumes the pending index the request-finish
       // listener wrote and re-dispatches to that route. Non-loop dispatches
@@ -234,9 +284,19 @@ export async function wireFallbackChain(ctx, config, capability = null, store = 
         let state;
         try {
           if (typeof options?.sessionId !== 'string') return next();
+          if (!isLoop(options)) return next();
+          // Ticket 08: remember this loop leg's route — every loop dispatch
+          // (clean turns included) re-stamps the observation the matching
+          // request-finish captures. Set before the pending handling so the
+          // reroute clone re-dispatch overwrites the primary's key with the
+          // backup's; that mismatch is what excludes reroute turns below.
+          observed.set(options.sessionId, routeKeyOf({
+            provider: options.provider,
+            model: options.model,
+            effort: options.reasoningEffort,
+          }));
           state = rounds.get(options.sessionId);
           if (state === undefined) return next();
-          if (!isLoop(options)) return next();
         } catch (error) {
           warn('stream listener guard failed', error);
           return next();
@@ -284,6 +344,9 @@ export async function wireFallbackChain(ctx, config, capability = null, store = 
           if (typeof sessionId !== 'string') return next();
           const kind = payload?.reason?.kind;
           if (kind !== 'error') {
+            // Ticket 08: a successful finish is also the conversation-route
+            // observation point — every guard inside degrades to a no-op.
+            captureConversationRoute(payload, sessionId);
             rounds.delete(sessionId);
             return next();
           }
@@ -373,6 +436,7 @@ export async function wireFallbackChain(ctx, config, capability = null, store = 
           if (event?.type === 'turn/start' || event?.type === 'step/start' || event?.type === 'session/disposed') {
             rounds.delete(id);
             exhaustedAt.delete(id);
+            observed.delete(id);
           }
         } catch {
           /* degrade: cleanup is best-effort */

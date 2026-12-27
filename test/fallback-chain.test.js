@@ -19,6 +19,7 @@ import {
   trailTextOf,
   wireFallbackChain,
 } from '../fallback-chain.js';
+import { createFallbackStore } from '../fallback-store.js';
 import { volatileConfig } from './helpers/volatile-config.js';
 
 // Test capability: mirrors the host's two helpers on an own marker key so the
@@ -39,13 +40,18 @@ function fakeHost() {
   const reroutes = [];
   const warnings = [];
   const disposers = [];
+  const sink = (options) => {
+    reroutes.push(options);
+    return { __stream: options };
+  };
   const ctx = {
     logger: { warn: (message) => warnings.push(message) },
     llm: {
-      stream: (options) => {
-        reroutes.push(options);
-        return { __stream: options };
-      },
+      // The production llm.stream re-enters the llm/stream waterfall (the
+      // reroute clone re-dispatch must pass the listeners again, which is
+      // what overwrites the ticket 08 observation with the backup's key),
+      // so the fake mirrors that: dispatch, then the sink as next().
+      stream: (options) => dispatch('llm/stream', options, () => sink(options)),
     },
     on(event, handler, options) {
       if (!listeners.has(event)) listeners.set(event, []);
@@ -365,4 +371,98 @@ test('wireFallbackChain: the plugin teardown unregisters every listener', async 
   assert.equal(host.listeners.get('llm/stream').length, 0);
   assert.equal(host.listeners.get('agent/request-finish').length, 0);
   assert.equal(host.listeners.get('session/event').length, 0);
+});
+
+// ── ticket 08: the conversation-route observation ───────────────────────────
+
+test('ticket 08: a completed main-session turn stamps the conversation route', async () => {
+  const store = createFallbackStore();
+  const captures = [];
+  const host = fakeHost();
+  await wireFallbackChain(
+    host.ctx,
+    fakeConfig({ mainFallbacks: [{ provider: 'bk1', model: 'bm1', effort: 'default' }] }),
+    capability,
+    store,
+    { onConversationCapture: (route) => captures.push(route) },
+  );
+  assert.equal(store.readConversationRoute(), null, 'nothing observed before the first completed turn');
+
+  // A clean turn: the LOOP dispatch runs, then the request finishes
+  // successfully with the same identity → the route lands in the store and
+  // the snapshot hook fires with the clamped observation.
+  const primary = loopOptions();
+  host.stream(primary);
+  host.finish({ turn: 0, step: 0, config: primary, reason: { kind: 'stop' }, agent: fakeAgent([]) });
+  const route = store.readConversationRoute();
+  assert.deepEqual(
+    { provider: route?.provider, model: route?.model, effort: route?.effort },
+    { provider: 'primary', model: 'pm', effort: 'high' },
+  );
+  assert.equal(typeof route?.at, 'string');
+  assert.deepEqual(captures, [route], 'the watch-loop hook sees exactly the clamped observation');
+
+  // The next clean turn overwrites (last observation wins, not a log).
+  host.finish({ turn: 1, step: 0, config: primary, reason: { kind: 'stop' }, agent: fakeAgent([]) }, () => 'NEXT');
+  assert.equal(store.readConversationRoute(), route, 'a finish without a loop dispatch behind it never re-stamps');
+});
+
+test('ticket 08: subagents, aborted turns and reroute turns never re-stamp', async () => {
+  const store = createFallbackStore();
+  const host = fakeHost();
+  await wireFallbackChain(
+    host.ctx,
+    fakeConfig({ mainFallbacks: [{ provider: 'bk1', model: 'bm1', effort: 'default' }] }),
+    capability,
+    store,
+  );
+  const primary = loopOptions();
+  // Seed one good observation so every "no stamp" below is visible.
+  host.stream(primary);
+  host.finish({ turn: 0, step: 0, config: primary, reason: { kind: 'stop' }, agent: fakeAgent([]) });
+  const seed = store.readConversationRoute();
+  assert.notEqual(seed, null);
+
+  // Subagent success: the parent header skips the capture entirely.
+  const child = fakeAgent([], { parentSession: 'root-9' });
+  host.stream({ ...primary, sessionId: 'child-1' });
+  host.finish({ turn: 0, step: 0, config: { ...primary, sessionId: 'child-1' }, reason: { kind: 'stop' }, agent: child });
+  assert.equal(store.readConversationRoute(), seed, 'subagent turns stay out of the conversation route');
+
+  // Aborted main turn: interrupted, the next completed turn re-observes.
+  host.stream(primary);
+  host.finish({ turn: 0, step: 0, config: primary, reason: { kind: 'aborted', reason: 'user' }, agent: fakeAgent([]) });
+  assert.equal(store.readConversationRoute(), seed, 'aborts never stamp');
+
+  // A reroute turn: the retry dispatch carries the backup identity (observed
+  // is overwritten), while the finish still reports the primary — the
+  // mismatch excludes the turn, so a backup-assisted turn never lies about
+  // what the next conversation will use.
+  hop(host, fakeAgent([]), primary, { code: 'E', message: 'x' });
+  host.stream(loopOptions()); // the bk1 leg runs (observed = backup key)
+  host.finish({ turn: 1, step: 0, config: primary, reason: { kind: 'stop' }, agent: fakeAgent([]) });
+  assert.equal(store.readConversationRoute(), seed, 'reroute turns do not re-stamp');
+});
+
+test('ticket 08: a throwing store or hook degrades the capture without touching the turn', async () => {
+  const captures = [];
+  const host = fakeHost();
+  const store = {
+    noteConversationRoute: () => { throw new Error('store down'); },
+    readConversationRoute: () => null,
+  };
+  await wireFallbackChain(
+    host.ctx,
+    fakeConfig({ mainFallbacks: [{ provider: 'bk1', model: 'bm1', effort: 'default' }] }),
+    capability,
+    store,
+    { onConversationCapture: () => { throw new Error('hook down'); } },
+  );
+  const primary = loopOptions();
+  host.stream(primary);
+  const events = [];
+  host.finish({ turn: 0, step: 0, config: primary, reason: { kind: 'stop' }, agent: fakeAgent(events) }, () => 'NEXT');
+  assert.deepEqual(host.warnings.filter((message) => message.includes('conversation capture failed')).length, 1, 'the capture failure is logged once');
+  assert.equal(events.length, 0, 'the finish passes through untouched');
+  assert.deepEqual(captures, []);
 });

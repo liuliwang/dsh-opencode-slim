@@ -510,6 +510,7 @@ test('zh page renders every row of ticket 02 in order with live switches', async
   assert.deepEqual(
     schemeButtons.map((el) => el.getAttribute('aria-label') ?? el.textContent).map((s) => s.slice(0, 4)),
     ['智能体团', '新建', '重命名', '删除', '智能体团', '子智能体', '运行自检', // the second 智能体团 is the ticket 22 help trigger; 子智能体 is the strategy dropdown; 运行自检 is the ticket 04 doctor row
+    '主智能体', '主智能体', // ticket 08: the read-only conversation route triggers carry the card name so the specialist column triggers keep their exact-name queries
     '添加备用', // ticket 07: the chain card leads the card area, ahead of the specialists
     ...['侦察', '顾问', '设计', '修复', '观察'].flatMap(() => ['模型', '推理强度', '外部工具', '添加备选']),
     ],
