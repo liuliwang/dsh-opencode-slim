@@ -55,6 +55,14 @@ const PAIRED = [
   'explicitListEqualsUsable',
   'serviceRows',
   'toggleExternalService',
+  // 工具级例外 (spec Q5/Q6): the per-tool exception layer is pure and
+  // mirrored — both copies must agree on normalization, toggling, the
+  // default-reason lookup, staleness and the popover rows.
+  'normalizeExternalToolExceptions',
+  'toggleToolException',
+  'toolDefaultReason',
+  'staleToolExceptions',
+  'toolRowsForService',
   // ticket 10: vision markers — the endpoint payload hardening and the
   // catalog×vision merge are pure and mirrored, so both copies must agree.
   'normalizeVisionView',
@@ -251,6 +259,17 @@ const ACTIONS = [
   { type: 'setExternalPolicy', id: '', mode: 'read-only' },
   { type: 'setExternalPolicy', id: 7, mode: 'read-only' },
   { type: 'setExternalPolicy', mode: 'read-only' },
+  // external-tool-exceptions: per-tool allow/deny over the read-only mask.
+  // Exact `mcp__<service>__<tool>` names only, verdict in {'allow','deny',
+  // null}; null clears the exception (back to the default verdict).
+  { type: 'setToolException', name: 'mcp__github__list_issues', verdict: 'deny' },
+  { type: 'setToolException', name: 'mcp__fetch__fetch_url', verdict: 'allow' },
+  { type: 'setToolException', name: 'mcp__github__create_issue', verdict: null },
+  { type: 'setToolException', name: 'read', verdict: 'allow' },
+  { type: 'setToolException', name: '', verdict: 'deny' },
+  { type: 'setToolException', name: 'mcp__github__list_issues', verdict: 'yes' },
+  { type: 'setToolException', name: 7, verdict: 'allow' },
+  { type: 'setToolException', verdict: 'deny' },
   { type: 'unknown' },
 ];
 
@@ -727,6 +746,117 @@ test('normalizeExternalToolPolicies agrees on every raw policy map', () => {
     same(mirrored.normalizeExternalToolPolicies(raw), host.normalizeExternalToolPolicies(raw), `policies(${JSON.stringify(raw)})`);
   }
   same(host.normalizeExternalToolPolicies({ zotero: 'read-only', nope: 'write', '': 'read-only' }), { zotero: 'read-only' });
+});
+
+test('normalizeExternalToolExceptions and toggleToolException agree on every raw dict', () => {
+  const dicts = [
+    undefined, null, 42, 'garbage', {},
+    { 'mcp__github__create_issue': 'allow' },
+    { 'mcp__github__create_issue': 'deny', junk: 'allow', '': 'allow' },
+    { builtin_tool: 'allow', 'mcp__fetch__fetch_url': 'deny' },
+  ];
+  for (const raw of dicts) {
+    same(mirrored.normalizeExternalToolExceptions(raw), host.normalizeExternalToolExceptions(raw), `exceptions(${JSON.stringify(raw)})`);
+  }
+  // Verdict-filtered only (the policies precedent): any string name with a
+  // valid verdict is kept — the mcp-prefix gate lives in the toggle path.
+  same(
+    host.normalizeExternalToolExceptions({ 'mcp__github__create_issue': 'allow', junk: 'deny', '': 'allow', bad: 7 }),
+    { 'mcp__github__create_issue': 'allow', junk: 'deny' },
+    'normalize keeps every name with a valid verdict',
+  );
+  const bases = [{}, { 'mcp__github__create_issue': 'allow' }];
+  for (const base of bases) {
+    for (const verdict of ['allow', 'deny', null, 'maybe', undefined]) {
+      same(
+        mirrored.toggleToolException(base, 'mcp__github__create_issue', verdict),
+        host.toggleToolException(base, 'mcp__github__create_issue', verdict),
+        `toggle(${JSON.stringify(base)}, ${String(verdict)})`,
+      );
+    }
+  }
+  for (const name of ['', 'mcp__github__create_issue', 'builtin_deploy']) {
+    same(mirrored.toggleToolException({}, name, 'allow'), host.toggleToolException({}, name, 'allow'), `toggle name ${name}`);
+  }
+});
+
+test('toolDefaultReason, staleToolExceptions and toolRowsForService agree on every input', () => {
+  const policies = [{}, { github: 'read-only' }, { github: 'write' }];
+  const toolNames = ['mcp__github__list_issues', 'mcp__github__create_issue', 'mcp__fetch__fetch_url', 'builtin_deploy', ''];
+  for (const policy of policies) {
+    for (const name of toolNames) {
+      for (const service of ['github', 'fetch', 'context7', '', 'nope']) {
+        same(
+          mirrored.toolDefaultReason(name, service, policy),
+          host.toolDefaultReason(name, service, policy),
+          `reason(${name}, ${service}, ${JSON.stringify(policy)})`,
+        );
+      }
+    }
+  }
+  const snapshots = [
+    undefined, null, 42, {},
+    { connected: [], failures: [] },
+    { connected: [{ id: 'github', tools: [{ name: 'mcp__github__list_issues' }] }], failures: [] },
+    { connected: [{ id: 'docs', tools: [] }], failures: [] },
+    {
+      connected: [
+        { id: 'github', tools: [{ name: 'mcp__github__list_issues' }] },
+        { id: 'docs', tools: [] },
+      ],
+      failures: [],
+    },
+  ];
+  const exceptionDicts = [
+    {},
+    { 'mcp__github__create_issue': 'allow' },
+    { 'mcp__docs__anything': 'deny', 'mcp__gone__x': 'allow', 'mcp__github__list_issues': 'deny' },
+  ];
+  for (const snapshot of snapshots) {
+    for (const exceptions of exceptionDicts) {
+      same(
+        mirrored.staleToolExceptions(exceptions, snapshot),
+        host.staleToolExceptions(exceptions, snapshot),
+        `stale(${JSON.stringify(exceptions)}, ${JSON.stringify(snapshot)})`,
+      );
+    }
+  }
+  const entries = [
+    undefined, null, {},
+    { id: 'github', tools: [{ name: 'mcp__github__list_issues' }, { name: 'mcp__github__create_issue' }] },
+    { id: 'docs', tools: [] },
+    { id: 'fetch', tools: [{ name: 'mcp__fetch__fetch_url' }] },
+  ];
+  for (const entry of entries) {
+    for (const policy of policies) {
+      for (const exceptions of exceptionDicts) {
+        same(
+          mirrored.toolRowsForService(entry, policy, exceptions),
+          host.toolRowsForService(entry, policy, exceptions),
+          `rows(${JSON.stringify(entry)}, ${JSON.stringify(policy)}, ${JSON.stringify(exceptions)})`,
+        );
+      }
+    }
+  }
+  // Ground-truth pins: the staleness kinds and the reason vocabulary.
+  same(host.staleToolExceptions(
+    {
+      'mcp__github__create_issue': 'allow',
+      'mcp__gone__x': 'allow',
+      'mcp__docs__anything': 'deny',
+      'mcp__github__list_issues': 'deny',
+    },
+    snapshots[7],
+  ), [
+    { name: 'mcp__github__create_issue', verdict: 'allow', kind: 'missing-tool' },
+    { name: 'mcp__gone__x', verdict: 'allow', kind: 'missing-service' },
+    { name: 'mcp__docs__anything', verdict: 'deny', kind: 'no-detail' },
+  ]);
+  assert.equal(host.toolDefaultReason('mcp__github__list_issues', 'github', {}), 'predicate');
+  assert.equal(host.toolDefaultReason('mcp__github__create_issue', 'github', { github: 'read-only' }), 'policy');
+  assert.equal(host.toolDefaultReason('mcp__context7__x', 'context7', {}), 'always');
+  assert.equal(host.toolDefaultReason('mcp__github__create_issue', 'github', {}), 'blocked');
+  assert.equal(host.toolDefaultReason('builtin_deploy', 'github', {}), null, 'non-MCP names carry no reason');
 });
 
 test('serviceReadOnlyness agrees on metadata, heuristic, policy and always-query precedence', () => {

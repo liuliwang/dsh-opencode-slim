@@ -86,6 +86,7 @@ import {
   isQueryToolName,
   normalizeAssignment,
   normalizeConfig,
+  normalizeExternalToolExceptions,
   normalizeExternalToolPolicies,
   normalizeExternalTools,
 } from './config.js';
@@ -165,6 +166,11 @@ export function liveConfigSnapshot(config) {
     // contract for plain objects stays key-for-key, so the field is only
     // added when the caller carries it.
     ...(config.mainFallbacks !== undefined ? { mainFallbacks: read(config.mainFallbacks) } : {}),
+    // 工具级例外 (spec Q5): same key-for-key passthrough contract as
+    // mainFallbacks — unwrap the volatile ref when the caller carries it.
+    ...(config.externalToolExceptions !== undefined
+      ? { externalToolExceptions: read(config.externalToolExceptions) }
+      : {}),
   };
 }
 
@@ -1461,9 +1467,12 @@ function mcpServiceOf(name) {
  * of the services the assignment allows, plus every tool of an
  * always-query-class service (config.ALWAYS_QUERY_SERVICES). `externalTools`
  * is the assignment's stored value; anything malformed degrades to 'all'
- * through the config layer's normalizer. Pure; testable without a host.
+ * through the config layer's normalizer. `exceptions` is the tool-level
+ * dict (spec Q6): 'deny' silences a tool the other rules would allow,
+ * 'allow' rescues one they would block — both AFTER the service gate, and
+ * deny wins over every allow path. Pure; testable without a host.
  */
-export function readonlyAllowList(registeredNames, externalTools, policies) {
+export function readonlyAllowList(registeredNames, externalTools, policies, exceptions = {}) {
   const names = Array.isArray(registeredNames)
     ? registeredNames.filter((name) => typeof name === 'string' && name !== '')
     : [];
@@ -1471,6 +1480,7 @@ export function readonlyAllowList(registeredNames, externalTools, policies) {
   // Services the user explicitly vetted as read-only: every tool of theirs is
   // in scope (same rule the picker applies when it marks the row usable).
   const confirmed = normalizeExternalToolPolicies(policies);
+  const exc = normalizeExternalToolExceptions(exceptions);
   const out = [];
   for (const name of names) {
     if (READ_ONLY_TOOL_CANDIDATES.includes(name)) {
@@ -1482,6 +1492,12 @@ export function readonlyAllowList(registeredNames, externalTools, policies) {
     const serviceAllowed =
       allowed === 'all' || (Array.isArray(allowed) && allowed.includes(service));
     if (!serviceAllowed) continue;
+    const verdict = exc[name];
+    if (verdict === 'deny') continue;
+    if (verdict === 'allow') {
+      out.push(name);
+      continue;
+    }
     if (confirmed[service] === 'read-only') {
       out.push(name);
       continue;
@@ -1500,10 +1516,11 @@ export function readonlyAllowList(registeredNames, externalTools, policies) {
  * mask, not a deny list. The tools service registers the restriction as a
  * layer of the child scope, so it disappears when the child does. Silent
  * no-op on surfaces without the tools service (keeps the minimal fake hosts
- * of the tests working). The assignment's stored value flows in unchanged;
- * `undefined` (older callers) degrades to 'all'.
+ * of the tests working). The assignment's stored value and the tool-level
+ * exception dict flow in unchanged; `undefined` (older callers) degrades to
+ * 'all' / {}.
  */
-export function restrictReadOnlyChild(agent, externalTools, policies) {
+export function restrictReadOnlyChild(agent, externalTools, policies, exceptions = {}) {
   const tools = agent?.ctx?.tools;
   if (typeof tools?.restrict !== 'function') return;
   // Dual-host enumeration (ADR 0006): 0.3.x renamed `definitions()` to
@@ -1529,7 +1546,7 @@ export function restrictReadOnlyChild(agent, externalTools, policies) {
         : null;
   if (enumerate === null) return;
   const allow = () =>
-    readonlyAllowList(enumerate().map((tool) => tool?.name), externalTools, policies);
+    readonlyAllowList(enumerate().map((tool) => tool?.name), externalTools, policies, exceptions);
   try {
     tools.restrict({ allow: allow() });
   } catch {

@@ -1,6 +1,6 @@
 # Spec：工具级例外（externalToolExceptions）
 
-Status: ready-for-agent
+Status: done (2026-12-28)
 
 ## 背景与目标
 
@@ -28,10 +28,15 @@ Status: ready-for-agent
 
 ## 完成标准
 
-- [ ] 全部门禁绿（npm test + lint 链，≥422 用例基线 + 新增）
-- [ ] 合成优先级矩阵测试覆盖 deny×{allow,确认,谓词} 与 allow×{谓词挡} 全组合
-- [ ] parity 测试：镜像与宿主侧在值×快照矩阵上一致
-- [ ] doctor stale 检查有正反用例
-- [ ] README 双语 + ADR + GLOSSARY 落盘
+- [x] 全部门禁绿（npm run check 492/492，基线 422 + 新增 70）
+- [x] 合成优先级矩阵测试覆盖 deny×{allow,确认,谓词} 与 allow×{谓词挡} 全组合
+- [x] parity 测试：镜像与宿主侧在值×快照矩阵上一致
+- [x] doctor stale 检查有正反用例
+- [x] README 双语 + ADR + GLOSSARY 落盘
+
+## 实现记录（2026-12-28）
+
+- 落点与 spec 实现面清单一致；额外的实现细节：delegation.js `liveConfigSnapshot` 需对 `externalToolExceptions` 做 key-for-key 条件透传（否则 doctor 在 volatile 配置下读到空表，与 mainFallbacks 同款教训）；typert.js doctor verdict 加 `toolExceptions` 可空数组并纳入 required，sourceLocation 随 index.js import 多行化漂移至 line 324；UI 录制器测试基建（external-tools-ui.test.js mountSection）补 `setToolException`/`setExternalPolicy`，volatile 助手补新字段 ref。
+- 文档：docs/adr/0014-per-tool-external-tool-exceptions.md、README.md / README.en.md（设置参考表行 + 「只读智能体能碰什么」例外段）、GLOSSARY「工具级例外」词条。
 
 ## Comments

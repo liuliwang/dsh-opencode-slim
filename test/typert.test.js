@@ -572,6 +572,12 @@ test('the doctor result schema declares mainChain beside the specialists', async
   assert.ok(jsonSchemaText.includes("required: ['persistent', 'entries', 'last']"), 'the mainChain jsonSchema object shape drifted');
 });
 
+test('the doctor result schema declares toolExceptions beside mainChain', async () => {
+  const source = await readFile(join(here, '..', 'typert.js'), 'utf8');
+  const jsonSchemaText = source.slice(source.indexOf("jsonSchema: {", source.indexOf("'opencodeSlim/doctor'")));
+  assert.ok(jsonSchemaText.includes('toolExceptions'), 'typert.js lost the doctor toolExceptions schema field');
+});
+
 // ── ticket 05: the chain-support probe rides the snapshot view ──────────────
 
 test('the snapshot view carries the chain-support probe verdict', async () => {
@@ -625,4 +631,56 @@ test('doctor grades mainChain entries with the specialist-chain verdict', async 
   };
   await makeService(llm, config).doctor();
   assert.deepEqual(seen[0], { provider: 'anthropic', model: 'claude', reasoningEffort: 'high' }, 'the effort rides into the preflight');
+});
+
+// ── 工具级例外：doctor staleness（spec Q6）─────────────────────────────────
+
+test('doctor reports tool exceptions the live snapshot can no longer explain', async () => {
+  const { OpencodeSlimToolsService } = await import('../index.js');
+  const base = {
+    list: () => [
+      { name: 'github', status: { state: 'connected' } },
+      { name: 'docs', status: { state: 'connected' } },
+    ],
+  };
+  const tools = { definitions: () => [{ name: 'mcp__github__list_issues', readOnly: true }] };
+  const config = volatileConfig({
+    externalToolExceptions: {
+      'mcp__github__create_issue': 'allow',
+      'mcp__gone__x': 'allow',
+      'mcp__docs__anything': 'deny',
+      'mcp__github__list_issues': 'deny', // fresh — never reported
+    },
+    schemes: [{ id: 'default', specialists: {} }],
+  });
+  const service = new OpencodeSlimToolsService(
+    new Context(), 'opencodeSlim', base, tools, null, config, { getProvider: () => ({}) },
+  );
+  const view = await service.doctor();
+  assert.deepEqual(view.toolExceptions, [
+    { name: 'mcp__github__create_issue', verdict: 'allow', kind: 'missing-tool' },
+    { name: 'mcp__gone__x', verdict: 'allow', kind: 'missing-service' },
+    { name: 'mcp__docs__anything', verdict: 'deny', kind: 'no-detail' },
+  ], 'input order kept, fresh entries skipped, verdicts carried');
+
+  // No live config snapshot: the strict wire schema demands the key, so the
+  // view degrades to null (the feature is not wired on this host).
+  const bare = new OpencodeSlimToolsService(
+    new Context(), 'opencodeSlim', base, tools, null, null, { getProvider: () => ({}) },
+  );
+  const bareView = await bare.doctor();
+  assert.equal(bareView.toolExceptions, null, 'no live config → toolExceptions is null');
+
+  // The strict registry schema admits every shape the view produces.
+  const registryCtx = new Context();
+  new TypertRegistry(registryCtx).register(TYPERT);
+  const doctorDescriptor = registryCtx.typert.local.get('opencodeSlim/doctor');
+  for (const sample of [bareView, view]) {
+    const echoed = await doctorDescriptor.invoke(
+      { opencodeSlim: { doctor: async () => sample } },
+      {},
+      undefined,
+    );
+    assert.deepEqual(echoed, sample, 'the strict wire schema admits the doctor view');
+  }
 });

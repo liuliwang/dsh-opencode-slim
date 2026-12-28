@@ -108,6 +108,8 @@ async function mountSection(page, dict) {
     toggleMaster: (value) => calls.push(['toggleMaster', value]),
     toggleSpecialist: (agent, value) => calls.push(['toggleSpecialist', agent, value]),
     selectExternalTools: (agent, value) => calls.push(['selectExternalTools', agent, JSON.parse(JSON.stringify(value))]),
+    setExternalPolicy: (serviceId, mode) => calls.push(['setExternalPolicy', serviceId, mode]),
+    setToolException: (name, verdict) => calls.push(['setToolException', name, verdict]),
   };
   const view = await mount(
     jsx(T.DelegationSection, { t: makeT(dict), usePage: () => page, actions: recording }),
@@ -421,4 +423,84 @@ test('connection changes re-derive button + rows without any cached service list
 
   const backOnline = pageOf(config, zhDict).agents[0];
   same(backOnline.externalLabel, '已选 1 个', 'github reconnects — same pure derivation, no cache to clear');
+});
+
+// ── 工具级例外（spec Q5）：per-tool three-state rows inside the popover ─────
+
+test('derivePageState carries per-tool rows onto services with tool detail', () => {
+  const config = T.normalizeConfig({
+    schemes: [{ id: 'default', specialists: {} }],
+    externalToolExceptions: { 'mcp__github__create_issue': 'allow' },
+  });
+  const rows = pageOf(config, zhDict).agents.find((a) => a.agent === 'explorer').externalRows;
+  same(rows.find((row) => row.id === 'github').toolRows, [
+    { name: 'mcp__github__list_issues', exception: 'default', defaultReason: 'predicate' },
+    { name: 'mcp__github__create_issue', exception: 'allow', defaultReason: 'blocked' },
+  ]);
+  same(rows.find((row) => row.id === 'docs').toolRows, [], 'a no-detail service has nothing to point at');
+});
+
+test('usable rows with tool detail grow a 工具明细 expander; gray and no-detail rows do not', async () => {
+  const { view } = await mountSection(pageOf(T.defaultConfig(), zhDict), zhDict);
+  const group = await openPopover(view, 'explorer');
+  assert.equal(getAllByRole(group, 'button', { name: `github · ${zhDict.toolExceptionsExpand}` }).length, 1, 'github (usable + detail) has the expander');
+  assert.equal(getAllByRole(group, 'button', { name: `fetch · ${zhDict.toolExceptionsExpand}` }).length, 1, 'fetch too');
+  assert.equal(getAllByRole(group, 'button', { name: `internal · ${zhDict.toolExceptionsExpand}` }).length, 0, 'the write service has no expander');
+  assert.equal(getAllByRole(group, 'button', { name: `docs · ${zhDict.toolExceptionsExpand}` }).length, 0, 'the no-detail service has no expander');
+  await view.unmount();
+});
+
+test('expanding github lists its snapshot tools with the default verdict reasons', async () => {
+  const { view } = await mountSection(pageOf(T.defaultConfig(), zhDict), zhDict);
+  const group = await openPopover(view, 'explorer');
+  await click(getByRole(group, 'button', { name: `github · ${zhDict.toolExceptionsExpand}` }));
+  const region = getByRole(group, 'region', { name: `github · ${zhDict.toolExceptionsExpand}` });
+  const listIssues = getByRole(region, 'button', { name: `mcp__github__list_issues · ${zhDict.toolStateDefault}` });
+  assert.ok(listIssues.textContent.includes(zhDict.toolReasonPredicate), 'the default allow names its reason');
+  const createIssue = getByRole(region, 'button', { name: `mcp__github__create_issue · ${zhDict.toolStateDefault}` });
+  assert.ok(createIssue.textContent.includes(zhDict.toolReasonBlocked), 'the default deny names its reason');
+  assert.equal(getAllByRole(region, 'button').length, 2, 'one three-state button per snapshot tool');
+  await view.unmount();
+});
+
+test('the three-state button dispatches the next verdict from the stored state', async () => {
+  const cycle = async (exceptions) => {
+    const config = T.normalizeConfig({
+      schemes: [{ id: 'default', specialists: {} }],
+      externalToolExceptions: exceptions,
+    });
+    const { view, calls } = await mountSection(pageOf(config, zhDict), zhDict);
+    const group = await openPopover(view, 'explorer');
+    await click(getByRole(group, 'button', { name: `github · ${zhDict.toolExceptionsExpand}` }));
+    const region = getByRole(group, 'region', { name: `github · ${zhDict.toolExceptionsExpand}` });
+    const state = exceptions['mcp__github__create_issue'];
+    const word = state === 'allow' ? zhDict.toolStateAllow : state === 'deny' ? zhDict.toolStateDeny : zhDict.toolStateDefault;
+    await click(getByRole(region, 'button', { name: `mcp__github__create_issue · ${word}` }));
+    await view.unmount();
+    return calls;
+  };
+  same(await cycle({}), [['setToolException', 'mcp__github__create_issue', 'allow']], 'default → allow');
+  same(await cycle({ 'mcp__github__create_issue': 'allow' }), [['setToolException', 'mcp__github__create_issue', 'deny']], 'allow → deny');
+  same(await cycle({ 'mcp__github__create_issue': 'deny' }), [['setToolException', 'mcp__github__create_issue', null]], 'deny → default');
+});
+
+test('an overridden tool shows its state word without the default-reason hint (en too)', async () => {
+  const config = T.normalizeConfig({
+    schemes: [{ id: 'default', specialists: {} }],
+    externalToolExceptions: { 'mcp__github__create_issue': 'deny' },
+  });
+  const zh = await mountSection(pageOf(config, zhDict), zhDict);
+  const zhGroup = await openPopover(zh.view, 'explorer');
+  await click(getByRole(zhGroup, 'button', { name: `github · ${zhDict.toolExceptionsExpand}` }));
+  const zhRegion = getByRole(zhGroup, 'region', { name: `github · ${zhDict.toolExceptionsExpand}` });
+  const zhButton = getByRole(zhRegion, 'button', { name: `mcp__github__create_issue · ${zhDict.toolStateDeny}` });
+  assert.ok(!zhButton.textContent.includes(zhDict.toolReasonBlocked), 'no default reason on an override');
+  await zh.view.unmount();
+
+  const en = await mountSection(pageOf(config, enDict), enDict);
+  const enGroup = await openPopover(en.view, 'explorer', enDict);
+  await click(getByRole(enGroup, 'button', { name: `github · ${enDict.toolExceptionsExpand}` }));
+  const enRegion = getByRole(enGroup, 'region', { name: `github · ${enDict.toolExceptionsExpand}` });
+  getByRole(enRegion, 'button', { name: `mcp__github__create_issue · ${enDict.toolStateDeny}` });
+  await en.view.unmount();
 });

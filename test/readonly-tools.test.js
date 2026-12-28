@@ -363,6 +363,48 @@ test('restrictReadOnlyChild: a second failure is swallowed, not thrown into agen
   assert.equal(calls.restrict.length, 0);
 });
 
+// ── Tool-level exceptions: deny > allow > confirmed > predicate, service gate first ──
+// Spec: .scratch/external-tool-exceptions/spec.md (Q6). The service gate
+// (externalTools) stays ahead of everything; inside it a per-tool exception
+// wins over both the confirmed policy and the query predicate.
+
+test('readonlyAllowList: exceptions deny or allow individual tools after the service gate', () => {
+  const registry = ['read', 'mcp__github__list_issues', 'mcp__github__create_issue', 'mcp__internal__deploy_site'];
+  assert.deepEqual(sorted(readonlyAllowList(registry, 'all')), sorted(['read', 'mcp__github__list_issues']), 'baseline all-mode: predicate only');
+  // deny beats the confirmed policy FOR THAT TOOL — but the policy stays
+  // service-wide, so the other github tools remain allowed.
+  assert.deepEqual(
+    sorted(readonlyAllowList(registry, ['github'], { github: 'read-only' }, { 'mcp__github__list_issues': 'deny' })),
+    sorted(['read', 'mcp__github__create_issue']),
+  );
+  // …and beats the predicate, while allow rescues a predicate miss.
+  assert.deepEqual(
+    sorted(readonlyAllowList(registry, 'all', {}, { 'mcp__github__list_issues': 'deny', 'mcp__github__create_issue': 'allow' })),
+    sorted(['read', 'mcp__github__create_issue']),
+  );
+  // An allow is still bound by the service gate: github unchecked → nothing.
+  assert.deepEqual(
+    sorted(readonlyAllowList(registry, [], { github: 'read-only' }, { 'mcp__github__create_issue': 'allow' })),
+    ['read'],
+  );
+  // A malformed verdict value reads as no exception (case-sensitive strict).
+  assert.deepEqual(
+    sorted(readonlyAllowList(registry, 'all', {}, { 'mcp__github__list_issues': 'ALLOW' })),
+    sorted(['read', 'mcp__github__list_issues']),
+  );
+});
+
+test('restrictReadOnlyChild: tool exceptions pass through as the fourth argument', () => {
+  const { agent, calls } = makeMaskedAgent({
+    names: ['read', 'mcp__github__list_issues', 'mcp__github__create_issue'],
+  });
+  restrictReadOnlyChild(agent, ['github'], {}, { 'mcp__github__create_issue': 'allow' });
+  assert.deepEqual(
+    sorted(calls.restrict[0].allow),
+    sorted(['read', 'mcp__github__list_issues', 'mcp__github__create_issue']),
+  );
+});
+
 // ---------------------------------------------------------------------------
 // agent/created wiring: masks reach plugin-spawned read-only children only
 

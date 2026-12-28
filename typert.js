@@ -137,6 +137,18 @@ const _doctorResult$schema = () =>
       })
       .nullable()
       .describe('Main-session fallback chain records (ticket 02): null when the chain feature itself is off.'),
+    toolExceptions: z
+      .array(
+        z.object({
+          name: z.string(),
+          verdict: z.enum(['allow', 'deny']),
+          kind: z.enum(['missing-service', 'missing-tool', 'no-detail']),
+        }),
+      )
+      .nullable()
+      .describe(
+        'Tool-level exceptions the live connection can no longer explain (spec Q6): stale allow entries are a security hint, stale deny entries mostly noise. null when no live config snapshot; entries are reported, never auto-cleared.',
+      ),
   }));
 
 const $remote = createTypertRemoteInfo(
@@ -269,12 +281,25 @@ const $remote = createTypertRemoteInfo(
                 required: ['persistent', 'entries', 'last'],
                 additionalProperties: true,
               },
+              toolExceptions: {
+                type: ['array', 'null'],
+                items: {
+                  type: 'object',
+                  properties: {
+                    name: { type: 'string' },
+                    verdict: { type: 'string', enum: ['allow', 'deny'] },
+                    kind: { type: 'string', enum: ['missing-service', 'missing-tool', 'no-detail'] },
+                  },
+                  required: ['name', 'verdict', 'kind'],
+                  additionalProperties: true,
+                },
+              },
             },
-            required: ['spawnProvider', 'llmService', 'mcpFailures', 'generatedAt', 'specialists', 'mainChain'],
+            required: ['spawnProvider', 'llmService', 'mcpFailures', 'generatedAt', 'specialists', 'mainChain', 'toolExceptions'],
             additionalProperties: true,
           },
         },
-        sourceLocation: { file: 'index.js', line: 309, column: 3 },
+        sourceLocation: { file: 'index.js', line: 324, column: 3 },
       },
       'opencodeSlim/snapshot': {
         service: 'opencodeSlim',

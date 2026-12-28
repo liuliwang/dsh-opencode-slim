@@ -157,6 +157,7 @@ export function defaultConfig() {
     activeScheme: FACTORY_SCHEME_ID,
     schemes: [factoryScheme()],
     externalToolPolicies: {},
+    externalToolExceptions: {},
     mainFallbacks: [],
   };
 }
@@ -227,6 +228,7 @@ export function normalizeConfig(raw) {
     activeScheme,
     schemes,
     externalToolPolicies: normalizeExternalToolPolicies(base.externalToolPolicies),
+    externalToolExceptions: normalizeExternalToolExceptions(base.externalToolExceptions),
     mainFallbacks: normalizeMainFallbacks(base.mainFallbacks),
   };
 }
@@ -451,6 +453,18 @@ export function applyAction(config, action) {
     next.externalToolPolicies = policies;
     return next;
   }
+  if (action.type === 'setToolException') {
+    // Tool-level exception over the read-only mask (spec Q6): 'allow'
+    // rescues a blocked query, 'deny' silences an allowed one, null returns
+    // to the default verdict. Exact `mcp__<service>__<tool>` names only —
+    // the action layer is the scope guard, the dict layer stays permissive
+    // for older payloads.
+    if (typeof action.name !== 'string' || !action.name.startsWith(MCP_TOOL_PREFIX)) return null;
+    const exceptions = toggleToolException(next.externalToolExceptions, action.name, action.verdict);
+    if (exceptions === null) return null;
+    next.externalToolExceptions = exceptions;
+    return next;
+  }
   return null;
 }
 
@@ -532,6 +546,9 @@ export function planWrite(config, action) {
   }
   if (action.type === 'setExternalPolicy') {
     return [{ op: 'set', path: ['externalToolPolicies'], value: next.externalToolPolicies }];
+  }
+  if (action.type === 'setToolException') {
+    return [{ op: 'set', path: ['externalToolExceptions'], value: next.externalToolExceptions }];
   }
   // toggleSpecialist, renameScheme, selectModel, selectEffort,
   // selectFallbackModel, selectFallbackEffort, addFallback, removeFallback
@@ -849,6 +866,112 @@ export function normalizeExternalToolPolicies(raw) {
     if (typeof id === 'string' && id !== '' && mode === 'read-only') out[id] = 'read-only';
   }
   return out;
+}
+
+/**
+ * Repair the stored tool-level exception dict (spec Q6): flat
+ * `{ [mcp__service__tool]: 'allow' | 'deny' }` only — every other shape or
+ * verdict value is dropped (an unparsable entry can never widen the mask).
+ * Returns a new object; never throws.
+ */
+export function normalizeExternalToolExceptions(raw) {
+  const out = {};
+  if (!isPlainObject(raw)) return out;
+  for (const [name, verdict] of Object.entries(raw)) {
+    if (typeof name === 'string' && name !== '' && (verdict === 'allow' || verdict === 'deny')) {
+      out[name] = verdict;
+    }
+  }
+  return out;
+}
+
+/**
+ * Set or clear one tool's exception. `verdict` 'allow'|'deny' stores it,
+ * null clears it (back to the default verdict — the three-state UI's
+ * 「默认」). Returns the NEW dict, or null when the input is invalid (the
+ * caller keeps its stored dict unchanged).
+ */
+export function toggleToolException(exceptions, toolName, verdict) {
+  if (typeof toolName !== 'string' || toolName === '') return null;
+  if (verdict !== 'allow' && verdict !== 'deny' && verdict !== null) return null;
+  const next = normalizeExternalToolExceptions(exceptions);
+  if (verdict === null) delete next[toolName];
+  else next[toolName] = verdict;
+  return next;
+}
+
+/**
+ * Why a tool is allowed by default (spec Q7's display reason behind the
+ * runtime verdict; ordering follows readonlyAllowList: policy > always >
+ * predicate, 'blocked' = the default denies it). Only MCP-face names carry
+ * a reason — builtin candidates are out of scope and read null.
+ */
+export function toolDefaultReason(toolName, serviceId, policies) {
+  if (typeof toolName !== 'string' || !toolName.startsWith(MCP_TOOL_PREFIX)) return null;
+  const confirmed = normalizeExternalToolPolicies(policies);
+  if (confirmed[serviceId] === 'read-only') return 'policy';
+  if (isAlwaysQueryService(serviceId)) return 'always';
+  if (isQueryToolName(toolName)) return 'predicate';
+  return 'blocked';
+}
+
+/**
+ * `mcp__<service>__<tool>` → `<service>`; anything else → '' (same parsing
+ * rule as delegation.mcpServiceOf, kept local because config.js must not
+ * import from delegation.js).
+ */
+function exceptionServiceOf(name) {
+  const bare = name.slice(MCP_TOOL_PREFIX.length);
+  const sep = bare.indexOf('__');
+  return sep > 0 ? bare.slice(0, sep) : '';
+}
+
+/**
+ * Exception entries the connected-service snapshot can no longer explain
+ * (spec Q8, doctor staleness): 'missing-service' (the service is not
+ * connected), 'missing-tool' (connected with tool detail, but the name is
+ * gone) and 'no-detail' (connected with NO tool detail — unknowable, the
+ * ticket 13-A face). An 'allow' under the first two kinds is a security
+ * hint; a stale 'deny' is only noise. Input order preserved; never throws.
+ */
+export function staleToolExceptions(exceptions, snapshot) {
+  const out = [];
+  const dict = normalizeExternalToolExceptions(exceptions);
+  const view = normalizeServiceSnapshot(snapshot);
+  const byId = new Map(view.connected.map((entry) => [entry.id, entry]));
+  for (const [name, verdict] of Object.entries(dict)) {
+    const serviceId = name.startsWith(MCP_TOOL_PREFIX) ? exceptionServiceOf(name) : '';
+    const entry = serviceId === '' ? undefined : byId.get(serviceId);
+    if (entry === undefined) {
+      out.push({ name, verdict, kind: 'missing-service' });
+      continue;
+    }
+    if (entry.tools.some((tool) => tool.name === name)) continue;
+    out.push({ name, verdict, kind: entry.tools.length === 0 ? 'no-detail' : 'missing-tool' });
+  }
+  return out;
+}
+
+/**
+ * Per-tool rows of one connected service for the exceptions popover (spec
+ * Q7): snapshot order, the stored exception ('allow'/'deny'/'default') and
+ * the default verdict's reason. A no-detail service (tools: []) yields no
+ * rows — there is nothing to point at. Never throws.
+ */
+export function toolRowsForService(entry, policies, exceptions) {
+  if (!isPlainObject(entry) || typeof entry.id !== 'string' || !Array.isArray(entry.tools)) return [];
+  const dict = normalizeExternalToolExceptions(exceptions);
+  const rows = [];
+  for (const tool of entry.tools) {
+    if (typeof tool?.name !== 'string' || tool.name === '') continue;
+    const verdict = dict[tool.name];
+    rows.push({
+      name: tool.name,
+      exception: verdict === 'allow' || verdict === 'deny' ? verdict : 'default',
+      defaultReason: toolDefaultReason(tool.name, entry.id, policies),
+    });
+  }
+  return rows;
 }
 
 /**

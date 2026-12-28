@@ -19,6 +19,11 @@ import {
   explicitListEqualsUsable,
   serviceRows,
   toggleExternalService,
+  normalizeExternalToolExceptions,
+  toggleToolException,
+  toolDefaultReason,
+  staleToolExceptions,
+  toolRowsForService,
   applyAction,
   planWrite,
   defaultConfig,
@@ -280,4 +285,130 @@ test('planWrite emits the same whole-schemes subtree for selectExternalTools', (
   assert.ok(Array.isArray(ops) && ops.length === 1, 'one volatile-subtree write');
   same(ops[0], { op: 'set', path: ['schemes'], value: applyAction(config, action).schemes });
   assert.equal(planWrite(config, { type: 'selectExternalTools', agent: 'fixer', value: ['x'] }), null);
+});
+
+// ── tool-level exceptions: the flat dict, toggles, verdicts, staleness ──────
+// Spec: .scratch/external-tool-exceptions/spec.md (Q5 global top-level dict,
+// Q6 exact-name verdicts with deny > allow > confirmed > predicate ordering,
+// Q7 per-tool three-state rows, Q8 doctor staleness).
+
+test('normalizeExternalToolExceptions: flat allow/deny dict; anything else degrades to {}', () => {
+  for (const raw of [undefined, null, 42, 'x', [], true]) {
+    same(normalizeExternalToolExceptions(raw), {}, String(raw));
+  }
+  same(
+    normalizeExternalToolExceptions({
+      'mcp__github__list_issues': 'allow',
+      'mcp__github__create_issue': 'deny',
+      '': 'allow', // empty name
+      'mcp__x__list': 'ALLOW', // verdicts are case-sensitive
+      'mcp__x__search': ' allow ', // no trimming
+      'mcp__x__read': true, // boolean verdict
+      'mcp__x__query': null, // null verdict
+      'mcp__x__find': 'auto', // unknown verdict
+      'mcp__x__fetch': 'allow', // kept
+    }),
+    {
+      'mcp__github__list_issues': 'allow',
+      'mcp__github__create_issue': 'deny',
+      'mcp__x__fetch': 'allow',
+    },
+  );
+  const input = { 'mcp__a__t': 'allow' };
+  assert.notEqual(normalizeExternalToolExceptions(input), input, 'always a new object');
+});
+
+test('toggleToolException: set allow/deny, clear back to default; null on invalid input', () => {
+  same(toggleToolException({}, 'mcp__github__create_issue', 'allow'), { 'mcp__github__create_issue': 'allow' });
+  same(
+    toggleToolException({ 'mcp__github__create_issue': 'allow' }, 'mcp__github__create_issue', 'deny'),
+    { 'mcp__github__create_issue': 'deny' },
+    'flip replaces the verdict',
+  );
+  same(toggleToolException({ 'mcp__github__create_issue': 'deny' }, 'mcp__github__create_issue', null), {}, 'clear removes the key');
+  same(toggleToolException(undefined, 'mcp__a__t', 'allow'), { 'mcp__a__t': 'allow' }, 'tolerates a missing dict');
+  same(toggleToolException({ other: 'allow' }, 'mcp__a__t', 'deny'), { other: 'allow', 'mcp__a__t': 'deny' });
+  // No-ops return null; callers keep the stored dict unchanged.
+  assert.equal(toggleToolException({}, '', 'allow'), null);
+  assert.equal(toggleToolException({}, 'mcp__a__t', 'bogus'), null);
+  assert.equal(toggleToolException({}, 42, 'allow'), null);
+  assert.equal(toggleToolException({}, 'mcp__a__t', undefined), null, 'undefined is not a clear signal (strict null)');
+});
+
+test('toolDefaultReason: policy > always > predicate > blocked; non-MCP names read null', () => {
+  assert.equal(toolDefaultReason('mcp__github__list_issues', 'github', {}), 'predicate');
+  assert.equal(toolDefaultReason('mcp__github__create_issue', 'github', {}), 'blocked');
+  assert.equal(toolDefaultReason('mcp__context7__resolve-library-id', 'context7', {}), 'always');
+  assert.equal(toolDefaultReason('mcp__docs__anything', 'docs', { docs: 'read-only' }), 'policy');
+  assert.equal(toolDefaultReason('mcp__context7__resolve-library-id', 'context7', { context7: 'read-only' }), 'policy', 'policy outranks always');
+  assert.equal(toolDefaultReason('read', 'github', {}), null, 'builtin candidates are out of scope');
+  assert.equal(toolDefaultReason(undefined, 'github', {}), null);
+  assert.equal(toolDefaultReason('mcp__internal__deploy_site', 'internal', {}), 'blocked');
+});
+
+test('staleToolExceptions: missing-service / missing-tool / no-detail kinds, input order kept', () => {
+  const exceptions = {
+    'mcp__github__list_issues': 'deny', // alive
+    'mcp__ghost__probe': 'allow', // service gone → missing-service
+    'mcp__fetch__fetch_v2': 'deny', // service alive, tool gone → missing-tool
+    'mcp__docs__anything': 'allow', // no-detail service → no-detail
+    'mcp__fetch__fetch_url': 'allow', // alive
+  };
+  same(staleToolExceptions(exceptions, liveSnapshot()), [
+    { name: 'mcp__ghost__probe', verdict: 'allow', kind: 'missing-service' },
+    { name: 'mcp__fetch__fetch_v2', verdict: 'deny', kind: 'missing-tool' },
+    { name: 'mcp__docs__anything', verdict: 'allow', kind: 'no-detail' },
+  ]);
+  same(staleToolExceptions(undefined, liveSnapshot()), []);
+  same(
+    staleToolExceptions({ 'mcp__x__t': 'allow' }, undefined),
+    [{ name: 'mcp__x__t', verdict: 'allow', kind: 'missing-service' }],
+    'no snapshot → everything is missing-service',
+  );
+  same(
+    staleToolExceptions({ plain_tool: 'allow' }, liveSnapshot()),
+    [{ name: 'plain_tool', verdict: 'allow', kind: 'missing-service' }],
+    'a name that does not parse as mcp__<service>__<tool> falls under missing-service',
+  );
+});
+
+test('toolRowsForService: per-tool exception state and default reason, snapshot order', () => {
+  const entry = {
+    id: 'github',
+    tools: [
+      { name: 'mcp__github__list_issues', readOnly: null },
+      { name: 'mcp__github__create_issue', readOnly: null },
+    ],
+  };
+  same(toolRowsForService(entry, {}, { 'mcp__github__create_issue': 'allow' }), [
+    { name: 'mcp__github__list_issues', exception: 'default', defaultReason: 'predicate' },
+    { name: 'mcp__github__create_issue', exception: 'allow', defaultReason: 'blocked' },
+  ]);
+  same(toolRowsForService({ id: 'docs', tools: [] }, {}, {}), [], 'no tool detail → no rows');
+  same(toolRowsForService(undefined, {}, {}), []);
+  // A garbage exception dict degrades to all-default rows; a confirmed policy
+  // flips every reason.
+  same(toolRowsForService(entry, { github: 'read-only' }, 42), [
+    { name: 'mcp__github__list_issues', exception: 'default', defaultReason: 'policy' },
+    { name: 'mcp__github__create_issue', exception: 'default', defaultReason: 'policy' },
+  ]);
+});
+
+test('setToolException writes the top-level dict; planWrite emits one volatile-subtree op', () => {
+  const base = defaultConfig();
+  const next = applyAction(base, { type: 'setToolException', name: 'mcp__github__create_issue', verdict: 'allow' });
+  assert.notEqual(next, null);
+  same(next.externalToolExceptions, { 'mcp__github__create_issue': 'allow' });
+  // Accumulate, flip and clear on top of a stored dict.
+  const flip = applyAction(next, { type: 'setToolException', name: 'mcp__github__create_issue', verdict: 'deny' });
+  same(flip.externalToolExceptions, { 'mcp__github__create_issue': 'deny' });
+  const clear = applyAction(flip, { type: 'setToolException', name: 'mcp__github__create_issue', verdict: null });
+  same(clear.externalToolExceptions, {});
+  // Invalid inputs are rejected.
+  assert.equal(applyAction(base, { type: 'setToolException', name: '', verdict: 'allow' }), null);
+  assert.equal(applyAction(base, { type: 'setToolException', name: 'mcp__a__t', verdict: 'yes' }), null);
+  assert.equal(applyAction(base, { type: 'setToolException', verdict: 'allow' }), null);
+  // The write plan replaces the whole volatile subtree.
+  const ops = planWrite(base, { type: 'setToolException', name: 'mcp__a__t', verdict: 'deny' });
+  same(ops, [{ op: 'set', path: ['externalToolExceptions'], value: { 'mcp__a__t': 'deny' } }]);
 });

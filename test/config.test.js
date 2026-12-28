@@ -61,6 +61,7 @@ test('defaultConfig: master on, factory scheme selected, exactly one scheme', ()
     activeScheme: FACTORY_SCHEME_ID,
     schemes: [factoryScheme()],
     externalToolPolicies: {},
+    externalToolExceptions: {},
     mainFallbacks: [],
   });
 });

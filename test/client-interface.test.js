@@ -1765,3 +1765,45 @@ test('envelope scan: every unary RPC consumption unwraps through unwrapRpc', asy
   assert.equal(T.unwrapRpcError({ ok: false, error: null }), null, 'a null error object unwraps to null');
   assert.equal(T.unwrapRpcError(null), null);
 });
+
+// ── 工具级例外（spec Q6）：the doctor staleness report ──────────────────────
+
+test('the doctor reports stale tool exceptions and stays silent when none', async () => {
+  const stale = [
+    { name: 'mcp__gone__x', verdict: 'allow', kind: 'missing-service' },
+    { name: 'mcp__github__create_issue', verdict: 'allow', kind: 'missing-tool' },
+    { name: 'mcp__docs__anything', verdict: 'deny', kind: 'no-detail' },
+  ];
+  const page = doctorPage({ phase: 'done', result: faceResult(true, true) });
+  page.doctor.result.toolExceptions = stale;
+  const { view } = await mountSection(page, zhDict, { runDoctor: () => {} });
+  const line = [...view.container.querySelectorAll('[class*="-doctorline"]')]
+    .find((el) => el.textContent.includes(zhDict.doctorToolStaleTitle));
+  assert.ok(line, 'the stale-exceptions line prints');
+  const text = view.container.textContent;
+  assert.ok(text.includes('mcp__gone__x') && text.includes('mcp__github__create_issue') && text.includes('mcp__docs__anything'), 'each stale name prints');
+  assert.ok(text.includes(zhDict.doctorToolStaleMissingService), 'the missing-service kind words print');
+  assert.ok(text.includes(zhDict.doctorToolStaleMissingTool), 'the missing-tool kind words print');
+  assert.ok(text.includes(zhDict.doctorToolStaleNoDetail), 'the no-detail kind words print');
+  await view.unmount();
+
+  const enPage = { ...page };
+  enPage.dict = enDict;
+  const en = await mountSection(enPage, enDict, { runDoctor: () => {} });
+  assert.ok(en.view.container.textContent.includes(enDict.doctorToolStaleTitle), 'the en title prints');
+  await en.view.unmount();
+
+  // No report without entries: absent (old host) and empty both stay silent.
+  for (const value of [undefined, []]) {
+    const quiet = doctorPage({ phase: 'done', result: faceResult(true, true) });
+    if (value !== undefined) quiet.doctor.result.toolExceptions = value;
+    const quietView = await mountSection(quiet, zhDict, { runDoctor: () => {} });
+    assert.equal(
+      [...quietView.view.container.querySelectorAll('[class*="-doctorline"]')]
+        .some((el) => el.textContent.includes(zhDict.doctorToolStaleTitle)),
+      false,
+      'no stale line without entries',
+    );
+    await quietView.view.unmount();
+  }
+});
