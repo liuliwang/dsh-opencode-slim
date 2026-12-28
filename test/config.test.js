@@ -18,6 +18,7 @@ import {
   isModelRef,
   normalizeConfig,
   normalizeMainFallbacks,
+  isConcreteFallback,
   activeSchemeOf,
   applyAction,
   createSchemeFrom,
@@ -60,6 +61,7 @@ test('defaultConfig: master on, factory scheme selected, exactly one scheme', ()
     activeScheme: FACTORY_SCHEME_ID,
     schemes: [factoryScheme()],
     externalToolPolicies: {},
+    externalToolExceptions: {},
     mainFallbacks: [],
   });
 });
@@ -79,6 +81,25 @@ test('normalizeMainFallbacks repairs entries, truncates to MAX_FALLBACKS, drops 
   assert.deepEqual(normalizeMainFallbacks('nope'), []);
   // The limit is a parameter: the fallback chain clamps harder than the schema.
   assert.deepEqual(normalizeMainFallbacks([{ provider: 'x', model: 'y', effort: 'low' }], 0), []);
+});
+
+test('whitespace-only provider/model are placeholders, not concrete routes', () => {
+  // Upstream #2015/#2035 lesson: untrimmed list entries must not slip through
+  // the concrete-route guard — a whitespace-only route would pass the guard
+  // and burn a chain hop before failing at dispatch.
+  assert.equal(isConcreteFallback({ provider: ' ', model: 'm' }), false);
+  assert.equal(isConcreteFallback({ provider: 'p', model: '\t' }), false);
+  assert.equal(isConcreteFallback({ provider: 'p', model: 'm' }), true);
+  // Stored entries come back trimmed: a padded route must not survive as a
+  // dispatch target, and a whitespace-only entry repairs to the '' placeholder
+  // the settings UI writes for half-finished rows.
+  assert.deepEqual(normalizeMainFallbacks([
+    { provider: '  p  ', model: '\tm\t', effort: 'low' },
+    { provider: ' ', model: 'm' },
+  ]), [
+    { provider: 'p', model: 'm', effort: 'low' },
+    { provider: '', model: 'm', effort: 'default' }, // per-field repair, like the non-string case
+  ]);
 });
 
 test('mainFallbacks rides normalizeConfig: lists converge, hostile shapes land empty (ADR 0013)', () => {

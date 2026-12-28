@@ -26,7 +26,16 @@
 
 import z from '@deepseek-ai/schemastery';
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
-import { AGENT_IDS, FACTORY_SCHEME_ID, MAX_FALLBACKS, factoryScheme, activeSchemeOf, isModelRef, normalizeConfig } from './config.js';
+import {
+  AGENT_IDS,
+  FACTORY_SCHEME_ID,
+  MAX_FALLBACKS,
+  factoryScheme,
+  activeSchemeOf,
+  isModelRef,
+  normalizeConfig,
+  staleToolExceptions,
+} from './config.js';
 import { rootOf } from './root-context.js';
 import { describeService, doctorRouteVerdict, liveConfigSnapshot, wireDelegation } from './delegation.js';
 import { normalizeRoute, wireFallbackChain } from './fallback-chain.js';
@@ -87,6 +96,12 @@ export const Config = z.object({
   // across schemastery builds (z.const is not available in every host runtime),
   // and normalizeConfig/serviceReadOnlyness drop any other stored mode.
   externalToolPolicies: z.dict(z.string()).default({}).volatile(),
+  // Tool-level exceptions over the read-only mask (spec Q6): a flat
+  // `{ 'mcp__<service>__<tool>': 'allow' | 'deny' }` dict shared by all
+  // three read-only specialists. Values are validated at consumption
+  // (normalizeExternalToolExceptions) for the same portability reason as
+  // externalToolPolicies above.
+  externalToolExceptions: z.dict(z.string()).default({}).volatile(),
   // Main-session LLM fallback chain (ADR 0013): the ordered backup routes the
   // conversation model call falls through when the primary fails. Same entry
   // shape as the per-specialist fallbacks; entries with an empty provider or
@@ -482,6 +497,19 @@ export class OpencodeSlimToolsService extends TypertRemoteService {
             };
     } catch {
       view.mainChain = null;
+    }
+    // 工具级例外 staleness (spec Q6): exceptions the live snapshot can no
+    // longer explain. Stale allow is a security hint, stale deny mostly
+    // noise; entries are reported, never auto-cleared. null without a live
+    // config snapshot (the strict wire schema demands the key).
+    try {
+      const liveConfig = liveConfigSnapshot(this.config);
+      const liveNormalized = liveConfig === null || liveConfig === undefined ? null : normalizeConfig(liveConfig);
+      view.toolExceptions = liveNormalized === null
+        ? null
+        : staleToolExceptions(liveNormalized.externalToolExceptions, buildServiceSnapshot(this.mcpManager, this.tools));
+    } catch {
+      view.toolExceptions = null;
     }
     return view;
   }

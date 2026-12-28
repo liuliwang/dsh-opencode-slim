@@ -15,5 +15,6 @@ export function volatileConfig(plain) {
   if ('activeScheme' in plain) out.activeScheme = ref(plain.activeScheme);
   if ('schemes' in plain) out.schemes = ref(plain.schemes);
   if ('mainFallbacks' in plain) out.mainFallbacks = ref(plain.mainFallbacks);
+  if ('externalToolExceptions' in plain) out.externalToolExceptions = ref(plain.externalToolExceptions);
   return out;
 }

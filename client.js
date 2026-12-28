@@ -152,6 +152,18 @@
       '.' + CSS_PREFIX + '-svcaction{flex:none;border:none;background:transparent;color:var(--dsw-alias-state-business-primary);font-size:11px;line-height:16px;padding:2px 6px;border-radius:6px;cursor:pointer;white-space:nowrap}',
       '.' + CSS_PREFIX + '-svcaction:hover{background:var(--dsw-alias-bg-module-hover,rgba(0,0,0,.06))}',
       '.' + CSS_PREFIX + '-svcaction:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}',
+      // 工具级例外 (spec Q5): the per-service expander and the expanded
+      // per-tool region (three-state buttons: name + state + reason).
+      '.' + CSS_PREFIX + '-svcexpander{flex:none;border:none;background:transparent;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;padding:2px 6px;border-radius:6px;cursor:pointer;white-space:nowrap}',
+      '.' + CSS_PREFIX + '-svcexpander:hover{background:var(--dsw-alias-bg-module-hover,rgba(0,0,0,.06))}',
+      '.' + CSS_PREFIX + '-svcexpander:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}',
+      '.' + CSS_PREFIX + '-toolregion{display:flex;flex-direction:column;gap:4px;margin:4px 0 2px 24px}',
+      '.' + CSS_PREFIX + '-toolrow{display:flex;align-items:center;gap:8px;border:none;background:transparent;color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px;padding:4px 8px;border-radius:8px;cursor:pointer;text-align:left}',
+      '.' + CSS_PREFIX + '-toolrow:hover{background:var(--dsw-alias-bg-module-hover,rgba(0,0,0,.06))}',
+      '.' + CSS_PREFIX + '-toolrow:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}',
+      '.' + CSS_PREFIX + '-toolname{flex:none}',
+      '.' + CSS_PREFIX + '-toolstate{flex:none;color:var(--dsw-alias-label-secondary)}',
+      '.' + CSS_PREFIX + '-toolreason{margin-left:auto;color:var(--dsw-alias-label-caption);font-size:11px;line-height:16px}',
       // ticket 21: one page card holds the scheme / master / preference rows
       // with divider lines; per-agent cards follow under their heading. The
       // dialog anchors to the row's action cluster instead of the card.
@@ -347,7 +359,7 @@
   }
 
   function defaultConfig() {
-    return { enabled: true, specialistsFirst: true, delegationStrategy: 'balanced', activeScheme: FACTORY_SCHEME_ID, schemes: [factoryScheme()], externalToolPolicies: {}, mainFallbacks: [] };
+    return { enabled: true, specialistsFirst: true, delegationStrategy: 'balanced', activeScheme: FACTORY_SCHEME_ID, schemes: [factoryScheme()], externalToolPolicies: {}, externalToolExceptions: {}, mainFallbacks: [] };
   }
 
   function isModelRef(value) {
@@ -482,6 +494,7 @@
       activeScheme: activeScheme,
       schemes: schemes,
       externalToolPolicies: normalizeExternalToolPolicies(base.externalToolPolicies),
+      externalToolExceptions: normalizeExternalToolExceptions(base.externalToolExceptions),
       mainFallbacks: normalizeMainFallbacks(base.mainFallbacks),
     };
   }
@@ -769,6 +782,18 @@
       next.externalToolPolicies = policies;
       return next;
     }
+    if (action.type === 'setToolException') {
+      // Tool-level exception over the read-only mask (mirror of config.js,
+      // spec Q6): 'allow' rescues a blocked query, 'deny' silences an
+      // allowed one, null returns to the default verdict. Exact
+      // `mcp__<service>__<tool>` names only — the action layer is the scope
+      // guard, the dict layer stays permissive for older payloads.
+      if (typeof action.name !== 'string' || !action.name.startsWith(MCP_TOOL_PREFIX)) return null;
+      const exceptions = toggleToolException(next.externalToolExceptions, action.name, action.verdict);
+      if (exceptions === null) return null;
+      next.externalToolExceptions = exceptions;
+      return next;
+    }
     return null;
   }
 
@@ -864,6 +889,9 @@
     }
     if (action.type === 'setExternalPolicy') {
       return [{ op: 'set', path: ['externalToolPolicies'], value: next.externalToolPolicies }];
+    }
+    if (action.type === 'setToolException') {
+      return [{ op: 'set', path: ['externalToolExceptions'], value: next.externalToolExceptions }];
     }
     // Main-chain actions (ticket 03) touch the top-level mainFallbacks list;
     // they must NOT fall through to the schemes branch below — an op that
@@ -1228,6 +1256,113 @@
   }
 
   /**
+   * Repair the stored tool-level exception dict (mirror of config.js, spec
+   * Q6): flat `{ [mcp__service__tool]: 'allow' | 'deny' }` only — every
+   * other shape or verdict value is dropped (an unparsable entry can never
+   * widen the mask). Returns a new object; never throws.
+   */
+  function normalizeExternalToolExceptions(raw) {
+    const out = {};
+    if (!isPlainObject(raw)) return out;
+    for (const [name, verdict] of Object.entries(raw)) {
+      if (typeof name === 'string' && name !== '' && (verdict === 'allow' || verdict === 'deny')) {
+        out[name] = verdict;
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Set or clear one tool's exception (mirror of config.js). `verdict`
+   * 'allow'|'deny' stores it, null clears it (back to the default verdict —
+   * the three-state UI's 「默认」). Returns the NEW dict, or null when the
+   * input is invalid (the caller keeps its stored dict unchanged).
+   */
+  function toggleToolException(exceptions, toolName, verdict) {
+    if (typeof toolName !== 'string' || toolName === '') return null;
+    if (verdict !== 'allow' && verdict !== 'deny' && verdict !== null) return null;
+    const next = normalizeExternalToolExceptions(exceptions);
+    if (verdict === null) delete next[toolName];
+    else next[toolName] = verdict;
+    return next;
+  }
+
+  /**
+   * `mcp__<service>__<tool>` → `<service>`; anything else → '' (mirror of
+   * config.js's private exceptionServiceOf, kept local for the same reason:
+   * no import from delegation.js).
+   */
+  function exceptionServiceOf(name) {
+    const bare = name.slice(MCP_TOOL_PREFIX.length);
+    const sep = bare.indexOf('__');
+    return sep > 0 ? bare.slice(0, sep) : '';
+  }
+
+  /**
+   * Why a tool is allowed by default (mirror of config.js, spec Q7's
+   * display reason behind the runtime verdict; ordering follows
+   * readonlyAllowList: policy > always > predicate, 'blocked' = the default
+   * denies it). Only MCP-face names carry a reason — builtin candidates are
+   * out of scope and read null.
+   */
+  function toolDefaultReason(toolName, serviceId, policies) {
+    if (typeof toolName !== 'string' || !toolName.startsWith(MCP_TOOL_PREFIX)) return null;
+    const confirmed = normalizeExternalToolPolicies(policies);
+    if (confirmed[serviceId] === 'read-only') return 'policy';
+    if (isAlwaysQueryService(serviceId)) return 'always';
+    if (isQueryToolName(toolName)) return 'predicate';
+    return 'blocked';
+  }
+
+  /**
+   * Exception entries the connected-service snapshot can no longer explain
+   * (mirror of config.js, spec Q8 doctor staleness): 'missing-service',
+   * 'missing-tool' and 'no-detail'. An 'allow' under the first two kinds is
+   * a security hint; a stale 'deny' is only noise. Input order preserved;
+   * never throws.
+   */
+  function staleToolExceptions(exceptions, snapshot) {
+    const out = [];
+    const dict = normalizeExternalToolExceptions(exceptions);
+    const view = normalizeServiceSnapshot(snapshot);
+    const byId = new Map(view.connected.map((entry) => [entry.id, entry]));
+    for (const [name, verdict] of Object.entries(dict)) {
+      const serviceId = name.startsWith(MCP_TOOL_PREFIX) ? exceptionServiceOf(name) : '';
+      const entry = serviceId === '' ? undefined : byId.get(serviceId);
+      if (entry === undefined) {
+        out.push({ name, verdict, kind: 'missing-service' });
+        continue;
+      }
+      if (entry.tools.some((tool) => tool.name === name)) continue;
+      out.push({ name, verdict, kind: entry.tools.length === 0 ? 'no-detail' : 'missing-tool' });
+    }
+    return out;
+  }
+
+  /**
+   * Per-tool rows of one connected service for the exceptions popover
+   * (mirror of config.js, spec Q7): snapshot order, the stored exception
+   * ('allow'/'deny'/'default') and the default verdict's reason. A
+   * no-detail service (tools: []) yields no rows — there is nothing to
+   * point at. Never throws.
+   */
+  function toolRowsForService(entry, policies, exceptions) {
+    if (!isPlainObject(entry) || typeof entry.id !== 'string' || !Array.isArray(entry.tools)) return [];
+    const dict = normalizeExternalToolExceptions(exceptions);
+    const rows = [];
+    for (const tool of entry.tools) {
+      if (typeof tool?.name !== 'string' || tool.name === '') continue;
+      const verdict = dict[tool.name];
+      rows.push({
+        name: tool.name,
+        exception: verdict === 'allow' || verdict === 'deny' ? verdict : 'default',
+        defaultReason: toolDefaultReason(tool.name, entry.id, policies),
+      });
+    }
+    return rows;
+  }
+
+  /**
    * Classify one connected service (mirror of config.js). Order:
    * 1. any tool flagged readOnly:false → 'write' (never unlockable);
    * 2. always-query services → 'read-only';
@@ -1508,6 +1643,14 @@
     confirmPolicy: '视为查询类',
     revokePolicy: '取消确认',
     policyWarning: '确认后，这个服务的全部工具都会提供给只读智能体，包括其中的写操作工具。',
+    toolExceptionsExpand: '工具明细',
+    toolStateDefault: '默认',
+    toolStateAllow: '允许',
+    toolStateDeny: '禁止',
+    toolReasonPolicy: '服务已确认为只读',
+    toolReasonAlways: 'always-query 服务',
+    toolReasonPredicate: '查询类名称放行',
+    toolReasonBlocked: '默认拒绝',
     toolsMenuTrigger: '选择外部工具',
     reloaded: '设置已更新，已为你重新载入',
     writeFailed: '更改未保存，请重试。',
@@ -1553,6 +1696,10 @@
     doctorChainRecordName: '主会话链记录',
     doctorChainUnset: '未配置',
     doctorChainEmpty: '未配置条目',
+    doctorToolStaleTitle: '工具级例外与当前连接不符',
+    doctorToolStaleMissingService: '服务未连接',
+    doctorToolStaleMissingTool: '工具已不存在',
+    doctorToolStaleNoDetail: '服务无法判定工具明细',
     doctorPrimaryLabel: '主指派',
     doctorFallbackLabel: '备选 {n}',
     doctorJoin: '：',
@@ -1651,6 +1798,14 @@
     confirmPolicy: 'Treat as read-only',
     revokePolicy: 'Undo',
     policyWarning: 'Confirming gives the read-only agents every tool of this service, including tools that write.',
+    toolExceptionsExpand: 'Tool detail',
+    toolStateDefault: 'Default',
+    toolStateAllow: 'Allow',
+    toolStateDeny: 'Deny',
+    toolReasonPolicy: 'service confirmed read-only',
+    toolReasonAlways: 'always-query service',
+    toolReasonPredicate: 'query-name allowlist',
+    toolReasonBlocked: 'denied by default',
     toolsMenuTrigger: 'Choose external tools',
     reloaded: 'Settings were updated elsewhere; reloaded for you.',
     writeFailed: 'Change not saved — please retry.',
@@ -1696,6 +1851,10 @@
     doctorChainRecordName: 'Main-chain record',
     doctorChainUnset: 'not set',
     doctorChainEmpty: 'no entries',
+    doctorToolStaleTitle: 'Tool exceptions no longer match the live connection',
+    doctorToolStaleMissingService: 'service not connected',
+    doctorToolStaleMissingTool: 'tool no longer exists',
+    doctorToolStaleNoDetail: 'service has no tool detail',
     doctorPrimaryLabel: 'Primary',
     doctorFallbackLabel: 'Fallback {n}',
     doctorJoin: ': ',
@@ -1840,6 +1999,17 @@
         else externalLabel = copy.selectedCount(toolsState.selected.length);
         externalDisabled = toolsState.mode === 'not-connected';
         externalRows = serviceRows(serviceSnapshot, a.externalTools, normalized.externalToolPolicies);
+        // 工具级例外 (spec Q5): per-tool rows ride the service row for the
+        // popover's expander. toolRowsForService is the parity mirror — it
+        // reads the snapshot entry (tools with readOnlyness), not this row.
+        var toolEntries = serviceSnapshot !== null ? normalizeServiceSnapshot(serviceSnapshot).connected : [];
+        for (var eri = 0; eri < externalRows.length; eri++) {
+          var toolEntry = null;
+          for (var tej = 0; tej < toolEntries.length; tej++) {
+            if (toolEntries[tej].id === externalRows[eri].id) { toolEntry = toolEntries[tej]; break; }
+          }
+          externalRows[eri].toolRows = toolRowsForService(toolEntry, normalized.externalToolPolicies, normalized.externalToolExceptions);
+        }
       }
 
       // Model/effort cells (ticket 04). The effort control is locked to
@@ -2343,10 +2513,21 @@
             confirmPolicy: t('confirmPolicy'),
             revokePolicy: t('revokePolicy'),
             policyWarning: t('policyWarning'),
+            toolExceptionsExpand: t('toolExceptionsExpand'),
+            toolStateDefault: t('toolStateDefault'),
+            toolStateAllow: t('toolStateAllow'),
+            toolStateDeny: t('toolStateDeny'),
+            toolReasons: {
+              policy: t('toolReasonPolicy'),
+              always: t('toolReasonAlways'),
+              predicate: t('toolReasonPredicate'),
+              blocked: t('toolReasonBlocked'),
+            },
             emptyText: t('notConnected'),
             disabled: agent.enabled === false || agent.externalDisabled === true,
             onToggle: typeof props.onToggleExternalTools === 'function' ? props.onToggleExternalTools : undefined,
             onSetPolicy: typeof props.onSetPolicy === 'function' ? props.onSetPolicy : undefined,
+            onSetToolException: typeof props.onSetToolException === 'function' ? props.onSetToolException : undefined,
           }, 'menu'),
         ] }, 'cell-tools');
         // Ticket 05 (ADR 0008): the fallback chain panel replaces the legacy
@@ -2814,6 +2995,11 @@
         var setOpen = openState[1];
         var triggerRef = react.useRef(null);
         var listRef = react.useRef(null);
+        // 工具级例外 (spec Q5): which service row has its per-tool region
+        // open (service id or null). Re-toggling collapses it again.
+        var expandedState = react.useState(null);
+        var expandedId = expandedState[0];
+        var setExpandedId = expandedState[1];
 
         react.useEffect(function () {
           if (!open) return undefined;
@@ -2878,6 +3064,59 @@
                 }, 'action');
               }
             }
+            // 工具级例外 (spec Q5): usable services expand to their per-tool
+            // three-state buttons. The cycle is default → allow → deny →
+            // clear; the default state carries the reason it is the default.
+            var toolRows = row.usable === true && Array.isArray(row.toolRows) ? row.toolRows : [];
+            var toolButtons = [];
+            for (var ti = 0; ti < toolRows.length; ti++) {
+              (function (tool) {
+                var verdict = tool.exception;
+                var stateWord = verdict === 'allow' ? props.toolStateAllow
+                  : verdict === 'deny' ? props.toolStateDeny
+                    : props.toolStateDefault;
+                var reasonWord = verdict !== 'allow' && verdict !== 'deny'
+                  && tool.defaultReason !== null
+                  && props.toolReasons
+                  && props.toolReasons[tool.defaultReason]
+                  ? props.toolReasons[tool.defaultReason]
+                  : null;
+                var next = verdict === 'allow' ? 'deny' : verdict === 'deny' ? null : 'allow';
+                var kids = [jsx.jsx('span', { className: CSS_PREFIX + '-toolname', children: tool.name }, 'name')];
+                kids.push(jsx.jsx('span', { className: CSS_PREFIX + '-toolstate', children: stateWord }, 'state'));
+                if (reasonWord !== null) {
+                  kids.push(jsx.jsx('span', { className: CSS_PREFIX + '-toolreason', children: reasonWord }, 'reason'));
+                }
+                toolButtons.push(jsx.jsx('button', {
+                  type: 'button',
+                  className: CSS_PREFIX + '-toolrow',
+                  'aria-label': tool.name + ' · ' + stateWord,
+                  onClick: typeof props.onSetToolException === 'function'
+                    ? function () { props.onSetToolException(tool.name, next); }
+                    : undefined,
+                  children: kids,
+                }, 'tool-' + tool.name));
+              })(toolRows[ti]);
+            }
+            var expandLabel = row.id + ' · ' + props.toolExceptionsExpand;
+            var expander = toolRows.length > 0
+              ? jsx.jsx('button', {
+                  type: 'button',
+                  className: CSS_PREFIX + '-svcexpander',
+                  'aria-label': expandLabel,
+                  'aria-expanded': expandedId === row.id ? 'true' : 'false',
+                  onClick: function () { setExpandedId(expandedId === row.id ? null : row.id); },
+                  children: props.toolExceptionsExpand,
+                }, 'expander')
+              : null;
+            var toolRegion = expandedId === row.id && toolRows.length > 0
+              ? jsx.jsx('div', {
+                  role: 'region',
+                  'aria-label': expandLabel,
+                  className: CSS_PREFIX + '-toolregion',
+                  children: toolButtons,
+                }, 'region')
+              : null;
             rows.push(jsx.jsxs('div', {
               className: CSS_PREFIX + '-svc'
                 + (row.usable ? '' : ' is-muted')
@@ -2899,6 +3138,8 @@
                 }, 'label'),
                 jsx.jsx('span', { className: CSS_PREFIX + '-svcbadge is-' + (status === null ? 'unknown' : status), children: badge }, 'badge'),
                 action,
+                expander,
+                toolRegion,
               ],
             }, 'svc-' + row.id));
           })(entries[i]);
@@ -3691,6 +3932,30 @@
                   jsx.jsx('span', { children: mcRecord }, 'state'),
                 ] }, 'main-chain-record'));
               }
+              // 工具级例外 staleness (spec Q6): informational line over the
+              // stale entries. One muted dot regardless of severity — a stale
+              // deny is noise, a stale allow a hint; nothing is auto-cleared.
+              var staleTools = Array.isArray(result.toolExceptions) ? result.toolExceptions : [];
+              if (staleTools.length > 0) {
+                var staleReasons = {
+                  'missing-service': t('doctorToolStaleMissingService'),
+                  'missing-tool': t('doctorToolStaleMissingTool'),
+                  'no-detail': t('doctorToolStaleNoDetail'),
+                };
+                var staleParts = [];
+                for (var sti = 0; sti < staleTools.length; sti++) {
+                  var staleItem = staleTools[sti];
+                  if (!staleItem || typeof staleItem.name !== 'string') continue;
+                  staleParts.push(staleItem.name + ' · ' + (staleReasons[staleItem.kind] || staleItem.kind));
+                }
+                if (staleParts.length > 0) {
+                  lines.push(jsx.jsxs('p', { className: CSS_PREFIX + '-doctorline', children: [
+                    jsx.jsx('span', { className: CSS_PREFIX + '-dot is-muted', 'aria-hidden': 'true' }, 'dot'),
+                    jsx.jsx('span', { className: CSS_PREFIX + '-doctorname', children: t('doctorToolStaleTitle') }, 'name'),
+                    jsx.jsx('span', { children: staleParts.join(' · ') }, 'state'),
+                  ] }, 'tool-exceptions'));
+                }
+              }
               var specs = Array.isArray(result.specialists) ? result.specialists : [];
               var byCode = {};
               for (var sp = 0; sp < specs.length; sp++) {
@@ -3824,6 +4089,9 @@
               onSetPolicy: function (serviceId, mode) {
                 props.actions.setExternalPolicy(serviceId, mode);
               },
+              onSetToolException: typeof props.actions.setToolException === 'function'
+                ? function (name, verdict) { props.actions.setToolException(name, verdict); }
+                : undefined,
             }, 'agent-' + agent.agent));
           })(page.agents[i]);
         }
@@ -4881,6 +5149,11 @@
           normalizeToolEntry: normalizeToolEntry,
           toolNamesOf: toolNamesOf,
           normalizeExternalToolPolicies: normalizeExternalToolPolicies,
+          normalizeExternalToolExceptions: normalizeExternalToolExceptions,
+          toggleToolException: toggleToolException,
+          toolDefaultReason: toolDefaultReason,
+          staleToolExceptions: staleToolExceptions,
+          toolRowsForService: toolRowsForService,
           serviceReadOnlyness: serviceReadOnlyness,
           isAlwaysQueryService: isAlwaysQueryService,
           // Wire declaration the client hands to ctx.remote.$mount (registration-

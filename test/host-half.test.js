@@ -34,18 +34,19 @@ test('exports the loader contract: name matches the Loader row id, inject is an 
   );
 });
 
-test('Config exists and declares exactly the seven volatile top-level fields', () => {
+test('Config exists and declares exactly the eight volatile top-level fields', () => {
   const Config = plugin.Config;
   assert.equal(typeof Config, 'function', 'Config is a schemastery schema (callable validator)');
   assert.equal(Config.type, 'object');
   const fields = Config.dict ?? {};
-  assert.deepEqual(Object.keys(fields), ['enabled', 'specialistsFirst', 'delegationStrategy', 'activeScheme', 'schemes', 'externalToolPolicies', 'mainFallbacks']);
+  assert.deepEqual(Object.keys(fields), ['enabled', 'specialistsFirst', 'delegationStrategy', 'activeScheme', 'schemes', 'externalToolPolicies', 'externalToolExceptions', 'mainFallbacks']);
   assert.equal(fields.enabled?.type, 'boolean');
   assert.equal(fields.specialistsFirst?.type, 'boolean');
   assert.equal(fields.delegationStrategy?.type, 'string');
   assert.equal(fields.activeScheme?.type, 'string');
   assert.equal(fields.schemes?.type, 'array');
   assert.equal(fields.externalToolPolicies?.type, 'dict');
+  assert.equal(fields.externalToolExceptions?.type, 'dict');
   assert.equal(fields.mainFallbacks?.type, 'array');
   // Every top-level field is volatile (hot-reloadable); nothing else exists.
   for (const field of Object.values(fields)) {

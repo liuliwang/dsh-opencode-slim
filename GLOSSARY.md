@@ -26,6 +26,7 @@
 | 推理强度 | reasoning effort | 模型的档位，如 low / medium / high；「默认」= 供应商默认 |
 | 外部工具 | external tools | 在 DSH 里连接的 MCP 服务提供的工具 |
 | 查询类工具 | query-only tool | 只读取、不改动任何数据的工具（按工具名判定，见「只读白名单」） |
+| 工具级例外 | per-tool exception | 顶层 volatile 字段 `externalToolExceptions`：flat dict，键 = 精确 MCP 工具全名，值 = `allow` / `deny`，逐工具点状改写只读掩码判定（deny > allow > 服务确认只读 > 前缀谓词）；仅作用 MCP 面、不越服务门，stale 条目由一键自检报告。机制见 `docs/adr/0014` |
 | 不可用 | unavailable | 用户选的模型现在用不了（供应商不可路由、目录里有失败记录、或模型已不在目录中） |
 | 总开关 | master switch | 设置页上的「启用智能体团队」（2026-12-12 前的标签为「启用智能体委派」） |
 | 市场面 | market surface | 插件可被「搜索并安装」的三个分发面：① Market Pro 市场（客户端插件，读社区目录）；② 官方「发现」页（宿主内置 @deepseek-ai/dsh-plugin-market，消费订阅索引）；③ npm 直装（任何安装入口手输名字，无列表展示） |
