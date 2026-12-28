@@ -68,23 +68,29 @@ export function isModelRef(value) {
 }
 
 /** Repair one fallback-list entry into schema-valid shape (ADR 0008): a
- * non-string provider/model repairs to '' (the unset placeholder addFallback
- * writes), an unknown effort repairs to 'default' — tiers are
+ * non-string or whitespace-only provider/model repairs to '' (the unset
+ * placeholder addFallback writes; padded route identities would never match a
+ * real route at dispatch), an unknown effort repairs to 'default' — tiers are
  * catalog-dependent, so stored values stay plain strings. */
 function normalizeFallbackEntry(value) {
   const entry = isPlainObject(value) ? cloneJson(value) : {};
   return {
-    provider: typeof entry.provider === 'string' ? entry.provider : '',
-    model: typeof entry.model === 'string' ? entry.model : '',
+    provider: typeof entry.provider === 'string' ? entry.provider.trim() : '',
+    model: typeof entry.model === 'string' ? entry.model.trim() : '',
     effort: typeof entry.effort === 'string' ? entry.effort : 'default',
   };
 }
 
 /** A concrete fallback entry: both the provider and the model are set. */
 export function isConcreteFallback(entry) {
+  // The guard reads the trimmed identity: the stored list is normalized, but
+  // this also runs on raw volatile-config values — a whitespace-only entry
+  // must count as unset, or it passes the guard and burns a chain hop before
+  // failing at dispatch (upstream #2015/#2035: untrimmed entries cannot fail
+  // the guard open).
   return isPlainObject(entry)
-    && typeof entry.provider === 'string' && entry.provider !== ''
-    && typeof entry.model === 'string' && entry.model !== '';
+    && typeof entry.provider === 'string' && entry.provider.trim() !== ''
+    && typeof entry.model === 'string' && entry.model.trim() !== '';
 }
 
 /**
