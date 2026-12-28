@@ -43,11 +43,11 @@
 上游做法：`ast_grep_search/replace` 工具（可选依赖 `@ast-grep/cli`）。
 加法：插件注册第一个非 orchestrator 工具——pattern 参数透传 ast-grep。价值在重构/审计场景（按语法结构而非文本匹配）。代价：新增插件域（工具注册）、可选依赖管理、Windows 侧 @ast-grep/cli 可用性待验。价值中等，排最后。
 
-## 三、待宿主探针（探完再定，暂不动）
+## 三、宿主探针结论（2026-12-28 实测，asar @ 本机安装版）
 
-1. **temperature/options 每代理透传** — 上游有（0–2 / options JSON），插件只有推理强度。前提：DSH `ctx.llm.stream` 是否接受并透传 temperature/options；顺带看宿主对 per-request 覆盖的策略。下次 asar 探针验证。
-2. **会话级 scheme 绑定** — 上游 preset 可只绑当前会话（storage RPC；#2043 修过绑定 bug）。前提：宿主是否有 per-session 配置存储面。注意上游在此处踩过坑，设计要避开「静默换方案」。
-3. **一键中止全部子代理** — 上游 `/killall`。前提：宿主是否有批量 kill 子代理 API（`job_kill` 只管后台作业）。GUI 若已有单代理停止按钮，插件只需批量入口。
+1. **temperature/options 每代理透传** — **不做（宿主域）**。宿主模型路由仅 `{ provider, model, reasoningEffort? }` 三字段（dsh-agent `runtime-types.ts:41-42`、`types.ts:78-85`，effort 缺省跟 adapter 默认）；扩展字段需 adapter 层支持，插件侧无处落。`dsh-deepseek-llm-api-extensions` 的 field-provider 机制是宿主自有扩展（per-request 注入 header/body 字段），非插件可达面。
+2. **一键中止全部子代理** — **可加入（插件侧，排后续轮）**。宿主有 per-agent `AgentHandle.dispose()`（dsh-agent `index.ts:125`，停止循环并注销）与 `agent.cancel(cause, options)`（`runtime-types.ts:248`）；插件若保留已 spawn 子代理的句柄即可批量 dispose。实现前需核插件当前是否留存 spawn 后句柄（`pendingChildren` 只存 spawn 前预留）。
+3. **会话级 scheme 绑定** — 维持**待验证、降优先**。会话级 value store 存在（dsh-api-session-controller `client/sessions/manager.ts:314` per-session projection store、`:432` per-session value store），但插件可达面未核实（需查 session-controller 服务接口是否对插件 context 暴露）。
 
 ## 四、不做（有依据）
 
